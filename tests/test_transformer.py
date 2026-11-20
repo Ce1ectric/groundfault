@@ -575,3 +575,253 @@ def test_mv_network_impedance_weak_instrument_and_errors(tmp_path):
     with i18n.language("de"):
         with pytest.raises(ValueError, match="HS-Spannungen"):
             transformer.mv_network_impedance(nohv)
+
+
+# ---------------------------------------------------------------------- 3.7: transformer impedance, two currents, MAT
+def test_transformer_impedance_from_undisturbed_operation(undisturbed):
+    """Kirchhoff's voltage law across the transformer gives its impedance per order from undisturbed operation –
+    the demo builds the HV voltage as U_HV = t·(U + Z_T·I) with Z_T = 0.05 + j·m·1.8 Ω."""
+    for gen, (path, w) in undisturbed.items():
+        with i18n.language("en"):
+            df = transformer.transformer_impedance(path, orders=(5, 7))
+        assert df.attrs["sign"] == (-1.0 if gen else 1.0)
+        assert any("reversed" in h for h in df.attrs["hints"]) == gen
+        for _, r in df[df.natural_sequence].iterrows():
+            z = complex(0.05, r.order * 1.8)
+            assert r.reliable and r.deviation_pct < 3.0
+            assert r.X_T_Ohm == pytest.approx(z.imag, rel=0.01) and r.X_T_per_order_Ohm == pytest.approx(1.8, rel=0.01)
+            assert abs(r.R_T_Ohm - z.real) < 0.05 * abs(z)
+            assert r.ratio == pytest.approx(110.0 / 20.0, rel=0.01)
+            assert abs(abs(r.ratio_angle_deg) - 150.0) < 1.0              # vector group 5
+
+
+def test_two_line_currents_with_the_zero_sum(undisturbed):
+    """Without the third transformer current the node computes it from I_L1 + I_L2 + I_L3 = 0 – in undisturbed
+    operation without zero-sequence current the estimates do not change."""
+    path, w = undisturbed[False]
+    from groundfault import detect_roles
+    rec = open_recording(path)
+    full = detect_roles(rec.channel_names, rec.units)
+    i3 = rec.channel_names[full.line_currents[2]]
+    two = detect_roles(rec.channel_names, rec.units, {i3: None})
+    assert two.line_currents is None and two.line_currents_completed == full.line_currents[:2] + [None]
+    assert two.capabilities()["transformer"]
+    a = transformer.mv_network_impedance(rec, (5, 7), roles=full, n_boot=20)
+    b = transformer.mv_network_impedance(rec, (5, 7), roles=two, n_boot=20)
+    assert np.allclose(a.Z_Ohm, b.Z_Ohm, rtol=2e-3) and np.allclose(a.Z_angle_deg, b.Z_angle_deg, atol=0.2)
+    assert any("I_L1 + I_L2 + I_L3" in h for h in b.attrs["hints"]) and not any("I_L1 + I_L2" in h for h in a.attrs["hints"])
+    za = transformer.transformer_impedance(rec, (5,), roles=full)
+    zb = transformer.transformer_impedance(rec, (5,), roles=[two])
+    assert np.allclose(za.Z_T_Ohm, zb.Z_T_Ohm, rtol=2e-3)
+    with pytest.raises(ValueError):
+        transformer.mv_network_impedance(rec, (5,), roles=[full, two])
+
+
+def test_long_ranges_in_pieces(undisturbed, monkeypatch):
+    """A long undisturbed range is read in pieces of whole windows; the deviations still refer to the mean of the
+    whole range, so the estimate stays the same."""
+    path, w = undisturbed[False]
+    a = transformer.mv_network_impedance(path, (5, 7), intervals=[(0.0, 50.0)], n_boot=20)
+    monkeypatch.setattr(transformer, "IV_CHUNK_S", 3.3)
+    assert transformer._chunks(0.0, 10.0, 0.2) == [(0.0, 3.2), (3.2, 6.4), (6.4, 9.600000000000001),
+                                                   (9.600000000000001, 10.0)]
+    b = transformer.mv_network_impedance(path, (5, 7), intervals=[(0.0, 50.0)], n_boot=20)
+    assert (a.windows == b.windows).all()
+    assert np.allclose(a.Z_Ohm, b.Z_Ohm, rtol=2e-3) and np.allclose(a.corr_I_hv, b.corr_I_hv, atol=1e-3)
+
+
+def test_series_in_the_other_sequence(tmp_path):
+    """``sequence="other"`` evaluates and pools the sequence that is not the natural one of each order – one role
+    assignment per recording is accepted."""
+    from groundfault import detect_roles
+    paths, truths = [], []
+    for k in range(2):
+        p = str(tmp_path / ("TRO_%02d_10_000kHz.cfg" % k))
+        truths.append(demo.make_undisturbed_transformer_recording(p, duration=30.0, seed=40 + k))
+        paths.append(p)
+    recs = [open_recording(p) for p in paths]
+    roles = [detect_roles(r.channel_names, r.units) for r in recs]
+    table, pooled = transformer.mv_network_series(recs, (5, 7), roles=roles, sequence="other", n_boot=10)
+    assert not table.natural_sequence.any() and set(table.sequence) == {"pos", "neg"}
+    assert list(pooled.sequence) == ["pos", "neg"] and not pooled.natural_sequence.any()
+    nat, _ = transformer.mv_network_series(recs, (5, 7), roles=roles, n_boot=10)
+    assert nat.natural_sequence.all()
+    with pytest.raises(ValueError):
+        transformer.mv_network_series(recs, (5,), sequence="both")
+
+
+def test_other_sequence_gives_the_same_mv_network(tmp_path):
+    """A symmetrical MV network has the same impedance in both sequences: with the corrected instrument the other
+    sequence of each order gives the truth of the demo as well (its currents are smaller, so it is less exact than
+    the natural one), and its share of the HV-driven variation is the true one of that sequence."""
+    paths = []
+    for k in range(2):
+        p = str(tmp_path / ("TRS_%02d_10_000kHz.cfg" % k))
+        w = demo.make_undisturbed_transformer_recording(p, duration=60.0, seed=40 + k)
+        paths.append(p)
+    Z_up = {m: _complex(w["Z_up"][m]) for m in (5, 7)}
+    Z_hv = {m: complex(0.03, m * 0.12) for m in (5, 7)}                 # the HV network of the demo
+    for sequence, tol, tol_deg in (("natural", 0.06, 4.0), ("other", 0.10, 6.0)):
+        table, pooled = transformer.mv_network_series(paths, (5, 7), Z_hv=Z_hv, Z_up=Z_up, sequence=sequence,
+                                                      n_boot=20)
+        assert (pooled.recordings == 2).all()
+        for r in pooled.itertuples():
+            z = _complex(w["Z_mv"][r.order])
+            assert r.natural_sequence == (sequence == "natural")
+            assert r.Z_Ohm == pytest.approx(abs(z), rel=tol), (sequence, r.order)
+            assert abs(r.Z_angle_deg - np.degrees(np.angle(z))) < tol_deg, (sequence, r.order)
+            assert r.hv_share == pytest.approx(w["hv_share"][r.order][r.sequence], abs=0.1), (sequence, r.order)
+
+
+def test_mat_file_gives_the_same_node(undisturbed, tmp_path):
+    """The same samples as a MAT file (one variable per channel, channel table) give the same estimate as the
+    COMTRADE recording."""
+    from scipy.io import savemat
+    from groundfault import matfile
+    path, w = undisturbed[False]
+    rec = open_recording(path)
+    x = rec.read(0, rec.n)
+    data = {"ch_%02d" % k: x[:, k].reshape(-1, 1) for k in range(x.shape[1])}
+    tab = np.empty((x.shape[1], 1), dtype=[("Matlab_Varname", "O"), ("Channelname", "O"), ("Unit", "O"),
+                                           ("Samplerate", "O")])
+    for k, (nm, u) in enumerate(zip(rec.channel_names, rec.units)):
+        tab[k, 0] = ("ch_%02d" % k, nm, u, rec.fs)
+    data["channel_table"] = tab
+    p = str(tmp_path / "node.mat")
+    savemat(p, data, do_compression=True)
+    mat = matfile.open_mat(p, dtype="float64", cache=False)
+    assert mat.channel_names == rec.channel_names and mat.fs == rec.fs
+    a = transformer.mv_network_impedance(rec, (5, 7), n_boot=20)
+    b = transformer.mv_network_impedance(mat, (5, 7), n_boot=20)
+    assert np.allclose(a.Z_Ohm, b.Z_Ohm, rtol=1e-9) and np.allclose(a.Z_angle_deg, b.Z_angle_deg, atol=1e-7)
+    za = transformer.transformer_impedance(rec, (5, 7))
+    zb = transformer.transformer_impedance(mat, (5, 7))
+    assert np.allclose(za.Z_T_Ohm, zb.Z_T_Ohm, rtol=1e-9)
+
+
+def test_transformer_impedance_of_the_fundamental_needs_load_variation(tmp_path):
+    """With a load that varies, Kirchhoff's voltage law gives the transformer impedance at the fundamental as well –
+    the value the documentation recommends when the harmonic currents vary too little. With a constant load (the
+    recordings of the demo up to 3.6) the fundamental carries no information: the value is flagged, with a hint."""
+    path = str(tmp_path / "TRL_10_000kHz.cfg")
+    w = demo.make_undisturbed_transformer_recording(path, load_fluctuation=0.05)
+    assert _complex(w["Z_T"][1]) == complex(0.05, 1.8) and w["ratio"] == pytest.approx(5.5)
+    with i18n.language("en"):
+        df = transformer.transformer_impedance(path, orders=(1, 5, 7))
+    assert df.attrs["hints"] == [] and df.attrs["ratios"] == [pytest.approx(5.5, rel=1e-3)]
+    nat = df[df.natural_sequence].set_index("order")
+    for m in (1, 5, 7):
+        z = _complex(w["Z_T"][m])
+        assert nat.loc[m, "reliable"] and nat.loc[m, "ranges"] == 1 and np.isnan(nat.loc[m, "ratio_spread_pct"])
+        assert nat.loc[m, "X_T_Ohm"] == pytest.approx(z.imag, rel=5e-3)
+        assert abs(nat.loc[m, "R_T_Ohm"] - z.real) < 0.02 * abs(z)
+        assert nat.loc[m, "X_T_per_order_Ohm"] == pytest.approx(1.8, rel=5e-3)
+        assert nat.loc[m, "ratio"] == pytest.approx(5.5, rel=5e-3)
+    assert nat.loc[1, "deviation_pct"] < 1.0 and nat.loc[1, "sequence"] == "pos"
+    # second method: the voltage drop across the transformer directly from the mean phasors of the fundamental,
+    # Z_T = (a·U_HV − U_MV)/I with the known ratio – without least squares
+    from groundfault.evaluation import _analyse, load_blocks
+    from groundfault import detect_roles
+    rec = open_recording(path)
+    ro = detect_roles(rec.channel_names, rec.units)
+    b = _analyse("u", *load_blocks(rec, {"u": (0.0, 30.0)})["u"], rec, ro, Settings())
+    mv = transformer.sequence_windows(b, ro, [1], "mv")
+    hv = transformer.sequence_windows(b, ro, [1], "hv")
+    a = np.exp(-1j * np.radians(150.0)) / 5.5
+    z_direct = np.mean((a * hv["U"][:, 1, 0] - mv["U"][:, 1, 0]) / mv["I"][:, 1, 0])
+    assert z_direct.imag == pytest.approx(1.8, rel=0.01) and nat.loc[1, "X_T_Ohm"] == pytest.approx(z_direct.imag, rel=0.01)
+    # constant load: not reliable at the fundamental, the harmonic orders are
+    const = str(tmp_path / "TRC_10_000kHz.cfg")
+    demo.make_undisturbed_transformer_recording(const, duration=30.0)
+    with i18n.language("en"):
+        df = transformer.transformer_impedance(const, orders=(1, 5))
+    nat = df[df.natural_sequence].set_index("order")
+    assert not nat.loc[1, "reliable"] and nat.loc[5, "reliable"]
+    assert any("Order(s) [1]" in h and "tap change" in h for h in df.attrs["hints"])
+
+
+def test_transformer_impedance_with_different_tap_positions(tmp_path):
+    """Recordings of a measuring day differ in the tap position of the transformer. The ratio is fitted per range, so
+    the pooled impedance lies between those of the tap positions – a common ratio would turn its change, which
+    follows the load, into a wrong impedance of the fundamental – and a hint names the spread of the ratio."""
+    paths, zt = [], []
+    for k, (ratio, x) in enumerate(((5.5, 1.8), (5.5 / 1.0125, 1.8 * 1.02))):     # one step of 1.25 %, X_T + 2 %
+        p = str(tmp_path / ("TAP_%d_10_000kHz.cfg" % k))
+        w = demo.make_undisturbed_transformer_recording(p, load_fluctuation=0.05, ratio=ratio, seed=5 + 4 * k,
+                                                         Z_transformer=complex(0.05, x))
+        paths.append(p); zt.append(_complex(w["Z_T"][1]))
+    with i18n.language("en"):
+        single = [transformer.transformer_impedance(p, orders=(1, 5, 7)) for p in paths]
+        df = transformer.transformer_impedance(paths, orders=(1, 5, 7))
+    for s, z, ratio in zip(single, zt, (5.5, 5.5 / 1.0125)):
+        n1 = s[s.natural_sequence].set_index("order").loc[1]
+        assert n1.X_T_Ohm == pytest.approx(z.imag, rel=5e-3) and n1.ratio == pytest.approx(ratio, rel=1e-3)
+        assert not any("tap positions" in h for h in s.attrs["hints"])
+    nat = df[df.natural_sequence].set_index("order")
+    assert df.attrs["ratios"] == [pytest.approx(5.5, rel=1e-3), pytest.approx(5.5 / 1.0125, rel=1e-3)]
+    assert nat.loc[1, "ratio_spread_pct"] == pytest.approx(1.24, abs=0.1) and (nat.ranges == 2).all()
+    hint = [h for h in df.attrs["hints"] if "tap positions" in h]
+    assert len(hint) == 1 and "1.2" in hint[0]
+    for m in (1, 5, 7):
+        assert nat.loc[m, "reliable"]
+        assert m * 1.8 * 0.999 < nat.loc[m, "X_T_Ohm"] < m * 1.8 * 1.02 * 1.001     # between the tap positions
+        assert abs(nat.loc[m, "R_T_Ohm"] - 0.05) < 0.02 * m * 1.8
+    with i18n.language("de"):
+        de = transformer.transformer_impedance(paths, orders=(1,))
+    assert any("Stufenstellungen" in h for h in de.attrs["hints"])
+    # the same ranges with one common ratio (the estimate from the phasors up to 3.7.0-dev): the fundamental is wrong
+    from groundfault.transformer import _windows_of
+    data, _, _ = _windows_of(paths, [1], None, None, None)
+    U, I, H = (np.concatenate([d[k][:, 1, 0] for d in data]) for k in (0, 1, 2))
+    common = np.linalg.lstsq(np.column_stack([H, I]), U, rcond=None)[0]
+    assert abs(-common[1].imag / 1.8 - 1.0) > 0.05                       # more than 5 % off: why the ratio is per range
+
+
+def test_recording_in_kilovolts_gives_the_same_node(undisturbed, tmp_path):
+    """The same recording with its voltages in kV: the impedances are the same in Ω, and the hints name the
+    conversion of the units."""
+    from groundfault import write_comtrade
+    path, w = undisturbed[False]
+    rec = open_recording(path)
+    x = rec.read(0, rec.n)
+    sig = {nm: (("kV", x[:, j] / 1e3) if u == "V" else (u, x[:, j]))
+           for j, (nm, u) in enumerate(zip(rec.channel_names, rec.units))}
+    p = str(tmp_path / "TRKV_10_000kHz.cfg")
+    write_comtrade(p, sig, rec.fs, file_format="FLOAT32")
+    with i18n.language("en"):
+        a = transformer.transformer_impedance(path, (5, 7))
+        b = transformer.transformer_impedance(p, (5, 7))
+        za = transformer.mv_network_impedance(path, (5, 7), n_boot=10)
+        zb = transformer.mv_network_impedance(p, (5, 7), n_boot=10)
+    assert np.allclose(a.Z_T_Ohm, b.Z_T_Ohm, rtol=1e-5) and np.allclose(a.ratio, b.ratio, rtol=1e-5)
+    assert np.allclose(za.Z_Ohm, zb.Z_Ohm, rtol=1e-5)
+    for df in (b, zb):
+        assert any(h.startswith("Units converted to the base unit: kV → V") for h in df.attrs["hints"])
+    for df in (a, za):
+        assert not any("Units converted" in h for h in df.attrs["hints"])
+
+
+def test_transformer_impedance_and_the_angle_error_of_the_current_transformers(tmp_path):
+    """An angle error δ of the current transformers turns the transformer impedance: R_T changes by X_T·sin δ – at
+    250 Hz more than R_T itself –, X_T hardly at all. With the angle error given, R_T is the true one again."""
+    path = str(tmp_path / "TRA_10_000kHz.cfg")
+    angles = {1: 0.5, 5: 2.0, 7: 2.8}
+    w = demo.make_undisturbed_transformer_recording(path, load_fluctuation=0.05, ct_angle_deg=angles,
+                                                     reference_clamp=True)
+    raw = transformer.transformer_impedance(path, (1, 5, 7))
+    ct = transformer.ct_angle_from_reference(path, "I1", "IRef", orders=(1, 5, 7))
+    assert np.allclose(ct.angle_deg, [0.5, 2.0, 2.8], atol=0.05)
+    for given in (angles, ct):                                        # the true angles, and those of the reference clamp
+        corrected = transformer.transformer_impedance(path, (1, 5, 7), ct_angle_deg=given)
+        for m in (1, 5, 7):
+            z = _complex(w["Z_T"][m])
+            a = raw[raw.natural_sequence].set_index("order").loc[m]
+            b = corrected[corrected.natural_sequence].set_index("order").loc[m]
+            # Z_measured = Z·e^{−jδ}: the resistance grows by X_T·sin δ (second method: the rotation by hand)
+            turned = z * np.exp(-1j * np.radians(angles[m]))
+            assert a.R_T_Ohm == pytest.approx(turned.real, abs=0.02 * abs(z)) and a.R_T_Ohm > z.real + 0.5 * z.imag * np.sin(np.radians(angles[m]))
+            assert a.X_T_Ohm == pytest.approx(z.imag, rel=5e-3)        # cos δ ≈ 1
+            assert abs(b.R_T_Ohm - z.real) < 0.02 * abs(z) and b.X_T_Ohm == pytest.approx(z.imag, rel=5e-3)
+            assert b.Z_T_Ohm == pytest.approx(a.Z_T_Ohm, rel=1e-9)     # a rotation only
+    with pytest.raises(ValueError):
+        transformer.transformer_impedance(path, (1, 5), ct_angle_deg={5: 2.0})      # no angle for the fundamental

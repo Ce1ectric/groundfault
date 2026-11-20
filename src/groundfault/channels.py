@@ -624,6 +624,13 @@ class RoleAssignment:
         ids = [self.index(r) for r in ("i_l1", "i_l2", "i_l3")]
         return None if any(i is None for i in ids) else ids
 
+    @property
+    def line_currents_completed(self) -> Optional[List[Optional[int]]]:
+        """Indices of the main channels ``i_l1``, ``i_l2``, ``i_l3`` – with one of them missing, None in its place
+        (the transformer node computes it from I_L1 + I_L2 + I_L3 = 0); None if two or three are missing."""
+        ids = [self.index(r) for r in ("i_l1", "i_l2", "i_l3")]
+        return None if sum(i is None for i in ids) > 1 else ids
+
     def capabilities(self) -> Dict[str, bool]:
         """Evaluations that are possible with these channels.
 
@@ -632,8 +639,8 @@ class RoleAssignment:
         dict
             ``{capability: bool}`` with ``fault_current`` (``i_res``), ``voltage_analysis`` (three line-to-earth
             voltages), ``angle_method`` (``i_res`` and the line-to-earth voltages or ``u_ne``), ``coil_currents``
-            (``i_coil``), ``station`` (``u_e`` or ``u_t``) and ``transformer`` (three line currents and the
-            line-to-earth voltages of the MV or HV side).
+            (``i_coil``), ``station`` (``u_e`` or ``u_t``) and ``transformer`` (three line currents – or two, the
+            third from their zero sum – and the line-to-earth voltages of the MV or HV side).
         """
         le = self.line_to_earth is not None
         return {
@@ -642,7 +649,7 @@ class RoleAssignment:
             "angle_method": self.has("i_res") and (le or self.has("u_ne")),
             "coil_currents": self.has("i_coil"),
             "station": self.has("u_e") or self.has("u_t"),
-            "transformer": self.line_currents is not None and (le or self.line_to_earth_hv is not None),
+            "transformer": self.line_currents_completed is not None and (le or self.line_to_earth_hv is not None),
         }
 
     def measurement_kind(self) -> str:

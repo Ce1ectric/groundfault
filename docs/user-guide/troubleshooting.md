@@ -30,6 +30,18 @@ layout. Hints of the evaluation start with ⚠ in the notebook and are also in `
 | “Time stamps with … jumps/backward steps – check the time base.”, “Sampling rate from the timestamps (… Hz) deviates by … % from the .cfg (… Hz) – check the time base (diagnosis).” | defective time base of the export | export again; otherwise enforce the sampling rate with `FS_OVERRIDE` |
 | “DAT size is not a multiple of the record length (… B left over) – file possibly truncated.”, “CFG states … samples, DAT contains ….” | incomplete copy or export | copy or export the file again |
 | “No .dat file found next to ….” | the `.dat` file is missing or named differently | put the `.dat` file next to the `.cfg` file with the same name |
+| “… is a MAT file v7.3 (HDF5); reading it needs the package h5py …” | a MAT file saved with `-v7.3` | `pip install h5py` (or the extra `mat`) |
+| “… MAT files of Level 4 (MATLAB 4 and older) are not supported …” | a very old MAT format | save the file again in MATLAB (v7 or v7.3) |
+| “… no channel found – the file contains no real numeric vector …” | the export holds the samples in another form (e.g. MATLAB objects such as `timeseries`) | export the channels as numeric vectors; `matfile.variables(path)` lists what the file contains |
+| “… sampling rate neither in the file (channel table, time vector, fs) nor given (fs=…).” | the export has no time vector and no rate | give it: `FS_OVERRIDE` in the notebook, `open_mat(…, fs=…)` |
+| “Time vector … not uniform: … step(s) deviate …” | the export joins several segments or has gaps | export one continuous segment; the times of the evaluation assume a uniform time axis |
+| “Not enough free space for the cache of … in …” | the decompressed channels do not fit into the cache folder | set the environment variable `GROUNDFAULT_CACHE` (or `cache_dir=…`) to a folder with space, read only some channels (`channels=…`), keep them in memory (`cache=False`) or remove old caches with `matfile.clear_cache()` |
+| “Units converted to the base unit: kV → V (× 1000): …” | the file stores a channel in kV, kA, mV or mA | information only – all values are in V and A ([Units of the channels](campaigns.md#units-of-the-channels)) |
+| “Unit 'MV' of … is ambiguous (mega or a misspelt milli) – the values are not converted; …” | a device writes the unit in capitals | state the factor in the corrections file (0.001 for millivolts) and check the magnitudes |
+| “corrections.csv line …: factor 1000 for … in …, whose unit kV is already converted to V (× 1000) when the recording is opened – …” | a correction written for groundfault up to 3.6, where kV was not converted | remove the factor from the corrections file |
+| “… is a phasor file: it holds the phasors of the windows, not the samples – use the recording itself for this evaluation.” | `evaluate`, the explorer or the diagnosis were given a `*.phasors.npz` file | open the recording (`.cfg`, `.mat`); phasor files serve the transformer node of undisturbed operation ([Phasor files](../forecast/without-fault.md#phasor-files-for-long-measurements)) |
+| “…: the phasor file holds the orders […], not […] – write it again with these orders.” | an evaluation asks for an order the file does not contain | `phasors.write_phasors(recording, orders=…)` |
+| “… is a phasor file: its windows were computed with … – the settings given (…) are not applied to it. …” | `settings` differ from those the phasor file was written with | write the phasor file again with these settings, or evaluate the recording |
 | “Channel … (…) is flat – do not use it as a reference.” | the channel carries no signal | ignore it in the corrections file if it has a role |
 | `Main channel '…' for role … not among [...]` | `MAIN_CHANNEL` or the corrections file names a channel that does not have this role | correct the channel name or its role |
 | `corrections.csv, line …: …` (unknown role, unreadable factor, factor 0, probe distance) | an invalid line in the corrections file | correct the line ([Corrections](corrections.md#the-file)) |
@@ -66,6 +78,16 @@ layout. Hints of the evaluation start with ⚠ in the notebook and are also in `
 | “LV network: the fault-related PEN currents before (…) and after the transformer star point (…) differ by … % at 50 Hz – more than their uncertainties explain …” | clamp, ratio or position wrong, or a load change during the fault | check the clamps and ratios, and the position (`i_pen_feeders`/`i_pen_busbar`) in the corrections file |
 | “LV network: current into the LV network larger than the earth current (…) at … Hz – …” | PEN or shield clamp scaled wrongly, or a clamp encloses more than the PEN conductors | check the clamps and ratios ([Stations](station.md#pen-currents-and-the-lv-network)) |
 | “LV network: several PEN channels with position … (…) – using ….” | two channels with the same position | give the other one a role or `ignore` in the corrections file |
+
+## Transformer node in undisturbed operation
+
+| Hint | Cause | Remedy |
+|---|---|---|
+| “Order(s) [1]: the two estimates of the transformer impedance (phasors, variations) differ by more than 10 % – too little variation of the current, or a tap change of the transformer within a range; …” | the current hardly varies in the ranges (a constant load, a quiet night), or the tap changer moved within a range | longer ranges; split a range at the tap change (`intervals`); use the orders that are reliable ([Transformer impedance](../methods/transformer-node.md#transformer-impedance-from-undisturbed-operation)) |
+| “The voltage ratio of the transformer differs between the ranges by … % (… … …, fundamental) – different tap positions. …” | the recordings were taken at different tap positions | information: the ratio is fitted per range, Z_T is the mean over the tap positions |
+| “Line current L… of the transformer not recorded – computed from I_L1 + I_L2 + I_L3 = 0 …” | only two transformer currents have a role | valid in undisturbed operation; during an earth fault only without the coils at the star point of the transformer |
+| “Transformer currents reversed (generator reference arrow system): the transformer impedance from the measured currents was capacitive.” | the current transformers count from the MV network into the transformer | information; give the same polarity to V3 (`sign=-1`, notebook `SIGN`) |
+| “Order(s) …: estimate inductive …”, “… weak instrument …”, a small `hv_share` in every recording | the sources of the MV network drive the variation | [Who drives the variation](../forecast/without-fault.md#who-drives-the-variation-the-share-of-the-hv-side); the other sequence; a staged test |
 
 ## groundmeas
 

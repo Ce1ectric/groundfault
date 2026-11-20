@@ -16,6 +16,9 @@ __pycache__/
 *.CFG
 *.dat
 *.DAT
+*.mat
+*.MAT
+*.phasors.npz
 *.db
 *.db-wal
 *.db-shm

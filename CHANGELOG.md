@@ -2,7 +2,108 @@
 
 All notable changes to groundfault are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and groundfault adheres to
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Planned changes are listed in the roadmap (`ROADMAP.md`).
+
+## [3.7.0] - 2026-11-20
+
+A minor version for recordings of other recorders: MAT files are read directly, and the forecast without an earth
+fault (V3) runs with them – also with a missing transformer current, without the nameplate of the transformer and
+where the MV sources drive the natural sequence. The numbers of earlier evaluations do not change, except for V3 of
+long undisturbed ranges (now read in pieces of 30 s: a few tenths of a percent) and for recordings whose channels are
+stored in kV, kA, mV or mA: they are now converted to V and A (see *Changed* – check corrections files that
+contain a factor for the unit).
+
+### Added
+
+- **MAT files as recordings** (`groundfault.matfile`): MATLAB files of recorder exports – Level 5 (MATLAB v5 … v7,
+  also compressed) and v7.3 (HDF5, with the new extra `mat`: h5py) – open like a COMTRADE recording
+  (`open_recording("….mat")` returns a `MatRecording`): evaluation, transformer node, signal explorer, register and
+  corrections work with them. One numeric vector per channel or a matrix with the channels in its columns; the
+  metadata of the export give names, units, sampling rates and the start time (a channel table with variable names,
+  `…start_time_in_ns_since_1970`), a time vector the sampling rate and a check of the time base (gaps, several
+  segments); channels with a lower sampling rate (RMS values) are listed in `skipped`. Opening reads only the headers
+  (a 3-GB file in well under a second); the samples are decompressed once, as a stream with little RAM, into a cache
+  outside the work folder (`cache_dir`, environment variable `GROUNDFAULT_CACHE`, `clear_cache`; one file per channel,
+  `float32` by default, `dtype="float64"` exact) and memory-mapped like a `.dat` file; other choices of channels
+  reuse it. Also `variables` and `read_variable` for any variable of a MAT file. The register lists `.mat` files, the
+  corrections file matches them (`*.mat`).
+- `corrections.open_corrected` – a recording with the factors and roles of the corrections file of its campaign, as
+  the measurement notebook opens it.
+- **Phasor files** (`groundfault.phasors`): `write_phasors` keeps the window phasors of a recording instead of its
+  samples – per 200-ms window and channel the complex RMS phasors of the chosen orders (default 1, 3, 5, 7, 11, 13),
+  the true RMS value and the frequency used, in a file `*.phasors.npz`. An hour of nine channels takes about 8 MB
+  instead of 1.3 GB at 10 kHz. `open_recording` opens the file as a `PhasorRecording`; `mv_network_impedance`,
+  `mv_network_series`, `transformer_impedance` and `ct_angle_from_reference` take it like a recording and give the
+  result of the samples (the same windows, read in the same pieces; `dtype="complex128"` exactly, the default
+  `"complex64"` to seven digits). The file holds the values as recorded: the corrections file of the campaign applies
+  when it is opened (`open_corrected`, `PhasorRecording.set_correction`) with the rules of the recording it was
+  computed from, so a correction entered later needs no new file. An evaluation that needs samples (`evaluate`, the
+  explorer) names the reason (`PhasorError`).
+- `transformer.transformer_impedance` – the impedance of the transformer per order from undisturbed operation:
+  Kirchhoff's voltage law across the transformer with the HV and MV voltages and the transformer currents of one
+  recording, least squares over the windows, two estimates (phasors, variations) and the ratio with the vector group.
+  It gives the upstream impedance of V3 without the nameplate (Z_up = Z_T + Z_HV) and checks the nameplate.
+- **Two transformer currents suffice**: a missing third line current is computed from I_L1 + I_L2 + I_L3 = 0
+  (`RoleAssignment.line_currents_completed`, `transformer.line_current_phasors`) – valid without zero-sequence current
+  through the transformer, e.g. in undisturbed operation at the harmonic orders; a hint says so, also for the
+  fault-related values of the transformer node, where it holds only if no zero-sequence current flows through the
+  transformer.
+- `mv_network_series(…, sequence="other")` – V3 in the sequence that is not the natural one of each order, for
+  networks whose MV sources drive the variation of the natural sequence (a symmetrical MV network has the same
+  impedance in both).
+- Notebook without an earth fault: recordings as `.cfg` or `.mat`, opened with the corrections of their campaign;
+  `INTERVALS` (undisturbed ranges per recording, e.g. before and after a staged fault), `V3_SEQUENCE`,
+  `Z_T_FROM_RECORDINGS` (the transformer from the recordings when `U_K`/`S_RT` are missing or for comparison) and the
+  table `forecast_transformer`.
+- `U_RT` in the notebook without an earth fault: X_T = u_k·U_rT²/S_rT with the rated voltage of the transformer's MV
+  winding from the rating plate (e.g. 21 kV). Without it the nominal voltage of the network is used as before – for a
+  110/21-kV transformer in a 20-kV network X_T is then 9 % smaller. In a measured network the transformer impedance
+  from undisturbed operation agreed with the rating plate to 0.3 % with the rated voltage of the winding.
+- **Tap positions in `transformer_impedance`**: the estimate from the phasors fits one ratio per range (recording or
+  interval) and one common Z_T, so recordings of a measuring day with different tap positions give the mean impedance
+  of these positions instead of a wrong one (a common ratio turned its change, which follows the load, into more
+  than 5 % at the fundamental). New columns `ratio_spread_pct` and `ranges`, `attrs["ratios"]` (ratio of the
+  fundamental per range), a hint on different tap positions (`KVL_TAP_SPREAD_PCT` = 0.5 %); the hint on two
+  differing estimates names a tap change within a range as a cause.
+- `transformer_impedance(…, ct_angle_deg=…)` – the angle error of the current transformers, as in
+  `mv_network_impedance`: it turns Z_T, R_T by about X_T·sin δ; X_T needs no correction.
+- **Damping of the zero sequence in two forms**: `formulas.zero_sequence_impedance(…, damping="series" | "parallel")`
+  and the same option in `network_estimate`, `network_data_estimate` and `estimates_without_fault` (notebook
+  `Z0_DAMPING`). `"series"` is the form used so far (resistance d·X_C0: all of d in the series resistances along the
+  feeders); `"parallel"` is the form of the literature (conductance d/X_C0: the leakage and the losses of the coils),
+  exact at the fundamental and with hardly any damping at the harmonic orders – it gives the larger current (+4 to
+  5 % in the example of the documentation). Both are limiting cases of one model assumption, explained in the
+  documentation. The default and the numbers are unchanged.
+- Hints of `mv_network_impedance` and `transformer_impedance` on a phasor file whose windows were computed with
+  other settings than those given (they are not applied to it), and on converted units.
+- `demo.make_undisturbed_transformer_recording(…, load_fluctuation=…, ratio=…)` – a fundamental load whose active
+  and reactive power vary (the transformer impedance at the fundamental) and another ratio (tap position); the
+  truth holds `Z_T` and `ratio`. Without them the recordings are those of 3.6, sample for sample.
+- Documentation: *Assumptions and their basis* with references for the estimates without an earth fault
+  (Forecast → Without an earth fault), *Units of the channels* (User guide → Campaigns), the messages of the
+  transformer node in undisturbed operation and of phasor files in the troubleshooting.
+- A roadmap of planned changes (`ROADMAP.md`, in the documentation under About).
+
+### Changed
+
+- **Units with an SI prefix are converted to the base unit when a recording is opened** – COMTRADE and MAT files:
+  kV, kA, mV, mA, µV, µA (also `KV`, `kv`, `ma`, `uV` …) become V and A (`comtrade.unit_scale`), so impedances,
+  powers and every other quotient come out in base units whatever the recorder writes. Up to 3.6 such a channel was
+  read as if it were in V or A – a voltage in kV with a current in A gave an impedance a thousand times too small,
+  without a hint. `Recording.units` now returns the base units; `AnalogChannel.unit_file` and `unit_factor`,
+  `Recording.unit_conversions`, the columns `unit_file` and `unit_factor` of `channel_table()` and `info()` list what
+  was converted; the evaluation names it in its hints and stores it in the result file (`meta.unit_conversions`).
+  `MV` and `MA` are ambiguous (mega, or milli in capitals) and are not converted – a warning says so.
+  `open_recording(…, scale_units=False)` keeps the values of the file. **If a corrections file contains a factor
+  that was meant for the unit (1000 for kV), remove it** – it is applied in addition; the corrections file gets a
+  hint when a factor equals the factor of the unit. Recordings in V and A – every recording of the demo and of the
+  recorders used so far – are unchanged.
+- `mv_network_impedance` reads long undisturbed ranges in pieces of whole windows (`IV_CHUNK_S` = 30 s) – a range of
+  minutes at 100 kHz no longer needs GBs of RAM; the deviations still refer to the mean of the whole range.
+- `mv_network_impedance` and `mv_network_series` accept one role assignment per recording (`roles=[…]`) and paths of
+  `.mat` files and of phasor files.
+- The hints of `mv_network_impedance` about weak or inductive estimates name the order and the sequence ("5 neg")
+  – with `sequence="other"` the hints about the natural sequence are no longer mistaken for the chosen one.
 
 ## [3.6.0] - 2026-10-26
 
@@ -775,6 +876,9 @@ available.
   returns I_operating − I_resonance, so `formulas.detuning` and `formulas.sqrt2_method` give the sign of the angle
   method; the resonance-curve formulas of the predecessor used the opposite sign.
 
+[3.7.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.7.0
+[3.6.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.6.0
+[3.5.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.5.0
 [3.4.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.4.0
 [3.3.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.3.0
 [3.2.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.2.0

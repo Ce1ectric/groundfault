@@ -74,7 +74,8 @@ __all__ = ["STATES", "SEQUENCES", "SIGNIFICANCE", "T_SETTLE_S", "NOISE_FACTOR", 
            "polarity", "faulted_phase", "fault_current_estimate", "detection_input", "fault_times", "settled_index",
            "fault_end_index", "estimate_noise", "node_analysis", "plausibility_rows", "power_overview",
            "summary_text", "is_natural", "voltage_windows", "voltage_divider", "IV_MIN_CORRELATION",
-           "IV_MAX_ANGLE_DEG", "mv_network_impedance", "mv_network_series", "ct_angle_from_reference"]
+           "IV_MAX_ANGLE_DEG", "IV_CHUNK_S", "mv_network_impedance", "mv_network_series", "ct_angle_from_reference",
+           "transformer_impedance", "line_current_phasors", "KVL_MAX_DEVIATION_PCT", "KVL_TAP_SPREAD_PCT"]
 
 STATES = ("pre_fault", "fault", "post_fault")
 """States of the transformer node: before, during (reference windows of the steady-state interval) and after the
@@ -93,6 +94,42 @@ window-to-window noise of its active and reactive component ([`estimate_noise`][
 – the estimate fluctuates with the load unbalance much more than a measured fault current."""
 
 i18n.register({
+    "transformer.kvl_reversed": {
+        "en": "Transformer currents reversed (generator reference arrow system): the transformer impedance from the "
+              "measured currents was capacitive.",
+        "de": "Trafoströme umgekehrt (Erzeugerzählpfeilsystem): Die Trafoimpedanz aus den gemessenen Strömen war "
+              "kapazitiv."},
+    "transformer.kvl_deviation": {
+        "en": "Order(s) {orders}: the two estimates of the transformer impedance (phasors, variations) differ by more "
+              "than {limit:g} % – too little variation of the current, or a tap change of the transformer within a "
+              "range; longer undisturbed ranges help, and a range must not contain a tap change.",
+        "de": "Ordnung(en) {orders}: Die beiden Schätzungen der Trafoimpedanz (Zeiger, Schwankungen) weichen um mehr "
+              "als {limit:g} % voneinander ab – zu wenig Schwankung des Stroms oder eine Stufenschaltung des Trafos "
+              "innerhalb eines Bereichs; längere ungestörte Bereiche helfen, ein Bereich darf keine Stufenschaltung "
+              "enthalten."},
+    "transformer.kvl_taps": {
+        "en": "The voltage ratio of the transformer differs between the ranges by {spread:.2f} % ({low:.4f} … "
+              "{high:.4f}, fundamental) – different tap positions. The ratio is fitted per range; the transformer "
+              "impedance is the mean over these tap positions (it changes by a few percent with the tap).",
+        "de": "Die Spannungsübersetzung des Trafos unterscheidet sich zwischen den Bereichen um {spread:.2f} % "
+              "({low:.4f} … {high:.4f}, Grundschwingung) – unterschiedliche Stufenstellungen. Die Übersetzung wird je "
+              "Bereich bestimmt; die Trafoimpedanz ist der Mittelwert über diese Stufenstellungen (sie ändert sich "
+              "mit der Stufe um einige Prozent)."},
+    "transformer.phasor_settings": {
+        "en": "{name} is a phasor file: its windows were computed with {file} – the settings given ({given}) are not "
+              "applied to it. Write the phasor file again with these settings, or evaluate the recording.",
+        "de": "{name} ist eine Zeigerdatei: Ihre Fenster wurden mit {file} berechnet – die angegebenen Einstellungen "
+              "({given}) wirken darauf nicht. Die Zeigerdatei mit diesen Einstellungen neu schreiben oder die "
+              "Aufzeichnung auswerten."},
+    "transformer.current_zero_sum": {
+        "en": "Line current {phase} of the transformer not recorded – computed from I_L1 + I_L2 + I_L3 = 0 (no "
+              "zero-sequence current through the transformer). That holds in undisturbed operation at the harmonic "
+              "orders; during the earth fault only if the coils are not connected to the star point of the "
+              "transformer – otherwise the fault-related values of the transformer node are wrong.",
+        "de": "Leiterstrom {phase} des Trafos nicht aufgezeichnet – aus I_L1 + I_L2 + I_L3 = 0 berechnet (kein "
+              "Nullstrom durch den Trafo). Das gilt im ungestörten Betrieb bei den Oberschwingungen; im Erdschluss nur, "
+              "wenn die Spulen nicht am Sternpunkt des Trafos angeschlossen sind – sonst sind die fehlerbezogenen Werte "
+              "des Trafoknotens falsch."},
     "transformer.polarity_reversed": {
         "en": "Transformer currents measured in the generator reference arrow system (upstream impedance capacitive, "
               "mean angle {angle:.0f}° over {count} orders/sequences) – reversed for P, Q and the impedances.",
@@ -176,6 +213,10 @@ i18n.register({
     "transformer.iv_intervals": {
         "en": "{n} recordings but {k} interval lists – give one list of undisturbed ranges per recording.",
         "de": "{n} Aufzeichnungen, aber {k} Bereichslisten – je Aufzeichnung eine Liste ungestörter Bereiche angeben."},
+    "transformer.iv_roles_count": {
+        "en": "{n} recordings but {k} role assignments – give one assignment for all recordings or one per recording.",
+        "de": "{n} Aufzeichnungen, aber {k} Rollenzuordnungen – eine Zuordnung für alle oder eine je Aufzeichnung "
+              "angeben."},
     "transformer.iv_roles": {
         "en": "{name}: the MV network impedance needs the transformer currents (i_l1 … i_l3), the MV busbar voltages "
               "(u_l1e …) and the HV voltages (u_hv_l1e …) in one recording.",
@@ -247,6 +288,32 @@ i18n.register_labels(
 
 
 # ====================================================================== windows and states
+def line_current_phasors(X: np.ndarray, il: Sequence[Optional[int]]) -> np.ndarray:
+    """Phasors of the three line currents from the window analysis – a missing one (None in ``il``) from the zero
+    sum I_L1 + I_L2 + I_L3 = 0.
+
+    The zero sum holds when no zero-sequence current flows through the transformer: an MV winding in delta or with
+    an isolated star point, or – also with the coils at the star point of the transformer – in undisturbed
+    operation at the harmonic orders (the zero-sequence voltage of the busbar is then nearly zero). During an earth
+    fault with the coils at the star point of the transformer it does not hold.
+
+    Parameters
+    ----------
+    X : numpy.ndarray
+        Phasors per window and channel (windows × channels × …), e.g. ``block.X``.
+    il : sequence
+        Channel indices of L1, L2, L3 ([`line_currents_completed`][groundfault.channels.RoleAssignment.line_currents_completed]).
+
+    Returns
+    -------
+    numpy.ndarray
+        windows × 3 × … (the trailing dimensions of ``X``).
+    """
+    known = [k for k in il if k is not None]
+    cols = [X[:, k] if k is not None else -(X[:, known[0]] + X[:, known[1]]) for k in il]
+    return np.stack(cols, axis=1)
+
+
 def sequence_windows(block, roles, orders: Sequence[int], voltages: str = "mv",
                      windows: Optional[np.ndarray] = None) -> Optional[dict]:
     """Per window of an interval: symmetrical components of the voltages and of the transformer currents per order,
@@ -257,7 +324,8 @@ def sequence_windows(block, roles, orders: Sequence[int], voltages: str = "mv",
     block : object
         Window analysis of an interval (``Result.steady_state``, ``Result.pre_fault`` …).
     roles : RoleAssignment
-        Channel roles (line currents ``i_l1`` … ``i_l3`` and line-to-earth voltages).
+        Channel roles (line currents ``i_l1`` … ``i_l3`` – one of them may be missing, see
+        [`line_current_phasors`][groundfault.transformer.line_current_phasors] – and line-to-earth voltages).
     orders : sequence of int
         Orders (computed in ``block``).
     voltages : {"mv", "hv"}, optional
@@ -273,7 +341,7 @@ def sequence_windows(block, roles, orders: Sequence[int], voltages: str = "mv",
         [`SEQUENCES`][groundfault.transformer.SEQUENCES]), ``S`` = 3·U·I* (same shape), ``S_phases`` = Σ_x U_x·I_x*
         (windows × orders) and ``t`` (window centres in s); None if a role is missing or no window is left.
     """
-    il = roles.line_currents
+    il = roles.line_currents_completed
     ul = roles.line_to_earth if voltages == "mv" else roles.line_to_earth_hv
     le_ref = roles.line_to_earth or roles.line_to_earth_hv
     if block is None or il is None or ul is None or le_ref is None:
@@ -286,7 +354,7 @@ def sequence_windows(block, roles, orders: Sequence[int], voltages: str = "mv",
     ref = X[:, le_ref[0], block.ix(1)] - X[:, le_ref[1], block.ix(1)]
     rot = np.exp(-1j * np.outer(np.angle(ref), np.asarray(orders, float)))[:, None, :]       # (n_w, 1, n_o)
     U = X[:, ul, :][:, :, ix] * rot
-    I = X[:, il, :][:, :, ix] * rot
+    I = line_current_phasors(X, il)[:, :, ix] * rot
     Us = np.stack(fortescue(U[:, 0], U[:, 1], U[:, 2]), axis=1)
     Is = np.stack(fortescue(I[:, 0], I[:, 1], I[:, 2]), axis=1)
     return dict(U=Us, I=Is, S=3.0 * Us * np.conj(Is), S_phases=(U * np.conj(I)).sum(axis=1), t=block.t_mid[ok])
@@ -466,7 +534,7 @@ def fault_current_estimate(fault_block, base_block, roles, sign: float = 1.0):
         (None without coil currents) – all in the common angle reference of U_L1-L2 – and the index of the faulted
         phase; None without line currents, MV line-to-earth voltages or windows.
     """
-    il, le = roles.line_currents, roles.line_to_earth
+    il, le = roles.line_currents_completed, roles.line_to_earth
     if fault_block is None or base_block is None or il is None or not le:
         return None
     ph = faulted_phase(fault_block, roles)
@@ -477,7 +545,8 @@ def fault_current_estimate(fault_block, base_block, roles, sign: float = 1.0):
     def i2_u0(b):
         X1 = b.X[:, :, b.ix(1)]
         rot = np.exp(-1j * np.angle(X1[:, le[0]] - X1[:, le[1]]))
-        i2 = fortescue(*(X1[:, k] * rot for k in il))[2]
+        cur = line_current_phasors(X1, il)
+        i2 = fortescue(*(cur[:, j] * rot for j in range(3)))[2]
         u0 = sum(X1[:, k] * rot for k in le) / 3.0
         return i2, u0
     i2, u0 = i2_u0(fault_block)
@@ -837,6 +906,80 @@ def _angles_per_order(angle_deg, orders: Sequence[int]) -> np.ndarray:
     return np.array([table[m] for m in orders])
 
 
+IV_CHUNK_S = 30.0
+"""Length in s of the pieces in which [`mv_network_impedance`][groundfault.transformer.mv_network_impedance] reads a
+long undisturbed range (whole windows; the deviations still refer to the mean of the whole range)."""
+
+
+def _chunks(t0: float, t1: float, T_win: float) -> List[Tuple[float, float]]:
+    """``[t0, t1)`` in pieces of about [`IV_CHUNK_S`][groundfault.transformer.IV_CHUNK_S] – each a whole number of
+    windows, so the window grid is that of one block."""
+    step = max(1, int(IV_CHUNK_S / T_win)) * T_win
+    out, a = [], t0
+    while t1 - a >= T_win - 1e-9:
+        b = min(t1, a + step)
+        out.append((a, b))
+        a = b
+    return out or [(t0, t1)]
+
+
+def _roles_per_recording(roles, n: int) -> list:
+    """One role assignment (or None) per recording from one assignment or a sequence of them."""
+    if isinstance(roles, (list, tuple)):
+        if len(roles) != n:
+            raise ValueError(tr("transformer.iv_roles_count", n=n, k=len(roles)))
+        return list(roles)
+    return [roles] * n
+
+
+def _roles_of(rec, roles):
+    """Roles of a recording: the given ones, else those stored with a phasor file, else detected from the names."""
+    if roles is not None:
+        return roles
+    if hasattr(rec, "window_blocks"):
+        return rec.roles
+    from .channels import detect_roles
+    return detect_roles(rec.channel_names, rec.units)
+
+
+def _recording_hints(rec, settings) -> List[str]:
+    """Hints on a recording of the transformer node: units converted when it was opened, and settings that a phasor
+    file cannot follow (its windows are fixed)."""
+    out = []
+    unit = rec.unit_hint() if hasattr(rec, "unit_hint") else None
+    if unit:
+        out.append(unit)
+    if settings is not None and hasattr(rec, "window_blocks"):
+        have = getattr(rec, "settings", {}) or {}
+        want = dict(T_win_s=float(settings.T_win), T_hop_s=float(settings.T_hop or settings.T_win),
+                    window=settings.window, dc=settings.dc, f_nominal_hz=float(settings.f_nominal))
+        diff = [k for k, v in want.items() if have.get(k) is not None and have[k] != v
+                and not (isinstance(v, float) and abs(float(have[k]) - v) <= 1e-12 * max(1.0, abs(v)))]
+        if diff:
+            show = lambda d: ", ".join("%s=%s" % (k, d[k]) for k in diff)
+            out.append(tr("transformer.phasor_settings", name=os.path.basename(rec.cfg_path), file=show(have),
+                          given=show(want)))
+    return out
+
+
+def _analyses(rec, roles, t0: float, t1: float, e, orders: Sequence[int], name: str = "undisturbed"):
+    """Window analyses of the range ``[t0, t1)`` of a recording – read piece by piece
+    ([`IV_CHUNK_S`][groundfault.transformer.IV_CHUNK_S]: little RAM) – or the pieces of a phasor file
+    ([`PhasorRecording`][groundfault.phasors.PhasorRecording]) in this range."""
+    if hasattr(rec, "window_blocks"):
+        yield from rec.window_blocks(t0, t1, orders, name)
+        return
+    from .evaluation import _analyse, load_blocks
+    for c0, c1 in _chunks(float(t0), float(t1), e.T_win):
+        bl = load_blocks(rec, {"u": (c0, c1)})
+        b = _analyse(name, *bl["u"], rec, roles, e)
+        del bl
+        missing = [m for m in orders if m not in b.orders]
+        if missing:
+            raise ValueError(tr("transformer.iv_orders", orders=missing))
+        yield b
+
+
 def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=None, settings=None, roles=None,
                          sign: Optional[float] = None, Z_hv=None, Z_up=None, ct_angle_deg=None, n_boot: int = 1000,
                          block_windows: int = 10, seed: int = 0, min_correlation: float = IV_MIN_CORRELATION,
@@ -888,8 +1031,9 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     ----------
     recordings : Recording, str or sequence
         Recording(s) with the transformer line currents (``i_l1`` … ``i_l3``, MV side), the MV busbar voltages
-        (``u_l1e`` …) and the HV voltages (``u_hv_l1e`` …) in one device; a path opens the ``.cfg`` file. Several
-        recordings are pooled (same transformer, same polarity of the current transformers).
+        (``u_l1e`` …) and the HV voltages (``u_hv_l1e`` …) in one device; a path opens the ``.cfg`` or ``.mat`` file
+        or a phasor file ([`groundfault.phasors`][groundfault.phasors]). Several recordings are pooled (same
+        transformer, same polarity of the current transformers).
     orders : sequence of int, optional
         Orders (computed by the window analysis of ``settings``).
     intervals : list, optional
@@ -897,8 +1041,10 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
         whole recording. For a recording of an earth fault: the pre-fault and post-fault ranges.
     settings : Settings, optional
         Window analysis (window length, frequency estimation); default ``Settings()``.
-    roles : RoleAssignment, optional
-        Channel roles (default: detected from the channel names of each recording).
+    roles : RoleAssignment or sequence, optional
+        Channel roles – one assignment for all recordings or one per recording (e.g. with the roles of the
+        corrections file, [`open_corrected`][groundfault.corrections.open_corrected]); default: detected from the
+        channel names of each recording.
     sign : float, optional
         Factor of the currents to the consumer reference arrow system of the MV network (+1 as measured, −1
         reversed). None: from the passivity of the result – Z_MV has a positive real part; the hints say so.
@@ -957,9 +1103,8 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     Systematic limits: an MV source whose emission follows the HV voltage is treated as part of the MV network, and
     without ``Z_hv`` the HV share of Z_up couples the MV variations weakly into the instrument.
     """
-    from .channels import detect_roles
     from .comtrade import open_recording
-    from .evaluation import Settings, _analyse, load_blocks
+    from .evaluation import Settings
 
     e = settings or Settings()
     recs = list(recordings) if isinstance(recordings, (list, tuple)) else [recordings]
@@ -981,30 +1126,37 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     rot = np.exp(-1j * np.radians(ct_angles))[None, None, :]
     parts = {"U": [], "I": [], "H": []}
     t_ratio = []
-    for r, iv in zip(recs, ivs):
-        rec = open_recording(r, emit_warnings=False) if isinstance(r, str) else r
-        ro = roles if roles is not None else detect_roles(rec.channel_names, rec.units)
-        if ro.line_currents is None or ro.line_to_earth is None or ro.line_to_earth_hv is None:
+    per_rec = _roles_per_recording(roles, len(recs))
+    used_roles, rec_hints = [], []
+    for r, iv, ro in zip(recs, ivs, per_rec):
+        rec = open_recording(r, emit_warnings=False) if isinstance(r, (str, os.PathLike)) else r
+        ro = _roles_of(rec, ro)
+        used_roles.append(ro)
+        rec_hints += _recording_hints(rec, settings)
+        if ro.line_currents_completed is None or ro.line_to_earth is None or ro.line_to_earth_hv is None:
             raise ValueError(tr("transformer.iv_roles", name=os.path.basename(rec.cfg_path)))
         for t0, t1 in (iv or [(0.0, rec.duration_s)]):
-            bl = load_blocks(rec, {"u": (float(t0), float(t1))})
-            b = _analyse("undisturbed", *bl["u"], rec, ro, e)
-            missing = [m for m in orders if m not in b.orders]
-            if missing:
-                raise ValueError(tr("transformer.iv_orders", orders=missing))
-            mv = sequence_windows(b, ro, orders, "mv")
-            hv = sequence_windows(b, ro, orders, "hv")
-            if mv is None or hv is None or mv["U"].shape[0] < 2:
+            chunks = {"U": [], "I": [], "H": []}
+            for b in _analyses(rec, ro, t0, t1, e, orders):          # long ranges piece by piece: little RAM
+                mv = sequence_windows(b, ro, orders, "mv")
+                hv = sequence_windows(b, ro, orders, "hv")
+                if mv is None or hv is None:
+                    continue
+                chunks["U"].append(mv["U"]); chunks["I"].append(mv["I"]); chunks["H"].append(hv["U"])
+                f = voltage_windows(b, ro, [1])
+                if f is not None:
+                    t_ratio.append(complex(np.mean(f["hv"][:, 1, 0] / f["mv"][:, 1, 0])))
+            if not chunks["U"] or sum(x.shape[0] for x in chunks["U"]) < 2:
                 continue
-            parts["U"].append(mv["U"] - mv["U"].mean(axis=0))
-            parts["I"].append((mv["I"] - mv["I"].mean(axis=0)) * rot)
-            parts["H"].append(hv["U"] - hv["U"].mean(axis=0))
-            f = voltage_windows(b, ro, [1])
-            if f is not None:
-                t_ratio.append(complex(np.mean(f["hv"][:, 1, 0] / f["mv"][:, 1, 0])))
+            Uc, Ic, Hc = (np.concatenate(chunks[k]) for k in ("U", "I", "H"))
+            parts["U"].append(Uc - Uc.mean(axis=0))                 # deviations from the mean of the interval
+            parts["I"].append((Ic - Ic.mean(axis=0)) * rot)
+            parts["H"].append(Hc - Hc.mean(axis=0))
     if not parts["U"]:
         raise ValueError(tr("transformer.iv_no_windows"))
     U, I, H = (np.concatenate(parts[k]) for k in ("U", "I", "H"))
+    zero_sum = sorted({"L%d" % (j + 1) for ro in used_roles for j, k in enumerate(ro.line_currents_completed)
+                       if k is None})
     n = U.shape[0]
     tt = complex(np.median(np.real(t_ratio)), np.median(np.imag(t_ratio))) if t_ratio else complex("nan")
     ratio = float(abs(tt))
@@ -1019,7 +1171,7 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
 
     Z = _iv_estimate(U, I, H)
     c_ih, c_uh = correlations(H)
-    hints = []
+    hints = list(dict.fromkeys(rec_hints)) + [tr("transformer.current_zero_sum", phase=ph) for ph in zero_sum]
     if sign is None:
         use = [(s, j) for s in (1, 2) for j, m in enumerate(orders)
                if m % 3 and np.isfinite(Z[s, j]) and c_ih[s, j] >= min_correlation]
@@ -1074,13 +1226,19 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
                              Z_low_Ohm=float(lo), Z_high_Ohm=float(hi), angle_low_deg=float(alo),
                              angle_high_deg=float(ahi), corr_I_hv=float(c_ih[s, j]), corr_U_hv=float(c_uh[s, j]),
                              hv_share=sh, instrument=instrument, reliable=ok))
-    inductive = [r["order"] for r in rows if r["Z_angle_deg"] > max_angle_deg and r["order"] % 3]
-    weak = [r["order"] for r in rows if r["order"] % 3 and r["order"] not in inductive
-            and not (r["corr_I_hv"] >= min_correlation and r["R_Ohm"] > 0)]
-    if inductive:
-        hints.append(tr("transformer.iv_inductive", orders=sorted(set(inductive)), angle=max_angle_deg))
-    if weak:
-        hints.append(tr("transformer.iv_weak", orders=sorted(set(weak)), corr=min_correlation))
+    inductive_rows = [r for r in rows if r["Z_angle_deg"] > max_angle_deg and r["order"] % 3]
+    inductive = [r["order"] for r in inductive_rows]
+    weak_rows = [r for r in rows if r["order"] % 3 and r["order"] not in inductive
+                 and not (r["corr_I_hv"] >= min_correlation and r["R_Ohm"] > 0)]
+
+    def labels(rs):                   # order and sequence, e.g. "5 neg, 7 pos" ("5 Gegen, 7 Mit")
+        return ", ".join("%d %s" % (r["order"], i18n.value_label("sequence", r["sequence"]))
+                         for r in sorted(rs, key=lambda r: (r["order"], r["sequence"] != "pos")))
+
+    if inductive_rows:
+        hints.append(tr("transformer.iv_inductive", orders=labels(inductive_rows), angle=max_angle_deg))
+    if weak_rows:
+        hints.append(tr("transformer.iv_weak", orders=labels(weak_rows), corr=min_correlation))
     if min_hv_share is not None:
         low = sorted((r["order"], r["hv_share"]) for r in rows if r["natural_sequence"] and r["order"] % 3
                      and r["order"] not in inductive and not (r["hv_share"] >= min_hv_share))
@@ -1107,7 +1265,8 @@ def mv_network_series(recordings, orders: Sequence[int] = (5, 7), intervals=None
                       sign: Optional[float] = None, Z_hv=None, Z_up=None, ct_angle_deg=None, n_boot: int = 200,
                       block_windows: int = 10, seed: int = 0, min_correlation: float = IV_MIN_CORRELATION,
                       max_angle_deg: float = IV_MAX_ANGLE_DEG,
-                      min_hv_share: Optional[float] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
+                      min_hv_share: Optional[float] = None,
+                      sequence: str = "natural") -> Tuple[pd.DataFrame, pd.DataFrame]:
     """A series of undisturbed recordings of the same transformer node – e.g. one every hour of a measuring day –
     each evaluated on its own, and the pooled estimate of the reliable ones.
 
@@ -1122,17 +1281,23 @@ def mv_network_series(recordings, orders: Sequence[int] = (5, 7), intervals=None
     Parameters
     ----------
     recordings : sequence
-        Recordings or paths of ``.cfg`` files.
+        Recordings or paths of ``.cfg`` or ``.mat`` files or of phasor files
+        ([`groundfault.phasors`][groundfault.phasors]).
     orders, settings, roles, sign, Z_hv, Z_up, ct_angle_deg, n_boot, block_windows, seed, min_correlation, \
 max_angle_deg, min_hv_share
         As in [`mv_network_impedance`][groundfault.transformer.mv_network_impedance].
     intervals : list, optional
         One list of undisturbed time ranges per recording (None = the whole recordings).
+    sequence : {"natural", "other"}, optional
+        Sequence of each order that is evaluated and pooled: the natural one (default – it carries the harmonic
+        sources and the larger values) or the other one. Where the sources of the MV network drive the variation of
+        the natural sequence (``hv_share`` small), the other sequence may still be driven from the HV side; a
+        symmetrical MV network has the same impedance in both sequences. Compare the ``hv_share`` of both.
 
     Returns
     -------
     (pandas.DataFrame, pandas.DataFrame)
-        Per recording and order (natural sequence): ``recording``, ``start`` (time of the recording if known) and the
+        Per recording and order (the chosen sequence): ``recording``, ``start`` (time of the recording if known) and the
         columns of [`mv_network_impedance`][groundfault.transformer.mv_network_impedance]; and per order the pooled
         estimate of the reliable recordings with ``recordings`` (their number) and ``names`` – NaN where no recording
         of the order is reliable. The first table's ``attrs`` hold ``sign`` and the ``hints`` per recording.
@@ -1144,24 +1309,28 @@ max_angle_deg, min_hv_share
         have one entry per recording.
     """
     from .comtrade import open_recording
+    from .legacy import check_option
 
-    recs = [open_recording(r, emit_warnings=False) if isinstance(r, str) else r for r in recordings]
+    check_option("sequence", sequence, ("natural", "other"))
+    natural = sequence == "natural"
+    recs = [open_recording(r, emit_warnings=False) if isinstance(r, (str, os.PathLike)) else r for r in recordings]
     ivs = [None] * len(recs) if intervals is None else list(intervals)
     if len(ivs) != len(recs):
         raise ValueError(tr("transformer.iv_intervals", n=len(recs), k=len(ivs)))
     orders = [int(m) for m in orders]
-    common = dict(settings=settings, roles=roles, Z_hv=Z_hv, Z_up=Z_up, ct_angle_deg=ct_angle_deg,
+    per_rec = _roles_per_recording(roles, len(recs))
+    common = dict(settings=settings, Z_hv=Z_hv, Z_up=Z_up, ct_angle_deg=ct_angle_deg,
                   block_windows=block_windows, seed=seed, min_correlation=min_correlation,
                   max_angle_deg=max_angle_deg, min_hv_share=min_hv_share)
     if sign is None:
-        sign = mv_network_impedance(recs, orders, intervals=ivs, n_boot=1, **common).attrs["sign"]
+        sign = mv_network_impedance(recs, orders, intervals=ivs, n_boot=1, roles=per_rec, **common).attrs["sign"]
     rows, hints = [], {}
-    for rec, iv in zip(recs, ivs):
+    for rec, iv, ro in zip(recs, ivs, per_rec):
         name = os.path.splitext(os.path.basename(rec.cfg_path))[0]
-        df = mv_network_impedance(rec, orders, intervals=iv, sign=sign, n_boot=n_boot, **common)
+        df = mv_network_impedance(rec, orders, intervals=iv, sign=sign, n_boot=n_boot, roles=ro, **common)
         hints[name] = df.attrs["hints"]
         start = rec.t_start.isoformat(sep=" ") if getattr(rec, "t_start", None) else None
-        for _, r in df[df.natural_sequence].sort_values("order").iterrows():
+        for _, r in df[df.natural_sequence == natural].sort_values("order").iterrows():
             rows.append(dict(recording=name, start=start, **r.to_dict()))
     table = pd.DataFrame(rows)
     pooled = []
@@ -1170,11 +1339,13 @@ max_angle_deg, min_hv_share
         use = [rec for rec in recs if os.path.splitext(os.path.basename(rec.cfg_path))[0] in set(ok.recording)]
         if use:
             sel = [iv for rec, iv in zip(recs, ivs) if rec in use]
-            df = mv_network_impedance(use, [m], intervals=sel, sign=sign, n_boot=n_boot, **common)
-            row = df[df.natural_sequence].iloc[0].to_dict()
+            sel_roles = [ro for rec, ro in zip(recs, per_rec) if rec in use]
+            df = mv_network_impedance(use, [m], intervals=sel, sign=sign, n_boot=n_boot, roles=sel_roles, **common)
+            row = df[df.natural_sequence == natural].iloc[0].to_dict()
         else:
             row = {c: float("nan") for c in _IV_COLUMNS}
-            row.update(order=m, sequence="pos" if is_natural(m, "pos") else "neg", natural_sequence=True, windows=0,
+            row.update(order=m, sequence="pos" if is_natural(m, "pos") == natural else "neg",
+                       natural_sequence=natural, windows=0,
                        instrument="", reliable=False)
         row.update(recordings=len(use), names=", ".join(os.path.splitext(os.path.basename(r.cfg_path))[0] for r in use))
         pooled.append(row)
@@ -1191,6 +1362,221 @@ def _channel_index(rec, channel) -> int:
     except (IndexError, KeyError):
         raise ValueError(tr("transformer.channel_unknown", channel=channel,
                             names=", ".join(rec.channel_names))) from None
+
+
+KVL_MAX_DEVIATION_PCT = 10.0
+"""Largest deviation in % between the two estimates of [`transformer_impedance`][groundfault.transformer.transformer_impedance]
+of a reliable value."""
+KVL_TAP_SPREAD_PCT = 0.5
+"""Spread in % of the voltage ratio of the fundamental between the ranges from which
+[`transformer_impedance`][groundfault.transformer.transformer_impedance] names different tap positions – below the
+step of an on-load tap changer (typically 1 to 2 %), above the scatter of the ratio of one tap position."""
+
+
+def _windows_of(recordings, orders, intervals, settings, roles):
+    """Per recording and undisturbed range: sequence components of the MV voltages, the transformer currents and the
+    HV voltages of every window (read piece by piece) → list of (U, I, H), the roles used and the hints on the
+    recordings."""
+    from .comtrade import open_recording
+    from .evaluation import Settings
+
+    e = settings or Settings()
+    recs = list(recordings) if isinstance(recordings, (list, tuple)) else [recordings]
+    if intervals is None:
+        ivs = [None] * len(recs)
+    elif len(recs) == 1 and len(intervals) and np.ndim(intervals[0]) == 1 and not isinstance(intervals[0][0],
+                                                                                              (list, tuple)):
+        ivs = [list(intervals)]
+    else:
+        ivs = list(intervals)
+    if len(ivs) != len(recs):
+        raise ValueError(tr("transformer.iv_intervals", n=len(recs), k=len(ivs)))
+    out, used_roles, rec_hints = [], [], []
+    for r, iv, ro in zip(recs, ivs, _roles_per_recording(roles, len(recs))):
+        rec = open_recording(r, emit_warnings=False) if isinstance(r, (str, os.PathLike)) else r
+        ro = _roles_of(rec, ro)
+        used_roles.append(ro)
+        rec_hints += _recording_hints(rec, settings)
+        if ro.line_currents_completed is None or ro.line_to_earth is None or ro.line_to_earth_hv is None:
+            raise ValueError(tr("transformer.iv_roles", name=os.path.basename(rec.cfg_path)))
+        for t0, t1 in (iv or [(0.0, rec.duration_s)]):
+            parts = {"U": [], "I": [], "H": []}
+            for b in _analyses(rec, ro, t0, t1, e, orders):
+                mv = sequence_windows(b, ro, orders, "mv")
+                hv = sequence_windows(b, ro, orders, "hv")
+                if mv is not None and hv is not None:
+                    parts["U"].append(mv["U"]); parts["I"].append(mv["I"]); parts["H"].append(hv["U"])
+            if parts["U"]:
+                out.append(tuple(np.concatenate(parts[k]) for k in ("U", "I", "H")))
+    if not out:
+        raise ValueError(tr("transformer.iv_no_windows"))
+    return out, used_roles, list(dict.fromkeys(rec_hints))
+
+
+def transformer_impedance(recordings, orders: Sequence[int] = (1, 5, 7), intervals=None, settings=None, roles=None,
+                          sign: Optional[float] = None, ct_angle_deg=None) -> pd.DataFrame:
+    """Impedance of the transformer per order from undisturbed operation – Kirchhoff's voltage law across the
+    transformer, with the HV and MV voltages and the transformer currents of one recording.
+
+    Between the HV and the MV voltage transformers there is only the transformer. Per order m and sequence
+
+        U_MV = a·U_HV − Z_T·I
+
+    (I: current from the HV into the MV network, MV side; a = e^{∓jk·30°}/t with the ratio t and the vector group
+    k). This is the series (short-circuit) equivalent circuit of a two-winding transformer referred to the MV side;
+    the magnetising current – a few tenths of a percent of the rated current – and the winding capacitances are
+    neglected, which holds at the orders of interest here (up to some kHz). a and Z_T are constant, the voltages and
+    currents of the windows vary with load and sources: least squares over the windows give both. Neither sources
+    nor network data enter – a passive two-port whose terminals are all measured; nameplate data are not needed.
+
+    Two estimates: from the phasors themselves (their mean level carries a, the variation of the current Z_T) and
+    from the variations alone (deviations from the mean of each range); their difference (``deviation_pct``) shows
+    the uncertainty. The natural sequence of an order carries the larger currents and gives the better value;
+    X_T/m is nearly constant over the orders (leakage reactance), R_T rises with the order (eddy-current and stray
+    losses of the windings).
+
+    **Tap changer.** The ratio t changes with the tap position (steps of typically 1 to 2 %), and with it the
+    impedance by a few percent. Recordings of a measuring day therefore differ in a: the estimate from the phasors
+    fits **one a per range** (recording or interval) and one common Z_T, so different tap positions do not distort
+    Z_T – a common a would turn the change of the ratio, which follows the load, into a wrong impedance of the
+    fundamental. Z_T is then the mean over the tap positions; a hint names the spread of the ratio
+    ([`KVL_TAP_SPREAD_PCT`][groundfault.transformer.KVL_TAP_SPREAD_PCT]). A range must not contain a tap change:
+    then the two estimates of the fundamental drift apart and the value is not reliable.
+
+    **Instrument transformers.** The ratio and angle errors of the HV voltage transformers are constant per order and
+    enter a, not Z_T. Those of the MV voltage transformers and of the current transformers enter Z_T: a ratio error
+    scales it, and an angle error δ of the current transformers turns it – R_T changes by about X_T·sin δ (1° at
+    250 Hz: 0.16 Ω for X_T = 9 Ω, as much as R_T itself), X_T hardly at all. Give the angle error
+    (``ct_angle_deg``, e.g. from [`ct_angle_from_reference`][groundfault.transformer.ct_angle_from_reference]) where
+    R_T matters; X_T is reliable without it.
+
+    Together with the HV network (from S″_k, or measured) the result gives the upstream impedance Z_up = Z_T + Z_HV
+    of the forecast without an earth fault (V3) when the nameplate of the transformer is not at hand – and checks it
+    when it is.
+
+    Parameters
+    ----------
+    recordings : Recording, str or sequence
+        Recording(s) with the transformer line currents (``i_l1`` … ``i_l3``, MV side; one of them may be missing,
+        see [`line_current_phasors`][groundfault.transformer.line_current_phasors]), the MV busbar voltages
+        (``u_l1e`` …) and the HV voltages (``u_hv_l1e`` …) in one device; a path opens the ``.cfg`` or ``.mat``
+        file or a phasor file ([`groundfault.phasors`][groundfault.phasors]). Several recordings are pooled.
+    orders : sequence of int, optional
+        Orders (computed by the window analysis of ``settings``).
+    intervals : list, optional
+        Undisturbed time ranges in s, as in [`mv_network_impedance`][groundfault.transformer.mv_network_impedance].
+    settings : Settings, optional
+        Window analysis; default ``Settings()``. A phasor file keeps the windows it was written with (a hint names
+        settings that differ).
+    roles : RoleAssignment or sequence, optional
+        Channel roles, one for all recordings or one per recording; default: detected from the channel names.
+    sign : float, optional
+        Factor of the currents to the consumer reference arrow system of the MV network (+1 as measured, −1
+        reversed). None: from the result – the transformer is inductive.
+    ct_angle_deg : float, dict or pandas.DataFrame, optional
+        Angle error of the current transformers in degrees (phase of the recorded minus phase of the true current),
+        as in [`mv_network_impedance`][groundfault.transformer.mv_network_impedance]: one value for all orders,
+        ``{order: angle}`` or the table of
+        [`ct_angle_from_reference`][groundfault.transformer.ct_angle_from_reference]. The current phasors are turned
+        back before the fit. None: no correction.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per order and sequence (``pos``, ``neg``): ``order``, ``sequence``, ``natural_sequence``,
+        ``windows``, ``Z_T_Ohm``, ``Z_T_angle_deg``, ``R_T_Ohm``, ``X_T_Ohm``, ``X_T_per_order_Ohm`` (X_T/m), the
+        estimate from the variations ``Z_T_variation_Ohm``, ``deviation_pct`` between both, ``ratio`` (t = 1/|a|,
+        the mean over the ranges weighted with their windows), ``ratio_angle_deg`` (angle of a),
+        ``ratio_spread_pct`` (largest minus smallest ratio of the ranges in % – NaN for one range), ``ranges``
+        (their number), ``residual_pct`` (relative residual of the fit) and ``reliable``. ``df.attrs`` holds
+        ``sign``, ``hints`` and ``ratios`` (the ratio of the fundamental per range, if order 1 was asked for).
+
+    Raises
+    ------
+    ValueError
+        If a recording lacks transformer currents, MV or HV voltages, if an order is not computed or if no window
+        is left.
+    """
+    orders = [int(m) for m in orders]
+    data, used, hints = _windows_of(recordings, orders, intervals, settings, roles)
+    zero_sum = sorted({"L%d" % (j + 1) for ro in used for j, k in enumerate(ro.line_currents_completed) if k is None})
+    hints = hints + [tr("transformer.current_zero_sum", phase=ph) for ph in zero_sum]
+    sizes = np.array([d[0].shape[0] for d in data])
+    index = np.repeat(np.arange(len(data)), sizes)                   # range of every window
+    rot = np.exp(-1j * np.radians(_angles_per_order(ct_angle_deg, orders)))[None, None, :]
+    data = [(u, i * rot, h) for u, i, h in data]                     # angle error of the current transformers
+    U = np.concatenate([d[0] for d in data]); I = np.concatenate([d[1] for d in data])
+    H = np.concatenate([d[2] for d in data])
+    dev = [tuple(x - x.mean(axis=0) for x in d) for d in data]
+    dU = np.concatenate([d[0] for d in dev]); dI = np.concatenate([d[1] for d in dev])
+    dH = np.concatenate([d[2] for d in dev])
+
+    def fit(y, h, i, groups=None):
+        """Least squares y = a·h + b·i – with ``groups`` one a per range (the tap position may differ) → the a of the
+        ranges (NaN for a range without windows), b and the relative residual."""
+        n_g = 1 if groups is None else len(data)
+        ok = np.isfinite(h) & np.isfinite(i) & np.isfinite(y)
+        g = np.zeros(len(y), int) if groups is None else groups
+        present = np.unique(g[ok])
+        a = np.full(n_g, complex("nan"))
+        if ok.sum() < len(present) + 2:
+            return a, complex("nan"), float("nan")
+        A = np.zeros((int(ok.sum()), len(present) + 1), complex)
+        for c, r in enumerate(present):
+            A[:, c] = np.where(g[ok] == r, h[ok], 0.0)
+        A[:, -1] = i[ok]
+        c = np.linalg.lstsq(A, y[ok], rcond=None)[0]
+        res = y[ok] - A @ c
+        a[present] = c[:-1]
+        return a, complex(c[-1]), float(np.sqrt(np.mean(np.abs(res) ** 2) / np.mean(np.abs(y[ok]) ** 2)))
+
+    raw = {}
+    for j, m in enumerate(orders):
+        for s, seq in ((1, "pos"), (2, "neg")):
+            a, b, res = fit(U[:, s, j], H[:, s, j], I[:, s, j], index)
+            _, b2, _ = fit(dU[:, s, j], dH[:, s, j], dI[:, s, j])
+            raw[(m, seq)] = (a, b, b2, res)
+    if sign is None:                                  # the transformer is inductive: Z_T = −sign·b has X > 0
+        votes = [np.sign(-raw[(m, s)][1].imag) for m in orders for s in ("pos", "neg")
+                 if is_natural(m, s) and np.isfinite(raw[(m, s)][1])]
+        sign = 1.0 if sum(votes) >= 0 else -1.0
+        if sign < 0:
+            hints.append(tr("transformer.kvl_reversed"))
+    rows, unsure = [], []
+    for m in orders:
+        for seq in ("pos", "neg"):
+            a, b, b2, res = raw[(m, seq)]
+            z, z2 = -sign * b, -sign * b2
+            deviation = 100.0 * abs(z2 - z) / abs(z) if np.isfinite(z) and abs(z) > 0 else float("nan")
+            ok = bool(np.isfinite(deviation) and deviation <= KVL_MAX_DEVIATION_PCT and z.imag > 0)
+            if is_natural(m, seq) and not ok:
+                unsure.append(m)
+            have = np.isfinite(a) & (np.abs(a) > 0)
+            a_mean = complex(np.sum(a[have] * sizes[have]) / sizes[have].sum()) if have.any() else complex("nan")
+            t = 1.0 / np.abs(a[have])
+            rows.append(dict(order=m, sequence=seq, natural_sequence=is_natural(m, seq), windows=int(U.shape[0]),
+                             Z_T_Ohm=abs(z), Z_T_angle_deg=_deg(z), R_T_Ohm=z.real, X_T_Ohm=z.imag,
+                             X_T_per_order_Ohm=z.imag / m, Z_T_variation_Ohm=abs(z2), deviation_pct=deviation,
+                             ratio=1.0 / abs(a_mean) if np.isfinite(a_mean) and abs(a_mean) > 0 else float("nan"),
+                             ratio_angle_deg=_deg(a_mean),
+                             ratio_spread_pct=(100.0 * float((t.max() - t.min()) / t.mean()) if t.size > 1
+                                               else float("nan")),
+                             ranges=int(have.sum()), residual_pct=100.0 * res, reliable=ok))
+    if unsure:
+        hints.append(tr("transformer.kvl_deviation", orders=unsure, limit=KVL_MAX_DEVIATION_PCT))
+    ratios = None
+    if 1 in orders:                                   # tap positions: the ratio of the fundamental per range
+        a1 = raw[(1, "pos")][0]
+        ratios = [float(1.0 / abs(x)) if np.isfinite(x) and abs(x) > 0 else float("nan") for x in a1]
+        t = np.array([x for x in ratios if np.isfinite(x)])
+        if t.size > 1 and 100.0 * (t.max() - t.min()) / t.mean() > KVL_TAP_SPREAD_PCT:
+            hints.append(tr("transformer.kvl_taps", spread=100.0 * (t.max() - t.min()) / t.mean(), low=t.min(),
+                            high=t.max()))
+    df = pd.DataFrame(rows)
+    df.attrs["sign"] = float(sign)
+    df.attrs["hints"] = hints
+    df.attrs["ratios"] = ratios
+    return df
 
 
 def ct_angle_from_reference(recording, channel, reference, orders: Sequence[int] = (5, 7), interval=None,
@@ -1210,7 +1596,8 @@ def ct_angle_from_reference(recording, channel, reference, orders: Sequence[int]
     Parameters
     ----------
     recording : Recording or str
-        Recording with both channels; a path opens the ``.cfg`` file.
+        Recording with both channels; a path opens the ``.cfg`` or ``.mat`` file or a phasor file
+        ([`groundfault.phasors`][groundfault.phasors]).
     channel, reference : int or str
         The channel to check and the reference: index, full channel name or short name (e.g. ``"I1"``).
     orders : sequence of int, optional
@@ -1237,18 +1624,26 @@ def ct_angle_from_reference(recording, channel, reference, orders: Sequence[int]
     from .channels import detect_roles
 
     e = settings or Settings()
-    rec = open_recording(recording, emit_warnings=False) if isinstance(recording, str) else recording
+    rec = open_recording(recording, emit_warnings=False) if isinstance(recording, (str, os.PathLike)) else recording
     j_ch, j_ref = _channel_index(rec, channel), _channel_index(rec, reference)
     t0, t1 = interval if interval is not None else (0.0, rec.duration_s)
-    ro = detect_roles(rec.channel_names, rec.units)
-    bl = load_blocks(rec, {"u": (float(t0), float(t1))})
-    b = _analyse("reference", *bl["u"], rec, ro, e)
     orders = [int(m) for m in orders]
-    missing = [m for m in orders if m not in b.orders]
-    if missing:
-        raise ValueError(tr("transformer.iv_orders", orders=missing))
-    ok = ~b.nan_window
-    X = b.X[ok]
+    if hasattr(rec, "window_blocks"):                 # phasor file: its pieces (the ratio of two channels of a
+        pieces = rec.window_blocks(t0, t1, orders, "reference")      # window does not depend on the piece)
+        if not pieces:
+            raise ValueError(tr("transformer.iv_no_windows"))
+        b = pieces[0]
+        ok = np.concatenate([~p.nan_window for p in pieces])
+        X = np.concatenate([p.X for p in pieces])[ok]
+    else:
+        ro = detect_roles(rec.channel_names, rec.units)
+        bl = load_blocks(rec, {"u": (float(t0), float(t1))})
+        b = _analyse("reference", *bl["u"], rec, ro, e)
+        missing = [m for m in orders if m not in b.orders]
+        if missing:
+            raise ValueError(tr("transformer.iv_orders", orders=missing))
+        ok = ~b.nan_window
+        X = b.X[ok]
     x1 = (X[:, j_ch, b.ix(1)] * np.conj(X[:, j_ref, b.ix(1)])).sum()
     reversed_ = bool(np.isfinite(x1) and np.cos(np.angle(x1)) < 0)
     pol = -1.0 if reversed_ else 1.0
@@ -1320,6 +1715,9 @@ def node_analysis(res) -> None:
     roles, e = res.roles, res.settings
     if not roles.capabilities()["transformer"]:
         return
+    for j, k in enumerate(roles.line_currents_completed):
+        if k is None:
+            res.hints.append(tr("transformer.current_zero_sum", phase="L%d" % (j + 1)))
     near = "hv" if (e.transformer_voltage == "hv" and roles.line_to_earth_hv) or not roles.line_to_earth else "mv"
     far = "hv" if near == "mv" and roles.line_to_earth_hv else None
     st = res.steady_state

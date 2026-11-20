@@ -121,6 +121,8 @@ nav:
       - reference/index.md
       - groundfault: reference/groundfault.md
       - comtrade: reference/comtrade.md
+      - matfile: reference/matfile.md
+      - phasors: reference/phasors.md
       - channels: reference/channels.md
       - evaluation: reference/evaluation.md
       - disturbances: reference/disturbances.md
@@ -150,5 +152,6 @@ nav:
       - demo: reference/demo.md
   - About:
       - Changelog: about/changelog.md
+      - Roadmap: about/roadmap.md
       - Contributing: about/contributing.md
       - Licence: about/license.md

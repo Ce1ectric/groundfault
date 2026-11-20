@@ -439,6 +439,31 @@ def test_without_fault_notebook_runs(generator, lang, tmp_path, monkeypatch):
             assert namespace["VOLTAGES"] == namespace["PQ"].voltages()
             assert namespace["VOLTAGES"][5] == pytest.approx(1.25 * w["quantiles"][0.95][5], rel=1e-4)
             assert namespace["COMPARISON"] is not None
+            # X_T with the rated voltage of the transformer's MV winding (without it the nominal voltage of the network)
+            assert namespace["X_T"] == pytest.approx(0.18 * 20e3 ** 2 / 40e6)
+            namespace.update(U_RT=21e3)
+            _run_cells([c for c in cells if "transformer_reactance" in c], namespace)
+            assert namespace["X_T"] == pytest.approx(0.18 * 21e3 ** 2 / 40e6)
+            namespace.update(U_RT=None)
+            # the transformer from the recordings (KVL across it) and V3 in the other sequence
+            namespace.update(Z_T_FROM_RECORDINGS=True, V3_SEQUENCE="other", MIN_HV_SHARE=None)
+            _run_cells([c for c in cells if "transformer_impedance" in c or "mv_network_series" in c
+                        or "estimates_without_fault" in c], namespace)
+            assert namespace["ZT_TABLE"] is not None
+            assert namespace["Z_T_REC"][5].imag == pytest.approx(5 * 1.8, rel=0.02)    # the demo transformer
+            assert namespace["Z_UP"][5] == pytest.approx(namespace["Z_T_REC"][5] + namespace["Z_HV"][5])
+            assert not namespace["V3_TABLE"].natural_sequence.any() and namespace["COMPARISON"] is not None
+            # the load of the demo varies: the fundamental gives the transformer as well (six recordings pooled)
+            assert namespace["Z_T_REC"][1].imag == pytest.approx(1.8, rel=0.02)
+            zt = namespace["ZT_TABLE"]
+            assert zt[zt.natural_sequence].reliable.all() and (zt.ranges == 6).all()
+            # the damping of the zero sequence as a parallel conductance: hardly any damping at the orders, more current
+            series = namespace["COMPARISON"].copy()
+            namespace.update(Z0_DAMPING="parallel")
+            _run_cells([c for c in cells if "estimates_without_fault" in c], namespace)
+            parallel = namespace["COMPARISON"]
+            assert (parallel.V3_A > series.V3_A).all() and (parallel.V2_A > series.V2_A).all()
+            assert (parallel.V3_A < 1.1 * series.V3_A).all() and (parallel.V0_A == series.V0_A).all()
     finally:
         i18n.set_language("de")                                                # the language of the test suite
 

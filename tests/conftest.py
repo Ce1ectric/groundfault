@@ -50,3 +50,16 @@ def demo_results(demo_series):
 def truth_(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _mat_cache(tmp_path_factory):
+    """MAT files opened with the default cache are cached in a folder of the test run, not in the cache folder of
+    the user."""
+    old = os.environ.get("GROUNDFAULT_CACHE")
+    os.environ["GROUNDFAULT_CACHE"] = str(tmp_path_factory.mktemp("mat_cache"))
+    yield
+    if old is None:
+        os.environ.pop("GROUNDFAULT_CACHE", None)
+    else:
+        os.environ["GROUNDFAULT_CACHE"] = old

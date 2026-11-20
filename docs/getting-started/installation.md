@@ -41,7 +41,7 @@ python -c "import groundfault; print(groundfault.__version__)"
 ```
 
 ```text
-3.6.0
+3.7.0
 ```
 
 ## Optional extras
@@ -53,9 +53,10 @@ Further features need optional dependencies, grouped as extras in `pyproject.tom
 |---|---|---|
 | `interactive` | plotly, ipywidgets, jinja2 | interactive figures (`groundfault.interactive`), the [signal explorer](../user-guide/explorer.md) in the notebook (controls: ipywidgets, formatted tables: jinja2) and as an HTML file (Plotly) |
 | `export` | openpyxl, python-docx | the Excel workbook and the Word file of the exported tables (`report.export_tables`; without them only CSV and Markdown are written, with a warning) and the [Word report of a campaign](../user-guide/document.md) (`groundfault.document`) |
-| `all` | `interactive` + `export` | everything the package can do – the usual choice for scripts |
+| `mat` | h5py | MAT files of version 7.3 (HDF5) – Level-5 MAT files (MATLAB v5 … v7) need nothing extra ([`groundfault.matfile`](../reference/matfile.md)) |
+| `all` | `interactive` + `export` + `mat` | everything the package can do – the usual choice for scripts |
 | `notebook` | `interactive` + `export`, JupyterLab, ipykernel | working with the [notebooks](../user-guide/notebooks.md) |
-| `dev` | `interactive` + `export`, pytest, ruff, nbformat, nbclient, ipykernel | development: running the tests, linting, regenerating the notebooks (`tools/make_notebooks.py`) |
+| `dev` | `interactive` + `export` + `mat`, pytest, ruff, nbformat, nbclient, ipykernel | development: running the tests, linting, regenerating the notebooks (`tools/make_notebooks.py`) |
 | `docs` | mkdocs-material, mkdocstrings[python], ruff | building this documentation (ruff formats the signatures in the API reference) |
 
 Extras can be combined, e.g. `pip install -e ".[dev,docs]"`.
@@ -172,7 +173,7 @@ pytest -q
 ```text
 …
 SKIPPED [1] tests/test_units.py:63: could not import 'groundmeas.core.units': No module named 'groundmeas'
-769 passed, 1 skipped in 371.05s (0:06:11)
+830 passed, 1 skipped
 ```
 
 It takes a few minutes. `pytest -k station` runs a subset. The skipped test compares the unit handling directly with

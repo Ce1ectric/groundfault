@@ -461,3 +461,43 @@ def test_network_expansion_rejects_a_busbar_split_with_negative_resistance():
     ref = es.network_expansion(S, I_C, 1.3 * I_C, I_L=I_L, U_LE=U_LE, damping=0.03)          # network data
     close(x.series.fits[5].Zq, ref.series.fits[5].Zq, 1e-12)
     assert any("Order 5" in h or "Ordnung 5" in h for h in x.hints)
+
+
+def test_damping_of_the_zero_sequence_series_and_parallel():
+    """The damping d = I_w/I_C enters Z_0 in one of two limiting forms. As a conductance parallel to the earth
+    capacitances – the definition of the literature – the fault loop is the nodal solution with the same leakage, at
+    the harmonic orders and at the fundamental (active residual current d·I_C of a tuned network). As a series
+    resistance d·X_C0 the real part of Z_0 is larger by about m², and the harmonic current smaller."""
+    from groundfault import formulas as fml
+    I_C, I_L, d = 3 * W * CE * U_LE, U_LE / X_N, 0.03
+    XC0 = 3 * U_LE / I_C
+    for m in (5, 7, 11):
+        Z_up = complex(0.1, m * 1.8)
+        g = Grid(m, G_frac=d, G_load=0.05, E_seq=(0, 50.0, 0))          # leakage d·ω·C_E per phase to earth
+        I_ref, U_pre = abs(g.solve(0.0)[1]), abs(g.U_pre_L1())
+        Z_mv = 1 / complex(0.05 + d * W * CE, m * W * CE)                # the leakage also loads the positive sequence
+        I_par = fc.network_estimate(U_pre, m, Z_mv, Z_up, I_C, U_LE, I_L=I_L, d=d, damping="parallel")
+        assert I_par == pytest.approx(I_ref, rel=1e-6)
+        z0 = g.thevenin()[0]                                             # second method: Z_0 of the nodal model
+        close(fml.zero_sequence_impedance(m, I_C, U_LE, I_L, d, "parallel"), z0, 1e-9)
+        I_ser = fc.network_estimate(U_pre, m, Z_mv, Z_up, I_C, U_LE, I_L=I_L, d=d)
+        assert I_ser < I_par
+        zs, zp = (fml.zero_sequence_impedance(m, I_C, U_LE, I_L, d, x) for x in ("series", "parallel"))
+        assert zs.real == pytest.approx(d * XC0) and zs.imag == pytest.approx(zp.imag, rel=2e-3)
+        assert zs.real / zp.real == pytest.approx(m * m, rel=0.12)       # (m − 1/(1.05·m))² for this coil
+        assert fc.network_data_estimate(U_pre, m, 0.05 + d * W * CE, CE, Z_up, I_C, U_LE, I_L=I_L, d=d,
+                                        damping="parallel") == pytest.approx(I_ref, rel=1e-6)
+    # the fundamental of a tuned network: only the parallel form leaves the active residual current d·I_C
+    tuned = fml.zero_sequence_impedance(1, I_C, U_LE, None, d, "parallel")
+    assert 3 * U_LE / abs(tuned) == pytest.approx(d * I_C) and abs(tuned.imag) < 1e-9
+    g1 = Grid(1, G_frac=d, G_load=0.0, X_coil=1 / (3 * W * CE), Z_up1=1e-9 + 1e-9j, E_seq=(0, U_LE, 0))
+    assert abs(g1.solve(0.0)[1]) == pytest.approx(d * I_C, rel=1e-4)     # nodal: the same active residual current
+    with pytest.raises(ValueError, match="damping"):
+        fml.zero_sequence_impedance(5, I_C, U_LE, I_L, d, "shunt")
+    # side by side: the column V3 follows the form
+    Z_up = {5: complex(0.1, 9.0)}
+    Z_mv = {5: 1 / complex(0.05, 5 * W * CE)}
+    kw = dict(I_L=I_L, d=d, Z_mv=Z_mv)
+    a = fc.estimates_without_fault({5: 100.0}, I_C, U_LE, Z_up, **kw)
+    b = fc.estimates_without_fault({5: 100.0}, I_C, U_LE, Z_up, damping="parallel", **kw)
+    assert b.V3_A.iloc[0] > a.V3_A.iloc[0] and a.V0_A.iloc[0] == b.V0_A.iloc[0]

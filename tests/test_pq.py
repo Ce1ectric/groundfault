@@ -4,6 +4,7 @@ the factor by duration, the scaling of the harmonic content and its use in the e
 the forecast."""
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -82,11 +83,11 @@ def test_read_detects_identical_and_overlapping_exports(export_30s, tmp_path):
     values of the first export; different intervals cannot be combined."""
     src = export_30s["path"]
     copy = tmp_path / "copy.csv"
-    copy.write_bytes(open(src, "rb").read())
+    copy.write_bytes(Path(src).read_bytes())
     d = pq.read([src, str(copy)])
     assert len(d.harmonics) == 3 * 2880 and any("identisch" in h for h in d.hints)
     # the same period, another file content (one value changed): used once, values of the first file
-    text = open(src, encoding="utf-8").read().splitlines()
+    text = Path(src).read_text(encoding="utf-8").splitlines()
     head = next(i for i, l in enumerate(text) if l.startswith("Datum,"))
     changed = text[head + 1].split(",")
     changed[2] = "999.000"

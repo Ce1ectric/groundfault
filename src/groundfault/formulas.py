@@ -455,19 +455,53 @@ def standard_voltage_kV(U_kV: float, candidates: Sequence[float] = STANDARD_VOLT
     return float(min(sorted(float(c) for c in candidates), key=lambda c: abs(math.log(u / c))))
 
 
-def zero_sequence_impedance(m: int, I_C: float, U_LE: float, I_L: Optional[float] = None, d: float = 0.0) -> complex:
-    """Zero-sequence impedance of the network with its coils at the harmonic order m, seen from the busbar:
-    Z_0,m = 1/(j·(m/X_C0 − 1/(m·X_L0))) + d·X_C0 with X_C0 = 3·U_LE/I_C and X_L0 = 3·U_LE/I_L.
+def zero_sequence_impedance(m: int, I_C: float, U_LE: float, I_L: Optional[float] = None, d: float = 0.0,
+                            damping: str = "series") -> complex:
+    """Zero-sequence impedance of the network with its coils at the harmonic order m, seen from the busbar.
 
-    The earth capacitances (X_C0, from I_C) lie in parallel with the coils (X_L0, from the coil current I_L); the
-    damping d = I_w/I_C enters as the series resistance d·X_C0 – the form of the estimates without an earth fault
-    ([`network_estimate`][groundfault.forecast.bounds.network_estimate]), which the zero-sequence impedances measured
-    in staged tests support at the harmonic orders.
+    The earth capacitances (X_C0 = 3·U_LE/I_C per phase, from the capacitive earth-fault current I_C = 3·ω·C_E·U_LE)
+    lie in parallel with the coils (X_L0 = 3·U_LE/I_L, three times the reactance of the coils: their current I_L flows
+    in all three zero-sequence circuits). Without losses
+
+        Z_0,m = 1/(j·(m/X_C0 − 1/(m·X_L0)))
+
+    – at the harmonic orders the coils carry only 1/m² of the capacitive current, so Z_0,m ≈ −j·X_C0/m. The damping
+    d = I_w/I_C of the coil controller is a quantity of the fundamental; how it acts at order m depends on where the
+    losses arise, and ``damping`` chooses one of the two limiting forms:
+
+    * ``"series"`` (default): Z_0,m = 1/(j·(m/X_C0 − 1/(m·X_L0))) + d·X_C0 – a resistance d·X_C0 in series with the
+      earth capacitances, independent of the order. It stands for the resistances that the capacitive current passes
+      on its way: conductors, cable screens and the return path through earth. This is the form of the estimates
+      without an earth fault ([`network_estimate`][groundfault.forecast.bounds.network_estimate]); zero-sequence
+      impedances measured in staged tests have supported it at the harmonic orders. It is not meant for the
+      fundamental: in a tuned network the first term is infinite at m = 1 and no active current is left.
+    * ``"parallel"``: Z_0,m = 1/(d/X_C0 + j·(m/X_C0 − 1/(m·X_L0))) – a conductance d/X_C0 parallel to the earth
+      capacitances and the coils, independent of the order. This is the definition of the damping in the literature
+      (the losses of the coils and the leakage of the network as parallel resistances, d = I_w/I_C); at m = 1 it gives
+      exactly the active residual current d·I_C of a tuned network. At order m it is equivalent to a series resistance
+      of only about d·X_C0/m²: the damping of the zero sequence then hardly matters at the harmonic orders – the
+      assumption of the estimates in the literature, which neglect it there.
+
+    Both are limiting cases of one model assumption. The damping that the coil controller measures is the sum of a
+    series share d_s and a parallel share d_p. The series share arises along the feeders: the capacitance is
+    distributed, and its current passes the conductor and screen resistances – an open feeder of length l with the
+    resistance R′ and the capacitance C′ per length acts like its capacitance in series with R′·l/3, which gives
+    d_s = (R′·l/3)·ω₁·C′·l at the fundamental and the same resistance at the harmonic orders (more with the skin
+    effect and the return through earth). The parallel share is the leakage of cables, lines and equipment and the
+    losses of the coils, whose series resistance converts to a parallel conductance R/(R² + X²). With d = d_s + d_p
+
+        Z_0,m ≈ −j·X_C0/m + d_s·X_C0 + d_p·X_C0/m²,
+
+    so ``"series"`` takes all of d as d_s and ``"parallel"`` all of it as d_p. The coil controller cannot tell them
+    apart; the split depends on the lengths of the feeders, the losses of the coils and the leakage of the network.
+    The series form gives the smaller harmonic current. Compare both where the damping of the zero sequence decides
+    (small fault impedance, away from the parallel resonance of the busbar), or measure Z_0 in a staged test
+    ([`groundfault.forecast`][groundfault.forecast]).
 
     Parameters
     ----------
     m : int
-        Harmonic order (1 = fundamental).
+        Harmonic order (1 = fundamental, only with ``damping="parallel"``).
     I_C : float
         Capacitive earth-fault current in A.
     U_LE : float
@@ -476,23 +510,40 @@ def zero_sequence_impedance(m: int, I_C: float, U_LE: float, I_L: Optional[float
         Current of the coils in A (default I_C, tuned network).
     d : float, optional
         Damping I_w/I_C in p.u.
+    damping : {"series", "parallel"}, optional
+        Form in which ``d`` enters (see above).
 
     Returns
     -------
     complex
         Z_0,m in Ω (per phase, sequence quantity).
 
+    Raises
+    ------
+    ValueError
+        If ``I_C`` or ``U_LE`` is not positive or ``damping`` is unknown.
+
     Examples
     --------
     >>> z = zero_sequence_impedance(5, I_C=650.0, U_LE=20e3 / 3 ** 0.5, I_L=680.0, d=0.04)
     >>> round(z.real, 2), round(z.imag, 2)
     (2.13, -11.12)
+    >>> z = zero_sequence_impedance(5, I_C=650.0, U_LE=20e3 / 3 ** 0.5, I_L=680.0, d=0.04, damping="parallel")
+    >>> round(z.real, 2), round(z.imag, 2)                           # ≈ 2.13/25 in series
+    (0.09, -11.12)
+    >>> round(3 * 20e3 / 3 ** 0.5 / abs(zero_sequence_impedance(1, 650.0, 20e3 / 3 ** 0.5, d=0.04, damping="parallel")), 1)
+    26.0
     """
     if not (I_C > 0 and U_LE > 0):
         raise ValueError("I_C and U_LE must be positive (I_C=%r, U_LE=%r)" % (I_C, U_LE))
+    if damping not in ("series", "parallel"):
+        raise ValueError("damping must be 'series' or 'parallel', not %r" % (damping,))
     XC0 = 3.0 * U_LE / I_C
     XL0 = 3.0 * U_LE / (I_L if I_L else I_C)
-    return complex(1.0 / (1j * (m / XC0 - 1.0 / (m * XL0))) + d * XC0)
+    b = m / XC0 - 1.0 / (m * XL0)
+    if damping == "parallel":
+        return complex(1.0 / complex(d / XC0, b))
+    return complex(1.0 / (1j * b) + d * XC0)
 
 
 # -------------------------------------------------------------------------------- measurement uncertainty

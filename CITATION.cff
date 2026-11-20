@@ -4,7 +4,7 @@ type: software
 title: groundfault
 abstract: >-
   groundfault evaluates staged earth-fault tests in compensated (resonant-earthed) medium-voltage networks from
-  COMTRADE recordings: the residual earth-fault current and its harmonics, voltages and assessment quantities with
+  COMTRADE recordings or MAT files of recorder exports: the residual earth-fault current and its harmonics, voltages and assessment quantities with
   measurement uncertainty; the residual current at any earthing impedance from a series of tests with different fault
   impedances (equivalent-source method); the earth potential rise and touch voltage at secondary substations per
   frequency, as measured and fault-related by superposition, the current into the LV network and the earthing
@@ -16,8 +16,8 @@ abstract: >-
 authors:
   - family-names: Ehlert
     given-names: Christian
-version: "3.6.0"
-date-released: "2026-10-26"
+version: "3.7.0"
+date-released: "2026-11-20"
 license: MIT
 repository-code: "https://github.com/Ce1ectric/groundfault"
 url: "https://ce1ectric.github.io/groundfault/"

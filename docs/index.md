@@ -2,13 +2,13 @@
 
 **Evaluation of staged earth-fault tests in compensated (resonant-earthed) medium-voltage networks.**
 
-groundfault reads the COMTRADE recordings (IEEE C37.111) of staged earth-fault tests – at the substation and at
-secondary substations – and computes everything that is needed to assess the residual earth-fault current and the
-earthing systems of a resonant-earthed network: assessment quantities with measurement uncertainty, harmonics,
-voltages, the earth potential rise and touch voltage per frequency, the current into the LV network and the reduction
-factor compared with earthing measurements. All algorithms live in a Python package; Jupyter notebooks serve as the
-user interface – two for the evaluation, two for the optional forecast. Tables, hints and figures are available in
-English and German.
+groundfault reads the COMTRADE recordings (IEEE C37.111) of staged earth-fault tests – and MAT files of recorder
+exports – at the substation and at secondary substations and computes everything that is needed to assess the residual
+earth-fault current and the earthing systems of a resonant-earthed network: assessment quantities with measurement
+uncertainty, harmonics, voltages, the earth potential rise and touch voltage per frequency, the current into the LV
+network and the reduction factor compared with earthing measurements. All algorithms live in a Python package; Jupyter
+notebooks serve as the user interface – two for the evaluation, two for the optional forecast. Tables, hints and
+figures are available in English and German.
 
 ![Reduction factor over the frequency from a staged fault test and an earthing measurement of the same station (top)
 and the two compared quantities r·Z_E and Z_E (bottom) – demo station](assets/station_reduction_factor.png)

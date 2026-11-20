@@ -509,6 +509,84 @@ margin per order rather than a factor – the spread of Z_q between earth faults
 regardless of the size of the current. The [forecast](../forecast/model.md#checks) derives such margins from checks
 between the tests.
 
+## Transformer impedance from undisturbed operation
+
+Between the HV and the MV voltage transformers there is only the transformer. With all its terminals measured – HV
+voltages, MV voltages and the transformer currents in one device – Kirchhoff's voltage law holds per order m and
+sequence in every window:
+
+\[
+\underline{U}_\text{MV} = \underline{a}\,\underline{U}_\text{HV} - \underline{Z}_\text{T}\,\underline{I}
+\]
+
+(I from the HV into the MV network, MV side; a = e^{∓jk·30°}/t with the ratio t and the vector group k). This is the
+series (short-circuit) equivalent circuit of a two-winding transformer referred to the MV side: the magnetising
+current – a few tenths of a percent of the rated current – and the winding capacitances are neglected, which holds up
+to some kHz. a and Z_T are constant, voltages and currents vary with load and sources: least squares over the windows
+of undisturbed operation give both, without sources, instruments or nameplate data.
+[`transformer.transformer_impedance`](../reference/transformer.md#groundfault.transformer.transformer_impedance)
+computes two estimates – from the phasors themselves and from their variations alone (deviations from the mean of each
+range) – and calls a value reliable when they agree within 10 % (`KVL_MAX_DEVIATION_PCT`). The natural sequence of an
+order carries the larger currents; X_T/m is nearly constant over the orders (leakage reactance), R_T rises with the
+order (eddy-current and stray losses of the windings).
+
+```python
+from groundfault import demo, transformer
+
+demo.make_undisturbed_transformer_recording("TRL_10_000kHz.cfg", load_fluctuation=0.05)   # the load varies by 5 %
+zt = transformer.transformer_impedance("TRL_10_000kHz.cfg", orders=(1, 5, 7))
+print(zt[zt.natural_sequence][["order", "R_T_Ohm", "X_T_Ohm", "X_T_per_order_Ohm", "deviation_pct", "ratio",
+                               "ratio_angle_deg", "reliable"]].round(3).to_string(index=False))
+```
+
+```text
+ order  R_T_Ohm  X_T_Ohm  X_T_per_order_Ohm  deviation_pct  ratio  ratio_angle_deg  reliable
+     1    0.050    1.800              1.800          0.012  5.500         -150.000      True
+     5    0.050    9.001              1.800          0.009  5.499          149.999      True
+     7    0.047   12.607              1.801          0.036  5.495         -149.942      True
+```
+
+The transformer of the demo has Z_T = 0.05 Ω + j·m·1.8 Ω, the ratio 110 kV/20 kV and the vector group 5.
+
+**The fundamental needs a varying load.** At the harmonic orders the sources vary all the time. At the fundamental
+the voltage drop across the transformer changes only with the load: with a constant load the two unknowns a and Z_T
+cannot be separated, the two estimates disagree, and the value is flagged (the demo without `load_fluctuation`
+shows it). Minutes of ordinary operation suffice – in the example the active and the reactive power vary by 5 %.
+
+**Tap changer.** The ratio t changes with the tap position (steps of typically 1 to 2 %), and the impedance with it
+by a few percent. Recordings of a measuring day therefore differ in a. The estimate from the phasors fits **one a per
+range** (recording or interval) and one common Z_T: a common a would turn the change of the ratio, which follows the
+load, into a wrong impedance – with two recordings one step apart, more than 5 % at the fundamental. Z_T is then the mean over the tap positions; the hint names the spread of the ratio of the fundamental
+(from `KVL_TAP_SPREAD_PCT` = 0.5 %), `attrs["ratios"]` holds the ratio per range. A range must not contain a tap
+change: the two estimates of the fundamental then drift apart and the value is flagged – split the range there.
+
+**Instrument transformers.** Ratio and angle errors of the HV voltage transformers are constant per order and enter
+a, not Z_T. Those of the MV voltage transformers and of the current transformers enter Z_T: a ratio error scales it,
+an angle error δ of the current transformers turns it – R_T changes by about X_T·sin δ (1° at 250 Hz: 0.16 Ω for
+X_T = 9 Ω, as much as R_T itself), X_T hardly at all. Give the angle error where R_T matters (`ct_angle_deg`, from the
+[reference clamp](../forecast/without-fault.md#angle-error-of-the-current-transformers)); X_T is reliable without it.
+
+With the HV network from S″_k – or measured with the [voltage divider](#upstream-impedance-from-the-fault-related-change)
+of an earth fault – it gives the upstream impedance Z_up = Z_T + Z_HV of the
+[forecast without an earth fault](../forecast/without-fault.md#the-transformer-from-the-same-recordings) when the
+nameplate is not at hand, and it checks the nameplate when it is: the tap position shifts X_T by a few percent. The
+estimate needs variation of the current: some minutes of undisturbed operation; with less (a quiet night, a short
+recording) the two estimates drift apart and only the fundamental, with its large load current, stays reliable – scale
+it with the order, X_T(m) = m·X_T,1.
+
+## Two transformer currents
+
+If one of the three transformer currents is missing – not recorded, or a clamp on the wrong conductor (ignored in the
+[corrections file](../user-guide/corrections.md#channels-of-another-recorder)) – the transformer node computes it from
+the other two, I_L1 + I_L2 + I_L3 = 0
+([`line_current_phasors`](../reference/transformer.md#groundfault.transformer.line_current_phasors)), and says so in
+the hints. That holds when no zero-sequence current flows through the transformer: an MV winding in delta or with an
+isolated star point – and, also with the coils at the star point of the transformer, in undisturbed operation at the
+harmonic orders, where the zero-sequence voltage of the busbar is nearly zero. It does not hold during an earth fault
+with the coils at the star point of the transformer: then the transformer carries the compensation current, and the
+fault-related values of the node (upstream impedance, estimated fault current) are wrong. For the impedance of the MV
+network from undisturbed operation and for the transformer impedance the third current is not needed.
+
 ## Limits
 
 * **Fundamental.** At 50 Hz the change of the positive-sequence current is dominated by load changes, and voltage

@@ -30,20 +30,32 @@ I_{\text{F},m} = \frac{3\,U_m}{\lvert \underline{Z}_{0,m} + \underline{Z}_{1,m} 
 \]
 
 with X_C0 = 3·U_LE/I_C and X_L0 = 3·U_LE/I_L from the coil controller, its damping d = I_w/I_C as a series resistance
-of the zero sequence, the upstream impedance Z_up of transformer and HV network and the MV network Z_MV seen from the
+of the zero sequence ([below](#damping-of-the-zero-sequence)), the upstream impedance Z_up of transformer and HV network and the MV network Z_MV seen from the
 busbar. They differ in how much of Z_1 and Z_2 they know.
 
 **Upstream impedance.** From the rating plate and the short-circuit power of the HV network
 ([`network_data`][groundfault.forecast.network_data]):
 
 \[
-X_\text{T} = u_\text{k}\,\frac{U_\text{n}^2}{S_\text{rT}},\qquad X_\text{Q} = c\,\frac{U_\text{n}^2}{S''_\text{k}},\qquad
+X_\text{T} = u_\text{k}\,\frac{U_\text{rT}^2}{S_\text{rT}},\qquad X_\text{Q} = c\,\frac{U_\text{n}^2}{S''_\text{k}},\qquad
 \underline{Z}_{\text{up},m} = m\,(X_\text{T} + X_\text{Q})\,(R/X + j)
 \]
 
-with c = 1.1 and an R/X ratio at the harmonic orders that you choose (the transformer has a small one, the HV network a
-larger one). The upstream impedance can also be measured: from an earth fault recorded with the transformer currents
+with the rated voltage U_rT of the transformer's MV winding (e.g. 21 kV for a 110/21-kV transformer – the nominal
+voltage of the network, 20 kV, would make X_T 9 % smaller), c = 1.1 and an R/X ratio at the harmonic orders that you
+choose (the transformer has a small one, the HV network a larger one). The upstream impedance can also be measured: from an earth fault recorded with the transformer currents
 ([transformer node](../methods/transformer-node.md#upstream-impedance-from-the-fault-related-change)).
+
+What these formulas assume: X_T is the short-circuit reactance of the rating plate ([IEC 60909-0](#references),
+without the correction factor K_T, which belongs to the short-circuit calculation); u_k holds for the principal tap
+and changes by a few percent over the tapping range. X_Q refers the network feeder to the MV side – exactly with
+U_nQ/t, the nominal voltage of the HV network divided by the actual ratio t of the transformer, for which the nominal
+voltage U_n of the MV network stands; the difference, up to about 10 % of X_Q, is around 1 % of X_T + X_Q. The rise
+with m holds for the leakage reactance of the transformer; its resistance rises with the frequency as well (eddy-current
+and stray losses, [CIGRE](#references)), which the R/X ratio at the order has to contain. For the HV network the rise
+with m assumes an inductive network without a resonance up to the order – see
+[What the sequence impedances contain](model.md#what-the-sequence-impedances-contain) for the resonance of the HV
+network and how the recordings measure the split.
 
 **Resonance of the busbar.** The upstream impedance resonates with the operating capacitance C_1 of the MV network at
 
@@ -56,6 +68,48 @@ C_1 ≈ q·C_E from the earth capacitance C_E = I_C/(3·ω₁·U_LE) – q ≈ 1
 networks. Above about m_r the positive and negative sequence are capacitive in the loop; below m_r they are inductive
 and partly cancel the capacitive zero sequence – a series resonance of the fault loop, for a cable network with
 m_r ≈ 5 near m ≈ 3. Where an order lies relative to m_r decides which estimate holds.
+
+### Damping of the zero sequence
+
+The damping d = I_w/I_C of the coil controller is a quantity of the fundamental. The literature writes it with
+parallel losses – the losses of the coils and the leakage of the network as resistances parallel to the earth
+capacitances ([Obkircher](#references)) –, and its estimates of the harmonic residual current leave the shunt
+admittances out at the harmonic orders and keep the series resistances of the lines ([VDE Impuls](#references)).
+How d acts at order m depends on where the losses arise;
+[`zero_sequence_impedance`][groundfault.formulas.zero_sequence_impedance] offers the two limiting forms:
+
+| `damping` | Z_0,m | Stands for | At order m |
+|---|---|---|---|
+| `"series"` (default) | 1/(j·(m/X_C0 − 1/(m·X_L0))) + d·X_C0 | resistances that the capacitive current passes: conductors, cable screens, the return through earth | the same resistance at every order; not meant for m = 1 (in a tuned network no active current is left) |
+| `"parallel"` | 1/(d/X_C0 + j·(m/X_C0 − 1/(m·X_L0))) | losses of the coils, leakage – the definition of d | equivalent to a series resistance of about d·X_C0/m²: hardly any damping; exact at m = 1 (I_w = d·I_C) |
+
+Both are limiting cases of one **model assumption**. The damping that the coil controller measures is the sum of a
+series share d_s and a parallel share d_p:
+
+* **Series share.** The lumped earth capacitance is an idealisation: the capacitance is distributed along the feeders,
+  and its current passes the conductor and screen resistances on the way. An open feeder of length l with the
+  resistance R′ and the capacitance C′ per length acts like its capacitance in series with R′·l/3 (the exact line
+  equations and a ladder of 2000 sections agree with it to 2 % up to 350 Hz for the feeder below), so
+  d_s = (R′·l/3)·ω₁·C′·l – independent of the number of parallel feeders, growing with the square of their length.
+  At the harmonic orders the resistance stays (and rises with the skin effect and the return through earth).
+* **Parallel share.** The leakage of cables, overhead lines and other equipment between conductor and earth, and the
+  losses of the coils, whose series resistance converts to a parallel conductance R/(R² + X²). At order m a constant
+  conductance is worth a series resistance of about d_p·X_C0/m²; that of the coils falls even faster.
+
+With d = d_s + d_p the zero sequence is Z_0,m ≈ −j·X_C0/m + d_s·X_C0 + d_p·X_C0/m²: `"series"` takes all of d as d_s,
+`"parallel"` all of it as d_p. The coil controller cannot tell them apart, and the split differs from network to
+network – 10 km of cable with a zero-sequence resistance of 1 Ω/km and 0.3 µF/km give d_s = 0.3 %, 20 km 1.2 %, of a
+measured d of typically 2 to 5 %. Zero-sequence impedances measured in staged tests have supported the size d·X_C0 at
+the harmonic orders, which is why the series form is the default. The
+series form gives the **smaller** current. In the example below (d = 0.03, Z_F = 0) the true loop gives 24.69 A at
+250 Hz and 16.65 A at 350 Hz with the series form and 25.84 A and 17.34 A with the parallel one (+4.7 % and +4.1 %;
+without any damping of the zero sequence 25.89 A and 17.36 A). The difference grows where the MV network damps
+little and shrinks with the fault impedance. Compare both (`damping="parallel"` in
+[`network_estimate`][groundfault.forecast.bounds.network_estimate],
+[`network_data_estimate`][groundfault.forecast.bounds.network_data_estimate] and
+[`estimates_without_fault`][groundfault.forecast.bounds.estimates_without_fault], notebook `Z0_DAMPING`), and where
+it decides, measure Z_0 with a staged test ([Model and equations](model.md#calibration-with-a-staged-fault-test)).
+The envelope of V2 is computed without damping of the zero sequence.
 
 ## V0 – classical estimate
 
@@ -169,6 +223,68 @@ its sign only where the HV side drove hardly 5 % of the variation. In the demo o
 
 Only the complete complex power of the variation, set against Z_MV and −Z_up, carries the share – the third way above.
 
+### The other sequence
+
+The natural sequence of an order (5, 11 … negative, 7, 13 … positive) carries the harmonic sources and the larger
+values. Where the sources of the MV network drive its variation – `hv_share` small in every recording, also during the
+night –, the other sequence may still be driven from the HV side: its sources (unbalanced loads and the HV background)
+are small, but its variation follows the HV voltage. A symmetrical MV network has the same impedance in both
+sequences, so `mv_network_series(…, sequence="other")` (notebook `V3_SEQUENCE = "other"`) gives Z_MV from there. Check
+`hv_share` of both, and with a staged test or a recorded earth fault check that the other sequence gives the same
+current – the voltages and currents of the other sequence are small, so the angle error of the current transformers
+and noise weigh more.
+
+### The transformer from the same recordings
+
+V3 needs the upstream impedance Z_up = Z_T + Z_HV. Without the nameplate of the transformer, the recordings of V3 give
+Z_T themselves: between the HV and the MV voltage transformers there is only the transformer, so U_MV = a·U_HV − Z_T·I
+holds in every window, and least squares over the undisturbed windows give the ratio and Z_T per order
+([`transformer_impedance`][groundfault.transformer.transformer_impedance],
+[Transformer node](../methods/transformer-node.md#transformer-impedance-from-undisturbed-operation)). The HV network
+still comes from S″_k. With the nameplate at hand the measured value checks it (tap position).
+
+The recordings of a measuring day differ in the **tap position** of the transformer: the ratio is fitted per
+recording (and per range), Z_T is the mean over the tap positions, and a hint names the spread of the ratio. A range
+must not contain a tap change – the two estimates of the fundamental then drift apart and the value is flagged. The
+fundamental gives Z_T only if the load varies within the range; R_T needs the angle error of the current transformers
+(`ct_angle_deg`), X_T does not ([Transformer node](../methods/transformer-node.md#transformer-impedance-from-undisturbed-operation)).
+
+### Two transformer currents, long and disturbed recordings
+
+* **Two currents.** If one transformer current is missing or ignored, it follows from the zero sum of the other two –
+  valid in undisturbed operation at the harmonic orders
+  ([Transformer node](../methods/transformer-node.md#two-transformer-currents)).
+* **Long recordings** – minutes at 100 kHz – are read in pieces of 30 s (`IV_CHUNK_S`); the deviations still refer to
+  the mean of the whole range.
+* **A recording with an earth fault** – e.g. the transformer node recorded during a staged test – is usable before and
+  after the fault: give the undisturbed ranges (`intervals`, notebook `INTERVALS`).
+* **Recordings of another recorder** (MAT files) are opened with the corrections of their campaign – factors and channel
+  roles ([`open_corrected`][groundfault.corrections.open_corrected]).
+
+### Phasor files for long measurements
+
+The samples of long undisturbed measurements are large – nine channels at 10 kHz fill about 1.3 GB per hour –, and V3
+uses only the phasors of a few orders per 200-ms window. [`write_phasors`][groundfault.phasors.write_phasors] keeps
+exactly these in a phasor file (`*.phasors.npz`): per window and channel the phasors of the chosen orders (by default
+1, 3, 5, 7, 11, 13 – about 8 MB per hour). The functions of V3 take such a file like a recording, and the result is
+the one of the samples:
+
+```python
+from groundfault import phasors, transformer
+
+path = phasors.write_phasors("node_1200.cfg")                  # node_1200.phasors.npz next to the recording
+transformer.mv_network_impedance(path, orders=(5, 7), Z_hv=Z_hv, Z_up=Z_up)
+```
+
+In the notebook, `RECORDINGS` may name phasor files (`"…/*.phasors.npz"`). The file holds the values as recorded;
+the corrections file of the campaign applies when it is opened, with the rules of the recording it was computed from –
+a correction entered later needs no new file. Its windows are fixed when it is written: other settings (window length,
+window function) given to an evaluation are not applied to it, and a hint says so. A phasor file has no samples: keep
+the samples of at least one recording of a series as evidence, and of every recording with an earth fault (its
+evaluation needs them). With a reference
+clamp, write the file with all channels – [`ct_angle_from_reference`][groundfault.transformer.ct_angle_from_reference]
+reads it as well.
+
 ### A measuring day
 
 Who drives the variation changes over the day – inverters, loads and the HV background change –, so one recording
@@ -191,9 +307,63 @@ network shows how far they carry.
 * **HV voltages.** The instrument needs them; inductive HV voltage transformers are usable at the orders 5 and 7 – check
   their frequency response for higher orders.
 * **Polarity.** Taken from the passivity of the result (Z_MV has a positive real part); with recordings driven mostly
-  from the MV side it is better given (`sign`, e.g. from an earth fault of the same recorder).
+  from the MV side no order has a strong instrument, the currents are then taken as measured, and currents recorded
+  in the generator reference arrow system make every estimate inductive. Give the polarity then (`sign`, notebook
+  `SIGN`) – from an earth fault of the same recorder, or from
+  [`transformer_impedance`][groundfault.transformer.transformer_impedance] of the same recordings
+  (`attrs["sign"]`: the transformer is inductive).
 * **Parallel transformers.** The estimate is the MV network seen through the measured transformer; with a parallel
   transformer on the busbar its share of the current enters.
+* **Empty start of a recording.** A recorder may write samples before its inputs deliver a signal (seen: the first
+  0.3 s at almost zero). Inside an undisturbed range the jump to the signal level acts as a large variation and
+  distorts V3 – in one recording the HV share of an order rose from 0.04 to 0.84. Let the ranges (`intervals`,
+  notebook `INTERVALS`) begin after it; the signal explorer shows it.
+* **Channel names.** MV busbar voltages named by a suffix "MS" (`UL1E MS`) are not recognised as `u_l1e` … yet –
+  assign the roles in the [corrections file](../user-guide/corrections.md#channels-of-another-recorder).
+* **Units.** Impedances are quotients of voltages and currents: a recording in kV, kA, mV or mA is converted to V
+  and A when it is opened ([Units](../user-guide/campaigns.md#units-of-the-channels)).
+* **Tap changer.** One tap position per range; see [above](#the-transformer-from-the-same-recordings).
+
+## Assumptions and their basis
+
+Every part of the estimates rests on a model. The table names each assumption, what it is based on – a standard, the
+literature or the electrotechnical argument – and where it ends.
+
+| Assumption | Basis | Holds while |
+|---|---|---|
+| Fault loop: positive-, negative- and zero-sequence network in series with 3·Z_F; the source is the harmonic voltage of the faulted phase before the fault | Thevenin's theorem (superposition in a linear network) with symmetrical components ([Fortescue](#references)); the same loop for the harmonic residual current in the [VDE Impuls](#references) | the network is linear and its harmonic sources do not change with the fault; no source arises in the fault (orders 3, 9, 15 …: no forecast) |
+| Z_1 = Z_2 | lines, cables, transformers and passive loads have the same impedance in both sequences; at the harmonic orders also machines (slip ≈ 1 in both) | converters with their control are not passive two-ports – compare both sequences (`hv_share`, [the other sequence](#the-other-sequence)) |
+| Z_0 from I_C and I_L: earth capacitances parallel to the coils | I_C = 3·ω·C_E·U_LE and I_L = U_LE/(ω·L) of the coil controller; the equivalent circuit of the resonant-earthed network ([Obkircher](#references), [VDE Impuls](#references)) | the feeders are electrically short: an open feeder of length l has the capacitance C·tan(x)/x with x = m·ω₁·l·√(L′C′) – for 10 km of cable with 0.35 mH/km and 0.3 µF/km +0.9 % at 250 Hz and +6 % at 650 Hz; long feeders and overhead lines add series resonances of their own |
+| Damping d as the series resistance d·X_C0 | a model assumption: the limiting case in which all of d arises in the series resistances along the feeders (distributed capacitance); the other limit is the parallel conductance – [Damping of the zero sequence](#damping-of-the-zero-sequence) | compare with `damping="parallel"`; measure Z_0 where it decides |
+| X_T = u_k·U_rT²/S_rT | short-circuit impedance of a two-winding transformer, [IEC 60909-0](#references) | the principal tap; u_k changes by a few percent with the tap – or measured: [`transformer_impedance`][groundfault.transformer.transformer_impedance] |
+| X_Q = c·U_n²/S″_k | network feeder, [IEC 60909-0](#references), referred to the MV side with the square of the ratio | S″_k belongs to the switching state; an inductive HV network without a resonance up to the order |
+| Z_up,m = m·X·(R/X + j) | the leakage inductance is constant up to some kHz; the resistance rises with the frequency ([CIGRE](#references)) | R/X at the order is your value; its influence is small while the MV network carries most of the damping |
+| V2: Z_MV = 1/(G + j·m·ω₁·C_1) | the operating capacitance of electrically short feeders parallel to the conductance of loads and lines | as for Z_0; G is the least known quantity – the reason for the envelope and for V3 |
+| C_1 ≈ q·C_E with q ≈ 1 | cables with a screen around each core have no capacitance between the conductors: C_1 = C_E; belted cables and overhead lines have C_1 > C_E | mixed networks: take C_1 from the cable data |
+| V3: the HV voltage, corrected by Z_HV·I_T, as an instrumental variable | instrumental-variable method of system identification ([Söderström and Stoica](#references)); harmonic impedances from natural variations ([Xu et al.](#references)) | the variations of the HV and of the MV sources are uncorrelated and the network does not change within a recording; `hv_share` shows who drives |
+| Transformer: U_MV = a·U_HV − Z_T·I | series (short-circuit) equivalent circuit; magnetising current (a few tenths of a percent of the rated current) and winding capacitances neglected ([CIGRE](#references)) | one tap position per range; errors of the HV voltage transformers enter a, those of the MV voltage and current transformers enter Z_T |
+| A missing line current from I_L1 + I_L2 + I_L3 = 0 | Kirchhoff's current law without a zero-sequence current through the transformer | undisturbed operation; not during an earth fault with the coils at the star point of the transformer |
+| Phasors of 200-ms windows | the window length of IEC 61000-4-7; unlike there not synchronised – the frequency is estimated and the DFT evaluated at its multiples ([Signal processing](../methods/signal-processing.md)) | one network frequency per piece of 30 s; orders well below the Nyquist frequency |
+
+## References
+
+* **IEC 60909-0** – IEC 60909-0:2016, Short-circuit currents in three-phase a.c. systems – Part 0: Calculation of
+  currents (network feeders; two-winding transformers).
+* **VDE Impuls** – VDE ETG: *VDE Impuls „Erdschluss-Reststrom in Mittelspannungsnetzen: Eine (überschätzte)
+  Gefahr?“*, Frankfurt am Main, October 2021 (sequence networks of the earth fault per harmonic order, series
+  resonance of the fault loop, resistive approach).
+* **Obkircher** – C. Obkircher: *Ausbaugrenzen gelöscht betriebener Netze*, dissertation, Graz University of
+  Technology, 2008 (damping as parallel losses of coils and leakage; harmonic residual current scaled from the
+  harmonic voltages).
+* **CIGRE** – CIGRE WG 36-05: Harmonics, characteristic parameters, methods of study, estimates of existing values
+  in the network, *Electra* 77, 1981; CIGRE JWG C4/B4.38: *Network modelling for harmonic studies*, Technical
+  Brochure 766, 2019 (models of transformers, lines and loads at harmonic frequencies).
+* **Xu et al.** – W. Xu, E. E. Ahmed, X. Zhang, X. Liu: Measurement of network harmonic impedances: practical
+  implementation issues and their solutions, *IEEE Transactions on Power Delivery* 17 (2002), no. 1, pp. 210–216.
+* **Söderström and Stoica** – T. Söderström, P. Stoica: *Instrumental Variable Methods for System Identification*,
+  Springer, 1983.
+* **Fortescue** – C. L. Fortescue: Method of symmetrical co-ordinates applied to the solution of polyphase networks,
+  *Transactions of the AIEE* 37 (1918), pp. 1027–1140.
 
 ## The notebook
 
@@ -205,7 +375,7 @@ of the undisturbed transformer node, one with a reference clamp – and runs wit
 | Section | What you do |
 |---|---|
 | 1 · Configuration | network data (coil controller, rating plate, S″_k, C_1), harmonic voltages, assumptions for V1 and V2, the recordings of the transformer node and the reference clamp, your limits |
-| 2 · Network data and resonance | X_T, X_Q, X_up, C_E, C_1, m_r and m/m_r per order |
+| 2 · Network data and resonance | the recordings with the corrections of their campaign; the transformer impedance from them (without a nameplate or with `Z_T_FROM_RECORDINGS = True`); X_T, X_Q, X_up, C_E, C_1, m_r and m/m_r per order |
 | 3 · V3 | the angle error from the reference clamp; per recording Z_MV and its checks (`corr_I_hv`, `hv_share`, `reliable`), the pooled estimate |
 | 4 · V0 to V3 side by side | per order and fault impedance, I_H, I_RES with the fundamental residual current |
 | 5 · Export | the tables in the forecast folder of the work folder, prefix `<network>_without_fault_`; nothing is written while section 1 has no data |
@@ -213,13 +383,17 @@ of the undisturbed transformer node, one with a reference clamp – and runs wit
 | Name | Meaning |
 |---|---|
 | `U_N`, `U_LE`, `I_C`, `I_L`, `D` | nominal voltage, line-to-earth voltage, capacitive earth-fault current, coil current, damping I_w/I_C |
-| `U_K`, `S_RT`, `S_K` | rating plate of the transformer, short-circuit power of the HV network |
+| `Z0_DAMPING` | how `D` acts at the orders: `"series"` (default, resistance d·X_C0) or `"parallel"` (conductance d/X_C0 – hardly any damping, the larger current), see [Damping of the zero sequence](#damping-of-the-zero-sequence) |
+| `U_K`, `S_RT`, `U_RT`, `S_K` | rating plate of the transformer (short-circuit voltage, rated power, rated voltage of the MV winding – without it `U_N`), short-circuit power of the HV network |
 | `C_1`, `Q_C` | operating capacitance per phase; or C_1 = Q_C·C_E |
 | `R_X_UP`, `R_X_HV` | R/X of the upstream impedance and of the HV network at the orders – your assumptions |
 | `ORDERS`, `VOLTAGES`, `Z_F` | orders, harmonic voltages (e.g. 95 % quantiles), fault impedances |
 | `PQ_FILES`, `PQ_TIMEZONE`, `PQ_QUANTILE`, `PQ_FACTORS`, `PQ_SAFETY_FACTOR` | export(s) of a power-quality measurement of the busbar instead of `VOLTAGES`: the quantile per order (line-to-earth, largest phase per 10-min interval) × your factor; a measurement shorter than every duration of `PQ_FACTORS` (gapless values) is not valid and gives no voltages ([Power-quality measurements](../user-guide/pq.md)) |
 | `G_MAX`, `G`, `G_RANGE` | damping for V1, V2 and the envelope – your assumptions |
-| `RECORDINGS`, `SIGN`, `CT_ANGLE`, `REFERENCE` | the undisturbed recordings (pattern or list), polarity, angle error or reference clamp |
+| `RECORDINGS`, `SIGN`, `CT_ANGLE`, `REFERENCE` | the undisturbed recordings (pattern or list of `.cfg` or `.mat` files or of [phasor files](#phasor-files-for-long-measurements)), polarity, angle error or reference clamp |
+| `INTERVALS` | undisturbed ranges in s per recording, `{file name: [(t0, t1), …]}` – for a recording with an earth fault the ranges before and after it (None: the whole recordings) |
+| `V3_SEQUENCE` | `"natural"` (default) or `"other"` – the sequence of each order for V3 ([The other sequence](#the-other-sequence)) |
+| `Z_T_FROM_RECORDINGS` | transformer impedance from the recordings: `True`, `False`, or `None` – only without `U_K`/`S_RT` |
 | `MIN_HV_SHARE`, `V0_RATIO`, `FUNDAMENTAL_A`, `LIMITS` | your limits: share of the HV side, rule for V0 below the resonance, fundamental residual current, limits of I_RES – not set, the notebook lists the values without assessing them |
 
 ## Example

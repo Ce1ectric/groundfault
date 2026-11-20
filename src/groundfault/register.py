@@ -9,7 +9,7 @@ Folder convention ([`groundfault.layout`][groundfault.layout]; English names, Ge
                                   /raw/<site>/…cfg/.dat                      (1_Rohdaten)
                                   /results/…  figures/…  report/…  media/…   (2_Auswertung, 3_Abbildungen, …)
 
-The register is built from the headers of the .cfg files. Manually maintained columns (``fault_resistance_Ohm``,
+The register is built from the headers of the recordings (.cfg and .mat files). Manually maintained columns (``fault_resistance_Ohm``,
 ``fault_location``, ``remark`` and the evaluation intervals) are kept when the register is rebuilt. The register
 of a German-layout working folder keeps its German column names and values (``Kampagne;Datum;…``).
 """
@@ -100,8 +100,8 @@ i18n.register({
               "Sondenabstände – fließen automatisch in die Auswertung ein) und `{sites}` (Ort, Koordinaten, "
               "Anlagentyp für den Eintrag in groundmeas) |"},
     "register.readme_folder_raw": {
-        "en": "| `{raw}/` | COMTRADE (.cfg/.dat) and project files of the recorder, per site |",
-        "de": "| `{raw}/` | COMTRADE (.cfg/.dat) und Projektdateien des Messgeräts, je Messort |"},
+        "en": "| `{raw}/` | COMTRADE (.cfg/.dat), MAT files (.mat) and project files of the recorder, per site |",
+        "de": "| `{raw}/` | COMTRADE (.cfg/.dat), MAT-Dateien (.mat) und Projektdateien des Messgeräts, je Messort |"},
     "register.readme_folder_results": {"en": "| `{results}/` | results per measurement (JSON, tables) |",
                                        "de": "| `{results}/` | Ergebnisse je Messung (JSON, Tabellen) |"},
     "register.readme_folder_figures": {"en": "| `{figures}/` | figures for the report (PDF/SVG/PNG) |",
@@ -110,9 +110,9 @@ i18n.register({
                                       "de": "| `{report}/` | Bericht (Word/PDF) |"},
     "register.readme_folder_media": {"en": "| `{media}/` | audio/video |", "de": "| `{media}/` | Audio/Video |"},
     "register.readme_times": {
-        "en": "Times in `{start}` come from the .cfg file (recorders usually write UTC; file names with times are "
+        "en": "Times in `{start}` come from the .cfg file or the metadata of the MAT file (recorders usually write UTC; file names with times are "
               "local time). `{number}` is the chronological order of the fault events.",
-        "de": "Zeitangaben `{start}` stammen aus der .cfg (Messgeräte schreiben meist UTC; Dateinamen mit Uhrzeit "
+        "de": "Zeitangaben `{start}` stammen aus der .cfg bzw. den Metadaten der MAT-Datei (Messgeräte schreiben meist UTC; Dateinamen mit Uhrzeit "
               "sind Ortszeit). `{number}` ist die chronologische Reihenfolge der Fehlerereignisse."},
     "register.moved": {"en": "moved: {old} → {new}", "de": "verschoben: {old} → {new}"},
     "register.duplicate_notes": {
@@ -187,7 +187,8 @@ def _site(rel: str, lay: CampaignLayout) -> str:
 
 
 def _cfg_files(folder: str) -> List[str]:
-    """Every COMTRADE configuration file below ``folder`` (``.cfg`` in any letter case), each exactly once and sorted.
+    """Every recording below ``folder`` – COMTRADE configuration files (``.cfg``) and MAT files (``.mat``) in any
+    letter case –, each exactly once and sorted.
 
     One pass over the directory tree instead of one search per letter case: on a case-insensitive file system
     (Windows) a search for ``*.CFG`` also finds ``x.cfg``, so two searches listed every recording twice. Hidden files
@@ -197,7 +198,8 @@ def _cfg_files(folder: str) -> List[str]:
     found = []
     for dirpath, dirnames, filenames in os.walk(folder):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        found += [os.path.join(dirpath, f) for f in filenames if f.lower().endswith(".cfg") and not f.startswith(".")]
+        found += [os.path.join(dirpath, f) for f in filenames
+                  if f.lower().endswith((".cfg", ".mat")) and not f.startswith(".")]
     return sorted(found)
 
 
@@ -207,7 +209,7 @@ def _campaign_folders(base: str, lay: CampaignLayout) -> List[str]:
 
 def scan(base: str, with_roles: bool = True, presets: Optional[Mapping[str, Mapping[str, object]]] = None,
          layout: Union[str, CampaignLayout, None] = None, campaigns: Optional[Sequence[str]] = None) -> pd.DataFrame:
-    """Search the campaign folders below ``base`` for .cfg files and read their headers.
+    """Search the campaign folders below ``base`` for recordings (.cfg and .mat files) and read their headers.
 
     Parameters
     ----------
@@ -226,7 +228,7 @@ def scan(base: str, with_roles: bool = True, presets: Optional[Mapping[str, Mapp
     Returns
     -------
     pandas.DataFrame
-        One row per .cfg file with the columns [`REGISTER_COLUMNS`][groundfault.register.REGISTER_COLUMNS] (English
+        One row per recording with the columns [`REGISTER_COLUMNS`][groundfault.register.REGISTER_COLUMNS] (English
         names and codes).
     """
     lay = get_layout(layout) if layout is not None else detect_layout(base)

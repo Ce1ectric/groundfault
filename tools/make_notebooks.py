@@ -2395,9 +2395,11 @@ U_N    = 20e3                   # nominal voltage of the MV network in V
 U_LE   = 20e3 / 3 ** 0.5        # line-to-earth voltage (fundamental) in V
 I_C    = 700.0                  # capacitive earth-fault current in A (coil controller)
 I_L    = 735.0                  # coil current in A (coil controller; None = I_C, tuned)
-D      = 0.03                   # damping I_w/I_C (coil controller): series resistance d·X_C0 of the zero sequence in V2, V3
+D      = 0.03                   # damping I_w/I_C (coil controller) of the zero sequence in V2, V3
+Z0_DAMPING = "series"           # how D acts at the orders: "series" = resistance d·X_C0, "parallel" = conductance d/X_C0 (larger current)
 U_K    = 0.18                   # short-circuit voltage of the transformer (0.18 = 18 %)
 S_RT   = 40e6                   # rated power of the transformer in VA
+U_RT   = None                   # rated voltage of the transformer's MV winding in V (rating plate, e.g. 21e3; None = U_N)
 S_K    = 3.67e9                 # short-circuit power S″_k of the HV network in VA
 C_1    = 65e-6                  # operating capacitance of the MV network per phase in F (cable lengths); None = Q_C·C_E
 Q_C    = None                   # C_1/C_E when C_1 is None: cable networks about 1, mixed networks somewhat more
@@ -2410,9 +2412,11 @@ U_N    = 20e3                   # Nennspannung des MS-Netzes in V
 U_LE   = 20e3 / 3 ** 0.5        # Leiter-Erde-Spannung (Grundschwingung) in V
 I_C    = 700.0                  # kapazitiver Erdschlussstrom in A (Spulenregler)
 I_L    = 735.0                  # Spulenstrom in A (Spulenregler; None = I_C, abgestimmt)
-D      = 0.03                   # Dämpfung I_w/I_C (Spulenregler): Reihenwiderstand d·X_C0 des Nullsystems in V2, V3
+D      = 0.03                   # Dämpfung I_w/I_C (Spulenregler) des Nullsystems in V2, V3
+Z0_DAMPING = "series"           # Wirkung von D bei den Ordnungen: "series" = Reihenwiderstand d·X_C0, "parallel" = Leitwert d/X_C0 (größerer Strom)
 U_K    = 0.18                   # Kurzschlussspannung des Trafos (0.18 = 18 %)
 S_RT   = 40e6                   # Bemessungsleistung des Trafos in VA
+U_RT   = None                   # Bemessungsspannung der MS-Wicklung des Trafos in V (Typschild, z. B. 21e3; None = U_N)
 S_K    = 3.67e9                 # Kurzschlussleistung S″_k des HS-Netzes in VA
 C_1    = 65e-6                  # Betriebskapazität des MS-Netzes je Leiter in F (Kabellängen); None = Q_C·C_E
 Q_C    = None                   # C_1/C_E, wenn C_1 fehlt: Kabelnetze etwa 1, Mischnetze etwas mehr
@@ -2434,12 +2438,17 @@ G       = 0.06                  # V2: assumed damping in S (None = no V2 estimat
 G_RANGE = (0.02, 0.15)          # V2: range of the damping in S for the envelope (None = no envelope)
 
 # ---------------------------------------------------------------- V3: undisturbed recordings of the transformer node
-RECORDINGS = "''' + raw + '''/TRU_*.cfg"   # demo: pattern relative to the work folder, or a list of .cfg paths
+RECORDINGS = "''' + raw + '''/TRU_*.cfg"   # demo: pattern relative to the work folder, or a list of .cfg or .mat paths or of phasor files
 SIGN       = None               # polarity of the transformer currents: +1 as measured, −1 reversed (None = from all recordings)
 CT_ANGLE   = None               # angle error of the transformer current transformers in degrees: one value or {order: angle}
 REFERENCE  = dict(recording="''' + raw + '''/TRU_02h_10_000kHz.cfg", channel="I1", reference="IRef")
 # reference clamp parallel to a transformer current (demo: in the first recording) – gives the angle error per order;
-# None = CT_ANGLE''', '''
+# None = CT_ANGLE
+INTERVALS  = None               # undisturbed ranges in s per recording, {file name: [(t0, t1), …]} – for a recording with an
+                                # earth fault the ranges before and after it (None = the whole recordings)
+V3_SEQUENCE = "natural"         # sequence of each order for V3: "natural" or "other" (where the MV sources drive the natural one)
+Z_T_FROM_RECORDINGS = None      # transformer impedance from the recordings (KVL across the transformer): True, False or
+                                # None = only without the nameplate (U_K, S_RT)''', '''
 
 # ---------------------------------------------------------------- Oberschwingungsspannungen und Fehlerimpedanzen
 ORDERS   = (5, 7)               # Ordnungen des Mit- und Gegensystems (nicht 3, 9, 15 …: deren Quelle entsteht im Fehler)
@@ -2455,12 +2464,18 @@ G       = 0.06                  # V2: angenommene Dämpfung in S (None = keine S
 G_RANGE = (0.02, 0.15)          # V2: Bereich der Dämpfung in S für die Hüllkurve (None = keine Hüllkurve)
 
 # ---------------------------------------------------------------- V3: ungestörte Aufzeichnungen des Trafoknotens
-RECORDINGS = "''' + raw + '''/TRU_*.cfg"   # Demo: Muster relativ zum Arbeitsordner oder eine Liste von .cfg-Pfaden
+RECORDINGS = "''' + raw + '''/TRU_*.cfg"   # Demo: Muster relativ zum Arbeitsordner oder eine Liste von .cfg- oder .mat-Pfaden oder Zeigerdateien
 SIGN       = None               # Polarität der Trafoströme: +1 wie gemessen, −1 umgekehrt (None = aus allen Aufzeichnungen)
 CT_ANGLE   = None               # Winkelfehler der Trafostromwandler in Grad: ein Wert oder {Ordnung: Winkel}
 REFERENCE  = dict(recording="''' + raw + '''/TRU_02h_10_000kHz.cfg", channel="I1", reference="IRef")
 # Referenzzange parallel zu einem Trafostrom (Demo: in der ersten Aufzeichnung) – gibt den Winkelfehler je Ordnung;
-# None = CT_ANGLE''')
+# None = CT_ANGLE
+INTERVALS  = None               # ungestörte Bereiche in s je Aufzeichnung, {Dateiname: [(t0, t1), …]} – bei einer Aufzeichnung
+                                # mit Erdschluss die Bereiche davor und danach (None = ganze Aufzeichnungen)
+V3_SEQUENCE = "natural"         # Drehsystem je Ordnung für V3: "natural" (natürliches) oder "other" (das andere – wenn die
+                                # Quellen des MS-Netzes das natürliche treiben)
+Z_T_FROM_RECORDINGS = None      # Trafoimpedanz aus den Aufzeichnungen (Maschenregel über den Trafo): True, False oder
+                                # None = nur ohne Typschild (U_K, S_RT)''')
     else:
         conf = t('''NETWORK = "<substation>"        # name of the network (substation, busbar) – also the sub-folder of the forecast folder
 DEMO    = False
@@ -2470,9 +2485,11 @@ U_N    = None                   # nominal voltage of the MV network in V
 U_LE   = None                   # line-to-earth voltage (fundamental) in V
 I_C    = None                   # capacitive earth-fault current in A (coil controller)
 I_L    = None                   # coil current in A (coil controller; None = I_C, tuned)
-D      = None                   # damping I_w/I_C (coil controller): series resistance d·X_C0 of the zero sequence in V2, V3
+D      = None                   # damping I_w/I_C (coil controller) of the zero sequence in V2, V3
+Z0_DAMPING = "series"           # how D acts at the orders: "series" = resistance d·X_C0, "parallel" = conductance d/X_C0 (larger current)
 U_K    = None                   # short-circuit voltage of the transformer (e.g. 0.14 for 14 %)
 S_RT   = None                   # rated power of the transformer in VA
+U_RT   = None                   # rated voltage of the transformer's MV winding in V (rating plate, e.g. 21e3; None = U_N)
 S_K    = None                   # short-circuit power S″_k of the HV network in VA
 C_1    = None                   # operating capacitance of the MV network per phase in F (cable lengths); None = Q_C·C_E
 Q_C    = None                   # C_1/C_E when C_1 is None: cable networks about 1, mixed networks somewhat more
@@ -2493,11 +2510,16 @@ G       = None                  # V2: assumed damping in S (None = no V2 estimat
 G_RANGE = None                  # V2: range of the damping in S for the envelope, (G_min, G_max) (None = no envelope)
 
 # ---------------------------------------------------------------- V3: undisturbed recordings of the transformer node
-RECORDINGS = []                 # pattern relative to the work folder (e.g. "campaigns/<campaign>/raw/<folder>/*.cfg") or a list of .cfg paths
+RECORDINGS = []                 # pattern relative to the work folder (e.g. "campaigns/<campaign>/raw/<folder>/*.cfg", "…/*.mat" or "…/*.phasors.npz") or a list of paths
 SIGN       = None               # polarity of the transformer currents: +1 as measured, −1 reversed (None = from all recordings)
 CT_ANGLE   = None               # angle error of the transformer current transformers in degrees: one value or {order: angle}
 REFERENCE  = None               # reference clamp: dict(recording=…, channel=<transformer current>, reference=<clamp>) – gives
-                                # the angle error per order; None = CT_ANGLE''', '''NETWORK = "<UW>"                # Name des Netzes (Umspannwerk, Sammelschiene) – auch der Unterordner des Prognoseordners
+                                # the angle error per order; None = CT_ANGLE
+INTERVALS  = None               # undisturbed ranges in s per recording, {file name: [(t0, t1), …]} – for a recording with an
+                                # earth fault the ranges before and after it (None = the whole recordings)
+V3_SEQUENCE = "natural"         # sequence of each order for V3: "natural" or "other" (where the MV sources drive the natural one)
+Z_T_FROM_RECORDINGS = None      # transformer impedance from the recordings (KVL across the transformer): True, False or
+                                # None = only without the nameplate (U_K, S_RT)''', '''NETWORK = "<UW>"                # Name des Netzes (Umspannwerk, Sammelschiene) – auch der Unterordner des Prognoseordners
 DEMO    = False
 
 # ---------------------------------------------------------------- Netzdaten
@@ -2505,9 +2527,11 @@ U_N    = None                   # Nennspannung des MS-Netzes in V
 U_LE   = None                   # Leiter-Erde-Spannung (Grundschwingung) in V
 I_C    = None                   # kapazitiver Erdschlussstrom in A (Spulenregler)
 I_L    = None                   # Spulenstrom in A (Spulenregler; None = I_C, abgestimmt)
-D      = None                   # Dämpfung I_w/I_C (Spulenregler): Reihenwiderstand d·X_C0 des Nullsystems in V2, V3
+D      = None                   # Dämpfung I_w/I_C (Spulenregler) des Nullsystems in V2, V3
+Z0_DAMPING = "series"           # Wirkung von D bei den Ordnungen: "series" = Reihenwiderstand d·X_C0, "parallel" = Leitwert d/X_C0 (größerer Strom)
 U_K    = None                   # Kurzschlussspannung des Trafos (z. B. 0.14 für 14 %)
 S_RT   = None                   # Bemessungsleistung des Trafos in VA
+U_RT   = None                   # Bemessungsspannung der MS-Wicklung des Trafos in V (Typschild, z. B. 21e3; None = U_N)
 S_K    = None                   # Kurzschlussleistung S″_k des HS-Netzes in VA
 C_1    = None                   # Betriebskapazität des MS-Netzes je Leiter in F (Kabellängen); None = Q_C·C_E
 Q_C    = None                   # C_1/C_E, wenn C_1 fehlt: Kabelnetze etwa 1, Mischnetze etwas mehr
@@ -2528,11 +2552,17 @@ G       = None                  # V2: angenommene Dämpfung in S (None = keine S
 G_RANGE = None                  # V2: Bereich der Dämpfung in S für die Hüllkurve, (G_min, G_max) (None = keine Hüllkurve)
 
 # ---------------------------------------------------------------- V3: ungestörte Aufzeichnungen des Trafoknotens
-RECORDINGS = []                 # Muster relativ zum Arbeitsordner (z. B. "01_Messkampagnen/<Kampagne>/1_Rohdaten/<Ordner>/*.cfg") oder Liste von .cfg-Pfaden
+RECORDINGS = []                 # Muster relativ zum Arbeitsordner (z. B. "01_Messkampagnen/<Kampagne>/1_Rohdaten/<Ordner>/*.cfg", "…/*.mat" oder "…/*.phasors.npz") oder Liste von Pfaden
 SIGN       = None               # Polarität der Trafoströme: +1 wie gemessen, −1 umgekehrt (None = aus allen Aufzeichnungen)
 CT_ANGLE   = None               # Winkelfehler der Trafostromwandler in Grad: ein Wert oder {Ordnung: Winkel}
 REFERENCE  = None               # Referenzzange: dict(recording=…, channel=<Trafostrom>, reference=<Zange>) – gibt den
-                                # Winkelfehler je Ordnung; None = CT_ANGLE''')
+                                # Winkelfehler je Ordnung; None = CT_ANGLE
+INTERVALS  = None               # ungestörte Bereiche in s je Aufzeichnung, {Dateiname: [(t0, t1), …]} – bei einer Aufzeichnung
+                                # mit Erdschluss die Bereiche davor und danach (None = ganze Aufzeichnungen)
+V3_SEQUENCE = "natural"         # Drehsystem je Ordnung für V3: "natural" (natürliches) oder "other" (das andere – wenn die
+                                # Quellen des MS-Netzes das natürliche treiben)
+Z_T_FROM_RECORDINGS = None      # Trafoimpedanz aus den Aufzeichnungen (Maschenregel über den Trafo): True, False oder
+                                # None = nur ohne Typschild (U_K, S_RT)''')
     conf += t('''
 
 # ---------------------------------------------------------------- limits – defined by you
@@ -2610,37 +2640,92 @@ sie keine Prognose. Mit Erdschlussversuchen oder aufgezeichneten Erdschlüssen `
         md(t('''
 ## 2 · Network data and resonance
 
-From the rating plate and the short-circuit power: X_T = u_k·U_n²/S_rT, X_Q = 1.1·U_n²/S″_k, the upstream impedance
-Z_up,m = m·(X_T + X_Q)·(R/X + j) and the impedance of the HV network Z_HV,m = m·X_Q·(R/X + j) (for the corrected
-instrument of V3). The earth capacitance C_E = I_C/(3·ω₁·U_LE) and the operating capacitance C_1 give the parallel
-resonance of the busbar, m_r = √(X_C1/X_up) with X_C1 = 1/(ω₁·C_1). Above about m_r the positive and negative
-sequence are capacitive in the fault loop and the classical estimate V0 lies above the current; below m_r they are
-inductive, partly cancel the capacitive zero sequence, and the current can exceed V0 severalfold.
+From the rating plate and the short-circuit power: X_T = u_k·U_rT²/S_rT with the rated voltage U_rT of the MV winding
+(`U_RT`, e.g. 21 kV; without it U_n), X_Q = 1.1·U_n²/S″_k, the upstream impedance Z_up,m = m·(X_T + X_Q)·(R/X + j) and
+the impedance of the HV network Z_HV,m = m·X_Q·(R/X + j) (for the corrected instrument of V3). The earth capacitance
+C_E = I_C/(3·ω₁·U_LE) and the operating capacitance C_1 give the parallel resonance of the busbar, m_r = √(X_C1/X_up)
+with X_C1 = 1/(ω₁·C_1). Above about m_r the positive and negative sequence are capacitive in the fault loop and the
+classical estimate V0 lies above the current; below m_r they are inductive, partly cancel the capacitive zero
+sequence, and the current can exceed V0 severalfold.
 ''', '''
 ## 2 · Netzdaten und Resonanz
 
-Aus Typschild und Kurzschlussleistung: X_T = u_k·U_n²/S_rT, X_Q = 1,1·U_n²/S″_k, die Vorimpedanz
-Z_vor,m = m·(X_T + X_Q)·(R/X + j) und die Impedanz des HS-Netzes Z_HS,m = m·X_Q·(R/X + j) (für das korrigierte
-Instrument von V3). Die Erdkapazität C_E = I_C/(3·ω₁·U_LE) und die Betriebskapazität C_1 ergeben die Parallelresonanz
-der Sammelschiene, m_r = √(X_C1/X_vor) mit X_C1 = 1/(ω₁·C_1). Oberhalb etwa m_r sind Mit- und Gegensystem in der
-Fehlerschleife kapazitiv, und die klassische Abschätzung V0 liegt über dem Strom; unterhalb m_r sind sie induktiv,
-heben das kapazitive Nullsystem teilweise auf, und der Strom kann V0 um ein Mehrfaches übersteigen.
+Aus Typschild und Kurzschlussleistung: X_T = u_k·U_rT²/S_rT mit der Bemessungsspannung U_rT der MS-Wicklung (`U_RT`,
+z. B. 21 kV; ohne Angabe U_n), X_Q = 1,1·U_n²/S″_k, die Vorimpedanz Z_vor,m = m·(X_T + X_Q)·(R/X + j) und die Impedanz
+des HS-Netzes Z_HS,m = m·X_Q·(R/X + j) (für das korrigierte Instrument von V3). Die Erdkapazität C_E = I_C/(3·ω₁·U_LE)
+und die Betriebskapazität C_1 ergeben die Parallelresonanz der Sammelschiene, m_r = √(X_C1/X_vor) mit X_C1 =
+1/(ω₁·C_1). Oberhalb etwa m_r sind Mit- und Gegensystem in der Fehlerschleife kapazitiv, und die klassische
+Abschätzung V0 liegt über dem Strom; unterhalb m_r sind sie induktiv, heben das kapazitive Nullsystem teilweise auf,
+und der Strom kann V0 um ein Mehrfaches übersteigen.
 ''')),
-        code('''X_T = fc.transformer_reactance(U_K, S_RT, U_N) if None not in (U_K, S_RT, U_N) else None
+        code('''def path_in_work_folder(p):
+    p = Path(p)
+    return p if p.is_absolute() else WORK_FOLDER / p
+
+
+if DEMO:                         ''' + t("# demo: a measuring day – six recordings of one minute, the share of the HV side falls towards noon",
+                                        "# Demo: ein Messtag – sechs Aufzeichnungen von einer Minute, der HS-Anteil fällt zum Mittag") + '''
+    folder = path_in_work_folder(Path(RECORDINGS).parent)
+    folder.mkdir(parents=True, exist_ok=True)
+    z_mv = {m: 1 / complex(g, m * 2 * np.pi * 50.0 * 65e-6) for m, g in ((5, 0.07), (7, 0.09))}   ''' + t("# the truth of the demo", "# die Wahrheit der Demo") + '''
+    for k, (hour, hv, mv) in enumerate(((2, 0.10, 0.05), (6, 0.08, 0.07), (10, 0.04, 0.10), (12, 0.02, 0.13),
+                                        (16, 0.05, 0.09), (22, 0.09, 0.06))):
+        cfg = folder / ("TRU_%02dh_10_000kHz.cfg" % hour)
+        if not cfg.exists():
+            demo.make_undisturbed_transformer_recording(str(cfg), duration=60.0, Z_mv=z_mv, hv_fluctuation=hv,
+                                                        mv_fluctuation=mv, ct_angle_deg={5: 2.0, 7: 2.8},
+                                                        reference_clamp=(k == 0), seed=30 + k,
+                                                        start=datetime.datetime(2026, 3, 10, hour, 0),
+                                                        load_fluctuation=0.05)   ''' + t("# the load varies: Z_T of the fundamental", "# die Last schwankt: Z_T der Grundschwingung") + '''
+FILES = (sorted(WORK_FOLDER.glob(RECORDINGS)) if isinstance(RECORDINGS, str)
+         else [path_in_work_folder(p) for p in RECORDINGS])
+RECS, ROLES = [], []
+for f in FILES:                  ''' + t("# with the corrections of their campaign: factors and channel roles (corrections file)",
+                                        "# mit den Korrekturen ihrer Kampagne: Faktoren und Kanalrollen (Korrekturdatei)") + '''
+    rec_, roles_, corr_ = corrections.open_corrected(f, emit_warnings=False)
+    RECS.append(rec_); ROLES.append(roles_)
+    for h in corr_.hints:
+        print("ℹ", h)
+IVS = [(INTERVALS or {}).get(Path(f).name) for f in FILES]
+U_T = U_RT if U_RT is not None else U_N
+X_T = fc.transformer_reactance(U_K, S_RT, U_T) if None not in (U_K, S_RT, U_T) else None
 X_Q = fc.hv_network_reactance(S_K, U_N) if None not in (S_K, U_N) else None
+ZT_TABLE = None
+Z_T_REC = {}                     ''' + t("# transformer impedance per order from the recordings (natural sequence, reliable)",
+                                        "# Trafoimpedanz je Ordnung aus den Aufzeichnungen (natürliches Drehsystem, verlässlich)") + '''
+if RECS and (Z_T_FROM_RECORDINGS or (Z_T_FROM_RECORDINGS is None and X_T is None)):
+    ZT_TABLE = transformer.transformer_impedance(RECS, sorted({1, *ORDERS}), intervals=IVS, roles=ROLES, sign=SIGN)
+    display(Markdown("''' + t("**Transformer impedance from the recordings** (KVL across the transformer)",
+                              "**Trafoimpedanz aus den Aufzeichnungen** (Maschenregel über den Trafo)") + '''"))
+    show(ZT_TABLE[ZT_TABLE.natural_sequence][["order", "sequence", "windows", "R_T_Ohm", "X_T_Ohm", "X_T_per_order_Ohm",
+                                              "deviation_pct", "ratio", "ratio_angle_deg", "reliable"]])
+    for h in ZT_TABLE.attrs["hints"]:
+        print("ℹ", h)
+    Z_T_REC = {int(r.order): complex(r.R_T_Ohm, r.X_T_Ohm)
+               for r in ZT_TABLE[ZT_TABLE.natural_sequence & ZT_TABLE.reliable].itertuples()}
+    if X_T is not None and 1 in Z_T_REC:
+        print(i18n.format_text("''' + t("X_T from the nameplate {:.3f} Ω, from the recordings {:.3f} Ω ({:+.1f} %)",
+                                         "X_T aus dem Typschild {:.3f} Ω, aus den Aufzeichnungen {:.3f} Ω ({:+.1f} %)") + '''",
+                               X_T, Z_T_REC[1].imag, 100 * (Z_T_REC[1].imag / X_T - 1)))
+    if X_T is None and 1 in Z_T_REC:
+        X_T = Z_T_REC[1].imag
 X_UP = X_T + X_Q if None not in (X_T, X_Q) else None
 C_E = fc.earth_capacitance(I_C, U_LE) if None not in (I_C, U_LE) else None
 C1 = C_1 if C_1 is not None else (Q_C * C_E if None not in (Q_C, C_E) else None)
 M_R = fc.resonance_order(X_UP, C1) if X_UP and C1 else None
-Z_UP = {m: fc.at_order(X_UP, m, R_X_UP) for m in ORDERS} if None not in (X_UP, R_X_UP) else None
 Z_HV = {m: fc.at_order(X_Q, m, R_X_HV) for m in ORDERS} if None not in (X_Q, R_X_HV) else None
+Z_UP = {m: fc.at_order(X_UP, m, R_X_UP) for m in ORDERS} if None not in (X_UP, R_X_UP) else None
+if Z_T_REC and Z_HV and all(m in Z_T_REC for m in ORDERS) and Z_T_FROM_RECORDINGS is not False:
+    Z_UP = {m: Z_T_REC[m] + Z_HV[m] for m in ORDERS}   ''' + t("# measured transformer + HV network from S″_k",
+                                                            "# gemessener Trafo + HS-Netz aus S″_k") + '''
 NETWORK_DATA = pd.DataFrame([dict(X_T_Ohm=X_T, X_Q_Ohm=X_Q, X_up_Ohm=X_UP, C_E_uF=C_E * 1e6 if C_E else None,
                                   C_1_uF=C1 * 1e6 if C1 else None, m_r=M_R)])
 show(NETWORK_DATA)
 if M_R:
     show(pd.DataFrame([dict(order=m, f_Hz=50.0 * m, m_over_mr=m / M_R) for m in ORDERS]))
-NOT_SET = [n for n, v in (("U_N", U_N), ("U_LE", U_LE), ("I_C", I_C), ("U_K", U_K), ("S_RT", S_RT), ("S_K", S_K),
-                          ("R_X_UP", R_X_UP), ("R_X_HV", R_X_HV)) if v is None] + ([] if C1 else ["C_1 ''' + t("or", "oder") + ''' Q_C"])
+NOT_SET = [n for n, v in (("U_N", U_N), ("U_LE", U_LE), ("I_C", I_C), ("U_K", U_K if not Z_T_REC else 0),
+                          ("S_RT", S_RT if not Z_T_REC else 0), ("S_K", S_K), ("R_X_UP", R_X_UP), ("R_X_HV", R_X_HV))
+           if v is None] + ([] if C1 else ["C_1 ''' + t("or", "oder") + ''' Q_C"])
 if NOT_SET:
     print("''' + t("ℹ Not set (section 1): ", "ℹ Nicht gesetzt (Abschnitt 1): ") + '''" + ", ".join(NOT_SET) + "''' +
              t(" – the methods that need them are left out.", " – die Verfahren, die sie brauchen, entfallen.") + '''")'''),
@@ -2676,27 +2761,7 @@ positivem Wirkanteil und der **Anteil der HS-getriebenen Schwankung** an der Var
 deshalb zu mehreren Zeiten aufzeichnen. Die bestandenen Aufzeichnungen werden zusammengefasst – die Schätzung für die
 Prognose.
 ''')),
-        code('''def path_in_work_folder(p):
-    p = Path(p)
-    return p if p.is_absolute() else WORK_FOLDER / p
-
-
-if DEMO:                         ''' + t("# demo: a measuring day – six recordings of one minute, the share of the HV side falls towards noon",
-                                        "# Demo: ein Messtag – sechs Aufzeichnungen von einer Minute, der HS-Anteil fällt zum Mittag") + '''
-    folder = path_in_work_folder(Path(RECORDINGS).parent)
-    folder.mkdir(parents=True, exist_ok=True)
-    z_mv = {m: 1 / complex(g, m * 2 * np.pi * 50.0 * 65e-6) for m, g in ((5, 0.07), (7, 0.09))}   ''' + t("# the truth of the demo", "# die Wahrheit der Demo") + '''
-    for k, (hour, hv, mv) in enumerate(((2, 0.10, 0.05), (6, 0.08, 0.07), (10, 0.04, 0.10), (12, 0.02, 0.13),
-                                        (16, 0.05, 0.09), (22, 0.09, 0.06))):
-        cfg = folder / ("TRU_%02dh_10_000kHz.cfg" % hour)
-        if not cfg.exists():
-            demo.make_undisturbed_transformer_recording(str(cfg), duration=60.0, Z_mv=z_mv, hv_fluctuation=hv,
-                                                        mv_fluctuation=mv, ct_angle_deg={5: 2.0, 7: 2.8},
-                                                        reference_clamp=(k == 0), seed=30 + k,
-                                                        start=datetime.datetime(2026, 3, 10, hour, 0))
-FILES = (sorted(WORK_FOLDER.glob(RECORDINGS)) if isinstance(RECORDINGS, str)
-         else [path_in_work_folder(p) for p in RECORDINGS])
-CT_TABLE = V3_TABLE = V3_POOLED = None
+        code('''CT_TABLE = V3_TABLE = V3_POOLED = None
 Z_MV = {}
 CT = CT_ANGLE
 if REFERENCE:
@@ -2710,15 +2775,20 @@ if not FILES:
     print("''' + t("ℹ V3 skipped – no recordings (RECORDINGS, section 1).",
                    "ℹ V3 übersprungen – keine Aufzeichnungen (RECORDINGS, Abschnitt 1).") + '''")
 elif Z_UP is None or Z_HV is None:
-    print("''' + t("ℹ V3 skipped – the upstream impedance needs U_N, U_K, S_RT, S_K, R_X_UP and R_X_HV (section 1).",
-                   "ℹ V3 übersprungen – die Vorimpedanz braucht U_N, U_K, S_RT, S_K, R_X_UP und R_X_HV (Abschnitt 1).") + '''")
+    print("''' + t("ℹ V3 skipped – the upstream impedance needs U_N, S_K, R_X_UP, R_X_HV and U_K, S_RT or the transformer "
+                     "from the recordings (section 1).",
+                   "ℹ V3 übersprungen – die Vorimpedanz braucht U_N, S_K, R_X_UP, R_X_HV und U_K, S_RT oder den Trafo aus den "
+                   "Aufzeichnungen (Abschnitt 1).") + '''")
 else:
-    V3_TABLE, V3_POOLED = transformer.mv_network_series([str(f) for f in FILES], ORDERS, sign=SIGN, Z_hv=Z_HV,
-                                                        Z_up=Z_UP, ct_angle_deg=CT, min_hv_share=MIN_HV_SHARE)
+    V3_TABLE, V3_POOLED = transformer.mv_network_series(RECS, ORDERS, intervals=IVS, roles=ROLES, sign=SIGN, Z_hv=Z_HV,
+                                                        Z_up=Z_UP, ct_angle_deg=CT, min_hv_share=MIN_HV_SHARE,
+                                                        sequence=V3_SEQUENCE)
     cols = ["recording", "start", "order", "sequence", "Z_Ohm", "Z_angle_deg", "G_S", "B_S", "corr_I_hv", "hv_share",
             "reliable"]
-    display(Markdown("''' + t("**Per recording** (natural sequence; polarity of the currents: %+g)",
-                              "**Je Aufzeichnung** (natürliches Drehsystem; Polarität der Ströme: %+g)") + '''" % V3_TABLE.attrs["sign"]))
+    display(Markdown("''' + t("**Per recording** (%s sequence; polarity of the currents: %+g)",
+                              "**Je Aufzeichnung** (%s Drehsystem; Polarität der Ströme: %+g)") + '''"
+                     % ("''' + t("natural", "natürliches") + '''" if V3_SEQUENCE == "natural" else "''' + t("the other", "das andere") + '''",
+                        V3_TABLE.attrs["sign"])))
     show(V3_TABLE[cols])
     for name, hints in V3_TABLE.attrs["hints"].items():
         for h in hints:
@@ -2739,7 +2809,9 @@ else:
 
 Per order and fault impedance: **V0** = 3·U_m/|Z_0,m + 3·Z_F| with the capacitive Z_0 from I_C and the coil;
 **V1** = 3·U_m/|2/G_max + Z_0,m + 3·Z_F|; **V2** the full fault loop 3·U_m/|Z_0 + Z_1 + Z_2 + 3·Z_F| with
-Z_1 = Z_2 = (1/Z_up + G + j·m·ω₁·C_1)⁻¹ and Z_0 with the series resistance d·X_C0 – the estimate with `G` and the
+Z_1 = Z_2 = (1/Z_up + G + j·m·ω₁·C_1)⁻¹ and Z_0 with the damping `D` – as the series resistance d·X_C0, or with
+`Z0_DAMPING = "parallel"` as the conductance d/X_C0, which leaves hardly any damping at the orders and gives the
+larger current – the estimate with `G` and the
 envelope (largest current) over `G_RANGE`, there without damping of the zero sequence; **V3** the same loop with the
 MV network measured (section 3). With `V0_RATIO` the column `V0_rule_A` doubles V0 below m/m_r < `V0_RATIO`. The rows
 `I_H` are √Σ I_m² over the orders of the table.
@@ -2748,7 +2820,9 @@ MV network measured (section 3). With `V0_RATIO` the column `V0_rule_A` doubles 
 
 Je Ordnung und Fehlerimpedanz: **V0** = 3·U_m/|Z_0,m + 3·Z_F| mit dem kapazitiven Z_0 aus I_C und der Spule;
 **V1** = 3·U_m/|2/G_max + Z_0,m + 3·Z_F|; **V2** die volle Fehlerschleife 3·U_m/|Z_0 + Z_1 + Z_2 + 3·Z_F| mit
-Z_1 = Z_2 = (1/Z_vor + G + j·m·ω₁·C_1)⁻¹ und Z_0 mit dem Reihenwiderstand d·X_C0 – die Schätzung mit `G` und die
+Z_1 = Z_2 = (1/Z_vor + G + j·m·ω₁·C_1)⁻¹ und Z_0 mit der Dämpfung `D` – als Reihenwiderstand d·X_C0 oder mit
+`Z0_DAMPING = "parallel"` als Leitwert d/X_C0, der bei den Ordnungen kaum Dämpfung lässt und den größeren Strom
+ergibt – die Schätzung mit `G` und die
 Hüllkurve (größter Strom) über `G_RANGE`, dort ohne Dämpfung des Nullsystems; **V3** dieselbe Schleife mit dem
 gemessenen MS-Netz (Abschnitt 3). Mit `V0_RATIO` verdoppelt die Spalte `V0_Regel_A` den Wert von V0 unterhalb
 m/m_r < `V0_RATIO`. Die Zeilen `I_H` sind √Σ I_m² über die Ordnungen der Tabelle.
@@ -2780,7 +2854,8 @@ elif None in (U_LE, I_C) or Z_UP is None:
 else:
     COMPARISON = fc.estimates_without_fault({m: VOLTAGES[m] for m in ORDERS if m in VOLTAGES}, I_C, U_LE, Z_UP,
                                             Z_F=tuple(Z_F), I_L=I_L, d=D or 0.0, C_1=C1, m_r=M_R, G_max=G_MAX,
-                                            G=G, G_range=G_RANGE, Z_mv=Z_MV or None)
+                                            G=G, G_range=G_RANGE, Z_mv=Z_MV or None,
+                                            damping=globals().get("Z0_DAMPING", "series"))
     if V0_RATIO is not None and M_R:
         rule = [v * (2.0 if isinstance(o, (int, np.integer)) and o / M_R < V0_RATIO else 1.0)
                 for o, v in zip(COMPARISON.order, COMPARISON.V0_A)]
@@ -2810,7 +2885,8 @@ else:
                        "ℹ I_RES nicht gerechnet – FUNDAMENTAL_A ist nicht gesetzt (Abschnitt 1).") + '''")'''),
         md(t("## 5 · Export the tables", "## 5 · Tabellen exportieren")),
         code('''OUT = Path(fc.forecast_folder(WORK_FOLDER, NETWORK))
-TABLES = {"forecast_network_data": NETWORK_DATA, "forecast_ct_angle": CT_TABLE, "forecast_v3_recordings": V3_TABLE,
+TABLES = {"forecast_network_data": NETWORK_DATA, "forecast_transformer": ZT_TABLE, "forecast_ct_angle": CT_TABLE,
+          "forecast_v3_recordings": V3_TABLE,
           "forecast_v3": V3_POOLED, "forecast_without_fault": COMPARISON}
 TABLES = {k: v for k, v in TABLES.items() if v is not None and len(v) and v.notna().any().any()}
 if TABLES:

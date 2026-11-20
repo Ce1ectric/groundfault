@@ -7,14 +7,14 @@
 
 **Evaluation of staged earth-fault tests in compensated (resonant-earthed) medium-voltage networks.**
 
-groundfault reads the COMTRADE recordings (IEEE C37.111) of staged earth-fault tests – at the substation and at
-secondary substations – and computes what is needed to assess the residual earth-fault current and the earthing
-systems of a resonant-earthed network: assessment quantities with measurement uncertainty, harmonics and voltages,
-the residual current at any earthing impedance from a series of tests, the earth potential rise and touch voltage per
-frequency, the current into the LV network and the reduction factor compared with earthing measurements. All
-algorithms live in a Python package; Jupyter notebooks serve as the user interface – two for the evaluation, two for
-the optional forecast. Output is available in English and German, and a synthetic demo campaign lets everything run
-without measurement data.
+groundfault reads the COMTRADE recordings (IEEE C37.111) of staged earth-fault tests – and MAT files of recorder
+exports – at the substation and at secondary substations and computes what is needed to assess the residual
+earth-fault current and the earthing systems of a resonant-earthed network: assessment quantities with measurement
+uncertainty, harmonics and voltages, the residual current at any earthing impedance from a series of tests, the earth
+potential rise and touch voltage per frequency, the current into the LV network and the reduction factor compared with
+earthing measurements. All algorithms live in a Python package; Jupyter notebooks serve as the user interface – two
+for the evaluation, two for the optional forecast. Output is available in English and German, and a synthetic demo
+campaign lets everything run without measurement data.
 
 ![Reduction factor over the frequency of the demo station from a staged fault test and an earthing measurement (top)
 and the two compared quantities r·Z_E and Z_E (bottom)](docs/assets/station_reduction_factor.png)
@@ -38,7 +38,11 @@ and the two compared quantities r·Z_E and Z_E (bottom)](docs/assets/station_red
 - **Transformer node** – with the line currents of the HV/MV transformer: power and apparent impedance per harmonic
   order and sequence before, during and after the fault, and the upstream impedance of transformer and HV network per
   order from the fault-related change (split into both with HV voltages); the polarity of the current transformers
-  follows from it.
+  follows from it. From undisturbed operation: the impedance of the transformer itself (Kirchhoff's voltage law
+  across it, with the ratio per tap position) and, for long measurements, phasor files that keep the window phasors
+  instead of the samples.
+- **Units** – recordings in kV, kA, mV or mA are converted to V and A when they are opened, so impedances are in Ω
+  whatever the recorder writes.
 - **Forecast (optional)** – `groundfault.forecast`, not loaded by `import groundfault`: the harmonic residual current
   of a future earth fault from the harmonic voltages of a power-quality measurement, arranged by methods. **Without an
   earth fault** (V0 to V3): estimates from network data and the MV network measured in undisturbed operation at the
@@ -96,9 +100,10 @@ Use a virtual environment for either way. The optional features are grouped as e
 |---|---|---|
 | `interactive` | plotly, ipywidgets, jinja2 | interactive figures and the signal explorer |
 | `export` | openpyxl, python-docx | the Excel and Word files of the exported tables, the Word report of a campaign |
-| `all` | `interactive` + `export` | everything the package can do – the usual choice for scripts |
+| `mat` | h5py | MAT files of version 7.3 (HDF5); other MAT files need nothing extra |
+| `all` | `interactive` + `export` + `mat` | everything the package can do – the usual choice for scripts |
 | `notebook` | `interactive` + `export`, JupyterLab, ipykernel | working with the notebooks |
-| `dev` | `interactive` + `export`, pytest, ruff, nbformat, nbclient, ipykernel | tests, linting, regenerating the notebooks |
+| `dev` | `interactive` + `export` + `mat`, pytest, ruff, nbformat, nbclient, ipykernel | tests, linting, regenerating the notebooks |
 | `docs` | mkdocs-material, mkdocstrings[python], ruff | building the documentation |
 
 The [installation guide](https://ce1ectric.github.io/groundfault/getting-started/installation/) shows a setup with
@@ -204,7 +209,7 @@ GitHub offers them as APA and BibTeX under *Cite this repository*:
 @software{Ehlert_groundfault_2026,
   author  = {Ehlert, Christian},
   title   = {{groundfault}},
-  version = {3.6.0},
+  version = {3.7.0},
   month   = oct,
   year    = {2026},
   url     = {https://github.com/Ce1ectric/groundfault},

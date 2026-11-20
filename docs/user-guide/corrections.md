@@ -88,6 +88,25 @@ uses one of them, the main channel (✓ in the role table): by default for the f
 `IF2` …, then the largest measuring range (`IFr500` before `IFr50`); for the earth potential rise the remote probe.
 Set it with `main_channel` = `yes` when the default is the saturated or the wrongly scaled CT.
 
+### Channels of another recorder
+
+Exports of other recorders – e.g. MAT files ([Campaigns](campaigns.md#mat-files-of-other-recorders)) – name their
+channels freely (`u_20_bb_a`, `i_Tr_20_a` …). Give their roles with a file pattern that only matches those files,
+e.g. `*.mat`, so the rules do not touch the COMTRADE recordings of the campaign:
+
+```text
+Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Bemerkung
+*.mat;u_20_bb_a;;u_l1e;;;MV busbar L1-E
+*.mat;u_110_bb_a;;u_hv_l1e;;;HV busbar L1-E
+*.mat;i_Tr_20_a;;i_l1;;;transformer current L1
+*.mat;i_Tr_20_c;;ignorieren;;;clamp on the wrong conductor – I_L3 follows from the zero sum
+*.mat;i_RES_rogo3000;;i_res;ja;;fault current
+```
+
+A transformer current that is missing or must be ignored is computed from the other two
+(I_L1 + I_L2 + I_L3 = 0) – valid without zero-sequence current through the transformer, e.g. in undisturbed
+operation at the harmonic orders ([Transformer node](../methods/transformer-node.md#two-transformer-currents)).
+
 ## What happens when a recording is read
 
 The example adds a fourth substation test to the demo campaign whose measuring chain had two errors: the
@@ -195,6 +214,16 @@ and `MAIN_CHANNEL` fix roles and main channels for the current run only and take
 ([Notebooks](notebooks.md#settings-in-section-1)). Corrections that should last belong in the file.
 
 ## Python interface
+
+[`open_corrected`][groundfault.corrections.open_corrected] opens a recording as the measurement notebook does – the
+factors of its campaign applied, the roles assigned:
+
+```python
+from groundfault import corrections
+
+rec, roles, corr = corrections.open_corrected("campaigns/2026-07-08_Demo/raw/SUB_Trafo/export_0Ohm.mat")
+print(corr.log(rec), roles.capabilities())
+```
 
 | Function or method | Purpose |
 |---|---|

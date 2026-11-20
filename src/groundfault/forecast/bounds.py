@@ -93,7 +93,8 @@ def resonance_bound(U_m: float, m: int, I_C: float, U_LE: float, G_max: float, Z
 
 
 def network_estimate(U_m: float, m: int, Z_mv: complex, Z_up: complex, I_C: float, U_LE: float, Z_F: complex = 0.0,
-                     I_L: Optional[float] = None, d: float = 0.0, Z_mv_neg: Optional[complex] = None) -> float:
+                     I_L: Optional[float] = None, d: float = 0.0, Z_mv_neg: Optional[complex] = None,
+                     damping: str = "series") -> float:
     """Fault current of order m from quantities of undisturbed operation and network data – without a staged test.
 
     Fault loop at the busbar, I = 3·U_m/|Z_0,m + Z_1,m + Z_2,m + 3·Z_F|, with
@@ -102,9 +103,11 @@ def network_estimate(U_m: float, m: int, Z_mv: complex, Z_up: complex, I_C: floa
       network, e.g. from nameplate and S″_k or from the transformer node) parallel to the MV network measured in
       undisturbed operation ([`mv_network_impedance`][groundfault.transformer.mv_network_impedance]);
     * Z_0 = the capacitive zero-sequence impedance from I_C with the coils (as in
-      [`classical_bound`][groundfault.forecast.bounds.classical_bound]) plus the series resistance d·X_C0 – with the
-      damping d = I_w/I_C of the coil controller as a resistance in series with the earth capacitances
-      ([`zero_sequence_impedance`][groundfault.formulas.zero_sequence_impedance]).
+      [`classical_bound`][groundfault.forecast.bounds.classical_bound]) with the damping d = I_w/I_C of the coil
+      controller – by default as the resistance d·X_C0 in series with the earth capacitances, with
+      ``damping="parallel"`` as the conductance d/X_C0 parallel to them, which leaves hardly any damping of the zero
+      sequence at the harmonic orders and gives the larger current
+      ([`zero_sequence_impedance`][groundfault.formulas.zero_sequence_impedance] explains both forms).
 
     An estimate, not a bound: the deviations of I_C, d and the effective earth capacitance at the order from their
     values at 50 Hz enter directly, and the source that arises in the fault (orders 3, 9, 15 …) is missing.
@@ -128,16 +131,18 @@ def network_estimate(U_m: float, m: int, Z_mv: complex, Z_up: complex, I_C: floa
     I_L : float, optional
         Coil current in A (default I_C, tuned network).
     d : float, optional
-        Damping I_w/I_C (series resistance d·X_C0 of the zero sequence).
+        Damping I_w/I_C of the zero sequence.
     Z_mv_neg : complex, optional
         Impedance of the MV network in the negative sequence (default ``Z_mv``).
+    damping : {"series", "parallel"}, optional
+        Form in which ``d`` enters Z_0 ([`zero_sequence_impedance`][groundfault.formulas.zero_sequence_impedance]).
 
     Returns
     -------
     float
         Current in A.
     """
-    Z0 = zero_sequence_impedance(m, I_C, U_LE, I_L, d)
+    Z0 = zero_sequence_impedance(m, I_C, U_LE, I_L, d, damping)
     Zup = complex(Z_up)
     Z1 = 1.0 / (1.0 / Zup + 1.0 / complex(Z_mv))
     Z2 = 1.0 / (1.0 / Zup + 1.0 / complex(Z_mv if Z_mv_neg is None else Z_mv_neg))
@@ -146,7 +151,7 @@ def network_estimate(U_m: float, m: int, Z_mv: complex, Z_up: complex, I_C: floa
 
 def network_data_estimate(U_m: float, m: int, G: float, C_1: float, Z_up: complex, I_C: float, U_LE: float,
                           Z_F: complex = 0.0, I_L: Optional[float] = None, d: float = 0.0,
-                          f1: float = 50.0) -> float:
+                          f1: float = 50.0, damping: str = "series") -> float:
     """Fault current of order m from network data with an assumed damping of the MV network (V2).
 
     The fault loop of [`network_estimate`][groundfault.forecast.bounds.network_estimate] with the MV network from
@@ -179,16 +184,19 @@ def network_data_estimate(U_m: float, m: int, G: float, C_1: float, Z_up: comple
     I_L : float, optional
         Coil current in A (default I_C, tuned network).
     d : float, optional
-        Damping I_w/I_C (series resistance d·X_C0 of the zero sequence).
+        Damping I_w/I_C of the zero sequence.
     f1 : float, optional
         Mains frequency in Hz.
+    damping : {"series", "parallel"}, optional
+        Form in which ``d`` enters Z_0 ([`zero_sequence_impedance`][groundfault.formulas.zero_sequence_impedance]).
 
     Returns
     -------
     float
         Current in A.
     """
-    return network_estimate(U_m, m, mv_network_from_data(m, G, C_1, f1), Z_up, I_C, U_LE, Z_F=Z_F, I_L=I_L, d=d)
+    return network_estimate(U_m, m, mv_network_from_data(m, G, C_1, f1), Z_up, I_C, U_LE, Z_F=Z_F, I_L=I_L, d=d,
+                            damping=damping)
 
 
 def network_data_envelope(U_m: float, m: int, G_min: float, G_max: float, C_1: float, Z_up: complex, I_C: float,
@@ -225,7 +233,8 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
                             Z_F: Union[float, Sequence[float]] = 0.0, I_L: Optional[float] = None, d: float = 0.0,
                             C_1: Optional[float] = None, m_r: Optional[float] = None, G_max: Optional[float] = None,
                             G: Optional[float] = None, G_range: Optional[Tuple[float, float]] = None,
-                            Z_mv: Optional[Mapping[int, complex]] = None, f1: float = 50.0) -> pd.DataFrame:
+                            Z_mv: Optional[Mapping[int, complex]] = None, f1: float = 50.0,
+                            damping: str = "series") -> pd.DataFrame:
     """The estimates without an earth fault side by side – per order and fault impedance, and I_H over the orders.
 
     * ``V0_A`` – [`classical_bound`][groundfault.forecast.bounds.classical_bound];
@@ -286,14 +295,15 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
             if "V1_A" in methods:
                 r["V1_A"] = resonance_bound(U, m, I_C, U_LE, G_max, Z_F=zf, I_L=I_L)
             if "V2_A" in methods:
-                r["V2_A"] = network_data_estimate(U, m, G, C_1, Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L, d=d, f1=f1)
+                r["V2_A"] = network_data_estimate(U, m, G, C_1, Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L, d=d, f1=f1,
+                                                  damping=damping)
             if "V2_envelope_A" in methods:
                 r["V2_envelope_A"], r["G_envelope_S"] = network_data_envelope(U, m, G_range[0], G_range[1], C_1,
                                                                               Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L,
                                                                               d=0.0, f1=f1)
             if "V3_A" in methods:
                 z = Z_mv.get(m)
-                r["V3_A"] = (network_estimate(U, m, z, Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L, d=d)
+                r["V3_A"] = (network_estimate(U, m, z, Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L, d=d, damping=damping)
                              if z is not None and np.isfinite(complex(z)) else float("nan"))
             rows.append(r)
         part = [r for r in rows if r["Z_F_Ohm"] == zf and r["order"] != "I_H"]

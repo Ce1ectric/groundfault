@@ -189,3 +189,74 @@ def test_message_catalog_complete():
     """Every message of the COMTRADE reader and of the demo recordings exists in English and German."""
     for lang in ("en", "de"):
         assert [m for m in i18n.missing_keys(lang) if m.startswith(("comtrade.", "demo."))] == []
+
+
+# ---------------------------------------------------------------------- units with an SI prefix (3.7)
+@pytest.mark.parametrize("unit,factor,base", [
+    ("kV", 1000.0, "V"), ("KV", 1000.0, "V"), ("kv", 1000.0, "V"), ("mV", 1e-3, "V"), ("µV", 1e-6, "V"),
+    ("uV", 1e-6, "V"), ("kA", 1000.0, "A"), ("KA", 1000.0, "A"), ("mA", 1e-3, "A"), ("ma", 1e-3, "A"),
+    ("V", 1.0, "V"), ("A", 1.0, "A"), ("", 1.0, ""), ("Hz", 1.0, "Hz"), ("%", 1.0, "%"), ("Volt", 1.0, "Volt"),
+    ("MV", None, "MV"), ("MA", None, "MA")])
+def test_unit_scale(unit, factor, base):
+    """The factor to the base unit follows the SI prefix; MV and MA are ambiguous and stay as they are."""
+    from groundfault.comtrade import unit_scale
+    assert unit_scale(unit) == (factor, base)
+
+
+def test_units_with_prefix_are_converted_to_the_base_unit(tmp_path):
+    """A recording in kV, kA and mA gives the same values in V and A as the recording in base units – the quotient
+    of a voltage and a current is an impedance in Ω whatever the units of the file."""
+    n, fs = 20000, 10000.0
+    t = np.arange(n) / fs
+    u = 16000 * np.cos(2 * np.pi * 50 * t)
+    i = 400 * np.cos(2 * np.pi * 50 * t - 0.5)
+    probe = 0.35 * np.cos(2 * np.pi * 50 * t + 0.2)
+    base = str(tmp_path / "base.cfg")
+    write_comtrade(base, {"U1": ("V", u), "I1": ("A", i), "IPEN": ("A", probe)}, fs, file_format="FLOAT32")
+    pref = str(tmp_path / "prefix.cfg")
+    write_comtrade(pref, {"U1": ("kV", u / 1e3), "I1": ("KA", i / 1e3), "IPEN": ("mA", probe * 1e3)}, fs,
+                   file_format="FLOAT32")
+    with open_recording(base) as a, open_recording(pref) as b:
+        assert a.unit_conversions == [] and a.unit_hint() is None
+        assert b.units == ["V", "A", "A"] == a.units
+        assert [k.unit_file for k in b.analog] == ["kV", "KA", "mA"]
+        assert [k.unit_factor for k in b.analog] == [1000.0, 1000.0, 1e-3]
+        xa, xb = a.read(0, n), b.read(0, n)
+        assert np.allclose(xa, xb, rtol=1e-6, atol=1e-6)
+        za = np.sqrt(np.mean(xa[:, 0] ** 2) / np.mean(xa[:, 1] ** 2))
+        zb = np.sqrt(np.mean(xb[:, 0] ** 2) / np.mean(xb[:, 1] ** 2))
+        assert za == pytest.approx(40.0, rel=1e-6) and zb == pytest.approx(40.0, rel=1e-6)       # 16 kV / 400 A
+        tb = b.channel_table()
+        assert list(tb.unit) == ["V", "A", "A"] and list(tb.unit_file) == ["kV", "KA", "mA"]
+        assert list(tb.unit_factor) == [1000.0, 1000.0, 1e-3]
+        assert [c["short"] for c in b.unit_conversions] == ["U1", "I1", "IPEN"]
+        assert b.info()["unit_conversions"][0] == dict(channel="U1", short="U1", unit_file="kV", unit="V",
+                                                        factor=1000.0)
+        with i18n.language("en"):
+            assert b.unit_hint() == ("Units converted to the base unit: kV → V (× 1000): U1; KA → A (× 1000): I1; "
+                                     "mA → A (× 0.001): IPEN.")
+        with i18n.language("de"):
+            assert b.unit_hint().startswith("Einheiten in die Basiseinheit umgerechnet: kV → V (× 1000): U1")
+        # envelope and RMS trend use the same factors
+        _, lo, hi = b.envelope(n_bins=10)
+        assert hi[:, 0].max() == pytest.approx(16000.0, rel=1e-3) and lo[:, 1].min() == pytest.approx(-400.0, rel=1e-3)
+        b.set_correction("I1", -1.0)                              # a correction multiplies the converted values
+        assert np.allclose(b.read(0, n)[:, 1], -xa[:, 1], rtol=1e-6, atol=1e-6)
+    with open_recording(pref, scale_units=False) as c:            # the values and units of the file
+        assert c.units == ["kV", "KA", "mA"] and c.unit_conversions == []
+        assert np.max(c.read(0, n)[:, 0]) == pytest.approx(16.0, rel=1e-6)
+
+
+def test_ambiguous_unit_is_not_converted(tmp_path):
+    """MV or MA – mega, or milli in capitals – is not converted; the reader says so."""
+    n = 4000
+    p = str(tmp_path / "amb.cfg")
+    write_comtrade(p, {"UE": ("MV", np.ones(n)), "U1": ("V", np.ones(n))}, 4000.0)
+    with i18n.language("en"):
+        with pytest.warns(UserWarning, match="ambiguous"):
+            rec = open_recording(p)
+    assert rec.units == ["MV", "V"] and rec.unit_conversions == [] and rec.analog[0].unit_factor == 1.0
+    assert np.max(rec.read(0, n)[:, 0]) == pytest.approx(1.0, rel=1e-3)
+    with i18n.language("de"):
+        assert "mehrdeutig" in open_recording(p, emit_warnings=False).warnings[0]
+    rec.close()

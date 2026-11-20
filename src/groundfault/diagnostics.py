@@ -312,8 +312,9 @@ def diagnose(rec: Recording, roles: Optional[RoleAssignment] = None, probe_t: Op
             share50 = 100.0 * abs(X[0, 0]) / float(np.sqrt(np.mean(x0[:nwin] ** 2)))
         sat = _flat_top_share(rec, k.index, i0, i1 - i0, max(4, int(round(1e-4 * rec.fs))))
         notes = []
-        raw_span = (peak / abs(rec.analog[k.index].a * rec.analog[k.index].primary_factor)
-                    if rec.analog[k.index].a else float("nan"))
+        ch = rec.analog[k.index]
+        raw_span = (peak / abs(ch.a * ch.primary_factor * getattr(ch, "unit_factor", 1.0))
+                    if ch.a else float("nan"))
         flat = not np.isfinite(peak) or raw_span < 5            # largest RMS value below 5 raw (ADC) steps
         if flat:
             notes.append(tr("diagnostics.note_flat"))

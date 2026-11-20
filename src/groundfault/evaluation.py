@@ -1052,12 +1052,17 @@ def evaluate(rec: Recording, intervals: Intervals, settings: Optional[Settings] 
     >>> res = evaluate(rec, Intervals((2.6, 4.4), (0.2, 1.8), (7.0, 8.8)), z_fault_ohm=0.0)  # doctest: +SKIP
     >>> print(res.summary())                                                           # doctest: +SKIP
     """
+    if hasattr(rec, "window_blocks"):                 # a phasor file has no samples: PhasorError with the reason
+        rec.read()
     e = settings or Settings()
     _check_settings(e)
     roles = roles or detect_roles(rec.channel_names, rec.units)
     if intervals.steady_state is None:
         intervals = Intervals((0.0, rec.duration_s), intervals.pre_fault, intervals.post_fault)
     hints = intervals.check(rec.duration_s)
+    unit_hint = rec.unit_hint() if hasattr(rec, "unit_hint") else None
+    if unit_hint:                                     # kV, mA … of the file → V, A
+        hints.append(unit_hint)
     for k in getattr(rec, "corrections", []):
         hints.append(tr("evaluation.correction_applied", channel=k["short"], factor=k["factor"],
                         source=k.get("source") or tr("evaluation.manual"),
@@ -2016,6 +2021,8 @@ def _result_set(res: Result, rec: Recording, z_fault_ohm, metadata: dict, alignm
     meta.update({k: v for k, v in metadata.items() if v is not None})
     if getattr(rec, "corrections", None):
         meta["corrections"] = [dict(k) for k in rec.corrections]
+    if getattr(rec, "unit_conversions", None):
+        meta["unit_conversions"] = [dict(k) for k in rec.unit_conversions]
     res.result_set = {
         "format": RESULT_FORMAT, "version": RESULT_VERSION,
         "meta": meta,

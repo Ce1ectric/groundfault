@@ -1,14 +1,14 @@
 [project]
 name = "groundfault"
-version = "3.6.0"
+version = "3.7.0"
 description = "Evaluation of staged earth-fault tests in compensated (resonant-earthed) medium-voltage networks"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Christian Ehlert" }]
 requires-python = ">=3.10"
-keywords = ["earth fault", "resonant earthing", "petersen coil", "comtrade", "harmonics", "earthing system",
-            "reduction factor", "power quality"]
+keywords = ["earth fault", "resonant earthing", "petersen coil", "comtrade", "MAT file", "harmonics",
+            "earthing system", "reduction factor", "power quality"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
@@ -34,9 +34,10 @@ dependencies = [
 [project.optional-dependencies]
 interactive = ["plotly>=6.3", "ipywidgets>=8.0", "jinja2>=3.1"]
 export = ["openpyxl>=3.1", "python-docx>=1.1"]
+mat = ["h5py>=3.8"]
 notebook = ["groundfault[interactive,export]", "jupyterlab>=4.0", "ipykernel>=6.4"]
-all = ["groundfault[interactive,export]"]
-dev = ["groundfault[interactive,export]", "pytest>=8.0", "ruff>=0.6", "nbformat>=5.9", "nbclient>=0.10",
+all = ["groundfault[interactive,export,mat]"]
+dev = ["groundfault[interactive,export,mat]", "pytest>=8.0", "ruff>=0.6", "nbformat>=5.9", "nbclient>=0.10",
        "ipykernel>=6.4"]
 docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.26", "ruff>=0.6"]
 

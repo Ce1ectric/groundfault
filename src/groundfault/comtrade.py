@@ -33,13 +33,25 @@ from .i18n import tr
 
 __all__ = [
     "AnalogChannel", "DigitalChannel", "Recording", "ComtradeError",
-    "open_recording", "write_comtrade",
+    "open_recording", "write_comtrade", "unit_scale",
 ]
 
 _MISSING = {"BINARY": -32768, "BINARY32": -2147483648}
 _DTYPE = {"BINARY": "<i2", "BINARY32": "<i4", "FLOAT32": "<f4"}
 
 i18n.register({
+    "comtrade.units_converted": {
+        "en": "Units converted to the base unit: {items}.",
+        "de": "Einheiten in die Basiseinheit umgerechnet: {items}."},
+    "comtrade.units_item": {
+        "en": "{file} → {base} (× {factor}): {channels}",
+        "de": "{file} → {base} (× {factor}): {channels}"},
+    "comtrade.unit_ambiguous": {
+        "en": "Unit {unit!r} of {channels} is ambiguous (mega or a misspelt milli) – the values are not converted; "
+              "name the unit by a correction factor (corrections file) and check the magnitudes.",
+        "de": "Einheit {unit!r} von {channels} ist mehrdeutig (Mega oder falsch geschriebenes Milli) – die Werte "
+              "werden nicht umgerechnet; die Einheit über einen Korrekturfaktor (Korrekturdatei) festlegen und die "
+              "Größenordnung prüfen."},
     "comtrade.no_dat": {
         "en": "No .dat file found next to {path}.",
         "de": "Keine .dat neben {path} gefunden."},
@@ -126,6 +138,10 @@ class AnalogChannel:
         Primary and secondary rated value of the instrument transformer.
     ps : str
         ``"P"`` if the stored values are primary values, ``"S"`` if they are secondary values.
+    unit_file : str
+        Unit as written in the file (``"kV"``); ``unit`` is the unit of the values that are read (``"V"``).
+    unit_factor : float
+        Factor from the unit of the file to ``unit`` (1000 for kV → V; 1 if nothing is converted).
     """
 
     number: int
@@ -141,6 +157,8 @@ class AnalogChannel:
     primary: float = 1.0
     secondary: float = 1.0
     ps: str = "P"
+    unit_file: str = ""
+    unit_factor: float = 1.0
 
     @property
     def primary_factor(self) -> float:
@@ -233,13 +251,53 @@ def _dat_path(cfg_path: str) -> Optional[str]:
     return None
 
 
+def unit_scale(unit: str) -> Tuple[Optional[float], str]:
+    """Factor from the unit of a channel to its base unit (V or A), and the base unit.
+
+    Recorders store voltages and currents in V and A, protection relays and some exports in kV, kA, mV or mA. All
+    quotients of the evaluation – impedances in Ω, powers in W – assume V and A, so a recording is converted when it
+    is opened. The unit is read with the rules of [`groundfault.units`][groundfault.units]: the prefix is
+    case-sensitive (``m`` milli, ``k`` kilo), ``K`` and lower-case spellings such as ``kv`` or ``ma`` are accepted,
+    micro as ``µ``, ``μ`` or ``u``.
+
+    Parameters
+    ----------
+    unit : str
+        Unit of the channel as written in the file.
+
+    Returns
+    -------
+    (float or None, str)
+        ``(1000.0, "V")`` for ``"kV"``, ``(0.001, "A")`` for ``"mA"``; ``(1.0, unit)`` for V, A, an empty or any
+        other unit (not converted); ``(None, unit)`` for ``"MV"`` and ``"MA"`` – mega, or a milli written in capitals
+        by a device: ambiguous, not converted.
+
+    Examples
+    --------
+    >>> unit_scale("kV"), unit_scale("mA"), unit_scale("V"), unit_scale("MV")
+    ((1000.0, 'V'), (0.001, 'A'), (1.0, 'V'), (None, 'MV'))
+    """
+    from .units import BASE_UNITS, UnitError, parse_unit
+    text = (unit or "").strip()
+    if text in ("MV", "MA"):
+        return None, unit
+    try:
+        u = parse_unit(text, ("voltage", "current"))
+    except UnitError:
+        return 1.0, unit
+    if u.factor == 1.0:
+        return 1.0, unit
+    return float(u.factor), BASE_UNITS[u.quantity]
+
+
 class Recording:
     """Opened COMTRADE recording (metadata and memory map of the raw data).
 
     Time axis: ``t = i / fs`` (seconds from the first sample). Physical values per channel:
-    ``(a·x + b) · primary_factor`` (primary values), multiplied by the correction factor of the channel
-    ([`set_correction`][groundfault.comtrade.Recording.set_correction]). Usually created with
-    [`open_recording`][groundfault.comtrade.open_recording].
+    ``(a·x + b) · primary_factor`` (primary values) in the base unit – a voltage or current with an SI prefix (kV,
+    mV, kA, mA, µA …) is converted to V or A, see [`unit_scale`][groundfault.comtrade.unit_scale] –, multiplied by
+    the correction factor of the channel ([`set_correction`][groundfault.comtrade.Recording.set_correction]).
+    Usually created with [`open_recording`][groundfault.comtrade.open_recording].
 
     Parameters
     ----------
@@ -251,6 +309,9 @@ class Recording:
         Enforce this sampling rate in Hz.
     primary_values : bool, optional
         Convert secondary values to primary values (PS field), default True.
+    scale_units : bool, optional
+        Convert voltages and currents with an SI prefix to V and A, default True. False keeps the values and the
+        units of the file.
 
     Attributes
     ----------
@@ -285,6 +346,9 @@ class Recording:
         the active language.
     corrections : list of dict
         Applied correction factors (see [`set_correction`][groundfault.comtrade.Recording.set_correction]).
+    unit_conversions : list of dict
+        Channels whose unit was converted to the base unit: ``channel``, ``short``, ``unit_file``, ``unit`` and
+        ``factor`` (empty if no unit had a prefix).
 
     Raises
     ------
@@ -294,11 +358,13 @@ class Recording:
     """
 
     def __init__(self, cfg_path: str, fs_source_pref: str = "auto",
-                 fs_override: Optional[float] = None, primary_values: bool = True):
+                 fs_override: Optional[float] = None, primary_values: bool = True, scale_units: bool = True):
         self.cfg_path = os.path.abspath(cfg_path)
         self.primary_values = primary_values
+        self.scale_units = bool(scale_units)
         self.warnings: List[str] = []
         self._parse_cfg()
+        self._convert_units()
         self.dat_path = _dat_path(self.cfg_path)
         if self.dat_path is None:
             raise ComtradeError(tr("comtrade.no_dat", path=self.cfg_path))
@@ -364,6 +430,40 @@ class Recording:
         rates = {r for r, _ in self.sample_rates if r > 0}
         if len(rates) > 1:
             raise ComtradeError(tr("comtrade.several_rates", rates=sorted(rates)))
+
+    # ------------------------------------------------------------------ units
+    def _convert_units(self) -> None:
+        """Units with an SI prefix → base unit ([`unit_scale`][groundfault.comtrade.unit_scale]): sets ``unit``,
+        ``unit_file`` and ``unit_factor`` of the channels, ``unit_conversions`` and – for an ambiguous unit – a
+        warning. Without ``scale_units`` nothing is converted."""
+        from .channels import short_name
+        self.unit_conversions: List[Dict[str, object]] = []
+        ambiguous: Dict[str, List[str]] = {}
+        for k in self.analog:
+            k.unit_file, k.unit_factor = k.unit, 1.0
+            if not getattr(self, "scale_units", True):
+                continue
+            factor, base = unit_scale(k.unit)
+            if factor is None:
+                ambiguous.setdefault(k.unit.strip(), []).append(short_name(k.name)[0])
+            elif factor != 1.0:
+                k.unit, k.unit_factor = base, float(factor)
+                self.unit_conversions.append(dict(channel=k.name, short=short_name(k.name)[0], unit_file=k.unit_file,
+                                                  unit=base, factor=float(factor)))
+        for unit, names in ambiguous.items():
+            self.warnings.append(tr("comtrade.unit_ambiguous", unit=unit, channels=", ".join(names)))
+        self._fu = np.array([k.unit_factor for k in self.analog], dtype=np.float64)
+
+    def unit_hint(self) -> Optional[str]:
+        """One sentence that names the converted units and their channels (None if nothing was converted)."""
+        groups: Dict[Tuple[str, str, float], List[str]] = {}
+        for c in getattr(self, "unit_conversions", None) or []:
+            groups.setdefault((c["unit_file"], c["unit"], c["factor"]), []).append(c["short"])
+        if not groups:
+            return None
+        return tr("comtrade.units_converted", items="; ".join(
+            tr("comtrade.units_item", file=f, base=b, factor=i18n.format_number(x, digits=6),
+               channels=", ".join(names)) for (f, b, x), names in groups.items()))
 
     # ------------------------------------------------------------------ .dat
     def _open_dat(self) -> None:
@@ -511,12 +611,14 @@ class Recording:
         Returns
         -------
         pandas.DataFrame
-            Columns ``no``, ``channel``, ``unit``, ``phase``, ``a``, ``b``, ``PS``, ``primary_factor`` and
-            ``correction`` (product of all correction factors of the channel).
+            Columns ``no``, ``channel``, ``unit`` (of the values that are read), ``phase``, ``a``, ``b``, ``PS``,
+            ``primary_factor``, ``correction`` (product of all correction factors of the channel), ``unit_file``
+            (unit as written in the file) and ``unit_factor`` (from ``unit_file`` to ``unit``).
         """
         import pandas as pd
         return pd.DataFrame([dict(no=k.number, channel=k.name, unit=k.unit, phase=k.phase,
-                                  a=k.a, b=k.b, PS=k.ps, primary_factor=k.primary_factor, correction=self._cf[j])
+                                  a=k.a, b=k.b, PS=k.ps, primary_factor=k.primary_factor, correction=self._cf[j],
+                                  unit_file=k.unit_file, unit_factor=k.unit_factor)
                              for j, k in enumerate(self.analog)])
 
     def set_correction(self, channel: Union[int, str], factor: float, remark: str = "",
@@ -568,7 +670,8 @@ class Recording:
         return self._ascii[i0:i1, 2:2 + len(self.analog)][:, list(idx)]
 
     def _scale(self, raw: np.ndarray, idx: Sequence[int]) -> np.ndarray:
-        """Stored values → physical values (a·x + b, primary factor, correction); missing values → NaN."""
+        """Stored values → physical values in the base unit (a·x + b, primary factor, unit factor, correction);
+        missing values → NaN."""
         idx = list(idx)
         x = raw.astype(np.float64)
         if self.file_format in _MISSING:
@@ -579,7 +682,7 @@ class Recording:
             miss = raw == 99999
         x *= self._a[idx]
         x += self._b[idx]
-        x *= self._fp[idx] * self._cf[idx]
+        x *= self._fp[idx] * self._fu[idx] * self._cf[idx]
         if miss.any():
             x[miss] = np.nan
         return x
@@ -715,7 +818,7 @@ class Recording:
             b1 = min(nb, b0 + bins_per_block)
             raw = self._raw(b0 * step, b1 * step, idx).reshape(b1 - b0, step, len(idx))
             mn[b0:b1] = raw.min(axis=1); mx[b0:b1] = raw.max(axis=1)
-        f = self._fp[idx] * self._cf[idx]
+        f = self._fp[idx] * self._fu[idx] * self._cf[idx]
         lo = (mn * self._a[idx] + self._b[idx]) * f
         hi = (mx * self._a[idx] + self._b[idx]) * f
         lo, hi = np.minimum(lo, hi), np.maximum(lo, hi)        # negative a or negative correction factor
@@ -770,7 +873,7 @@ class Recording:
             Keys ``file``, ``path``, ``station``, ``device``, ``revision``, ``format``, ``channels``,
             ``digital_channels``, ``samples``, ``fs_hz``, ``fs_source``, ``fs_cfg_hz``, ``fs_timestamps_hz``,
             ``duration_s``, ``start``, ``trigger`` (ISO time stamps), ``trigger_s``, ``line_frequency_hz``,
-            ``cfg_encoding`` and ``warnings``.
+            ``cfg_encoding``, ``warnings`` and ``unit_conversions``.
         """
         return dict(file=os.path.basename(self.cfg_path), path=self.cfg_path, station=self.station, device=self.device,
                     revision=self.revision, format=self.file_format, channels=len(self.analog),
@@ -780,7 +883,8 @@ class Recording:
                     start=self.t_start.isoformat() if self.t_start else None,
                     trigger=self.t_trigger.isoformat() if self.t_trigger else None,
                     trigger_s=self.trigger_s, line_frequency_hz=self.line_frequency,
-                    cfg_encoding=self.cfg_encoding, warnings=list(self.warnings))
+                    cfg_encoding=self.cfg_encoding, warnings=list(self.warnings),
+                    unit_conversions=[dict(c) for c in self.unit_conversions])
 
     def close(self) -> None:
         """Close the memory map of the ``.dat`` file (also done by the context manager)."""
@@ -804,13 +908,20 @@ class Recording:
 
 
 def open_recording(cfg_path: str, fs_source_pref: str = "auto", fs_override: Optional[float] = None,
-           primary_values: bool = True, emit_warnings: bool = True) -> Recording:
-    """Open a COMTRADE recording.
+           primary_values: bool = True, emit_warnings: bool = True, scale_units: bool = True) -> Recording:
+    """Open a recording – COMTRADE (``.cfg``/``.dat``), a MATLAB MAT file (``.mat``) or a phasor file
+    (``.phasors.npz``).
+
+    A ``.mat`` file is opened with [`open_mat`][groundfault.matfile.open_mat] and its defaults (all channels of the
+    highest sampling rate, cache on disk); the result is a [`MatRecording`][groundfault.matfile.MatRecording], which
+    behaves like a COMTRADE recording. A phasor file ([`groundfault.phasors`][groundfault.phasors]) is opened as a
+    [`PhasorRecording`][groundfault.phasors.PhasorRecording]: the window phasors of a recording without its samples,
+    for the window-based functions of the transformer node.
 
     Parameters
     ----------
     cfg_path : str
-        Path of the ``.cfg`` file; the ``.dat`` file must lie next to it.
+        Path of the ``.cfg`` file (the ``.dat`` file must lie next to it), of a ``.mat`` file or of a phasor file.
     fs_source_pref : {"auto", "cfg", "timestamps"}, optional
         ``"auto"`` and ``"cfg"``: sampling rate from the ``.cfg`` file – the timestamps serve as a check, and as
         the source if the ``.cfg`` file gives the rate 0; ``"timestamps"``: sampling rate from the timestamps.
@@ -820,6 +931,10 @@ def open_recording(cfg_path: str, fs_source_pref: str = "auto", fs_override: Opt
         Convert secondary values to primary values (PS field), default True.
     emit_warnings : bool, optional
         Issue the findings of the reader (``Recording.warnings``) as ``UserWarning``, default True.
+    scale_units : bool, optional
+        Convert voltages and currents with an SI prefix (kV, kA, mV, mA …) to V and A
+        ([`unit_scale`][groundfault.comtrade.unit_scale]), default True; the converted channels are listed in
+        ``Recording.unit_conversions``.
 
     Returns
     -------
@@ -829,10 +944,17 @@ def open_recording(cfg_path: str, fs_source_pref: str = "auto", fs_override: Opt
     Raises
     ------
     ComtradeError
-        For a missing ``.dat`` file, a malformed ``.cfg`` file or an undeterminable sampling rate.
+        For a missing ``.dat`` file, a malformed ``.cfg`` file or an undeterminable sampling rate (a defective MAT
+        file: [`MatError`][groundfault.matfile.MatError], a subclass).
     """
+    if os.fspath(cfg_path).lower().endswith(".mat"):
+        from .matfile import open_mat
+        return open_mat(cfg_path, fs=fs_override, emit_warnings=emit_warnings, scale_units=scale_units)
+    if os.fspath(cfg_path).lower().endswith(".phasors.npz"):
+        from .phasors import open_phasors
+        return open_phasors(cfg_path)
     rec = Recording(cfg_path, fs_source_pref=fs_source_pref, fs_override=fs_override,
-                       primary_values=primary_values)
+                       primary_values=primary_values, scale_units=scale_units)
     if emit_warnings:
         for w in rec.warnings:
             warnings.warn(w, stacklevel=2)

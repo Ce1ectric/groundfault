@@ -252,3 +252,43 @@ def test_errors_name_the_columns_of_the_file(tmp_path, lang):
         with i18n.language(lang), pytest.raises(ValueError) as e:
             corrections.load(folder)
         assert ("line 2: %s 'abc'" % column if lang == "en" else "Zeile 2: %s 'abc'" % column) in str(e.value)
+
+
+def test_units_are_converted_before_the_corrections(tmp_path):
+    """A recording in kV is read in V; the evaluation names the conversion, the result file keeps it, and a
+    correction factor equal to the factor of the unit gets a hint (it would be applied twice)."""
+    from groundfault.comtrade import write_comtrade
+    camp = tmp_path / "Kampagne"
+    raw = camp / "1_Rohdaten" / "UW"
+    raw.mkdir(parents=True)
+    src = str(tmp_path / "SUB_0_10_000kHz.cfg")
+    truth = demo.make_substation_recording(src, Z_F=0.0)
+    rec = open_recording(src)
+    x = rec.read(0, rec.n)
+    sig = {nm: (("kV", x[:, j] / 1e3) if u == "V" else (u, x[:, j]))
+           for j, (nm, u) in enumerate(zip(rec.channel_names, rec.units))}
+    p = str(raw / "UW_0_10_000kHz.cfg")
+    write_comtrade(p, sig, rec.fs, t_start=rec.t_start, file_format="FLOAT32")
+    b = truth["intervals"]
+    iv = Intervals(b["steady_state"], b["pre_fault"], b["post_fault"])
+    ref = evaluate(rec, iv, z_fault_ohm=0.0)
+    with i18n.language("en"):
+        kv = open_recording(p)
+        res = evaluate(kv, iv, z_fault_ohm=0.0)
+        assert any(h.startswith("Units converted to the base unit: kV → V (× 1000)") for h in res.hints)
+        assert not any("Units converted" in h for h in ref.hints)
+    for key in ("IRES", "Iw", "Iv", "U0", "U_NE"):
+        if key in ref.values and np.isfinite(ref.values[key]):
+            assert res.values[key] == pytest.approx(ref.values[key], rel=1e-4), key
+    assert res.result_set["meta"]["unit_conversions"][0]["unit_file"] == "kV"
+    first = [nm for nm, (u, _) in sig.items() if u == "kV"][0]
+    from groundfault.channels import short_name
+    _csv(camp, "Datei;Kanal;Faktor;Rolle;Hauptkanal;Bemerkung\nUW_0_*;%s;1000;;;kV\n" % short_name(first)[0])
+    k = corrections.load(str(camp))
+    with i18n.language("en"):
+        again = open_recording(p)
+        k.apply(again)
+        assert len(k.hints) == 1 and "already converted to V (× 1000)" in k.hints[0]
+    with i18n.language("de"):
+        k.apply(open_recording(p))
+        assert "bereits in V umgerechnet" in k.hints[0]

@@ -157,6 +157,35 @@ SUB_25_measurement_40_000kHz.cfg → 2.5
 Station_Elm_Road_10_000kHz.cfg → None
 ```
 
+### MAT files of other recorders
+
+Recorders whose software exports MATLAB files are read directly: put the `.mat` file into the site folder like a
+COMTRADE file – the register lists it, and the notebooks and every function open it with
+[`open_recording`][groundfault.comtrade.open_recording] ([`groundfault.matfile`](../reference/matfile.md)).
+
+* **Layout:** one numeric vector per channel (or a matrix with the channels in its columns), Level 5 (MATLAB v5 … v7,
+  also compressed) or v7.3 (HDF5, needs the package h5py, extra `mat`). A vector whose name ends in `time` is the time
+  vector (sampling rate, start, a check for gaps); a struct array with one entry per variable – variable name,
+  channel name, unit, sampling rate, the channel table such exports carry – gives names, units and sampling rates;
+  `…start_time_in_ns_since_1970` the start time (UTC). Channels with a lower sampling rate than the highest (RMS values
+  of the recorder) are no channels of the recording.
+* **Large files:** opening reads only the headers. The samples are decompressed once – on the first read – into a
+  cache outside the work folder, one file per channel, and read from there like a COMTRADE file (macOS
+  `~/Library/Caches/groundfault`, Windows `%LOCALAPPDATA%\groundfault\Cache`, Linux `~/.cache/groundfault`, or the
+  folder in the environment variable `GROUNDFAULT_CACHE`). A compressed file of 3 GB with ten channels at 100 kHz
+  (9 min) takes about half a minute the first time and 2 GB in the cache (`float32`); `matfile.clear_cache()` removes
+  it.
+* **Channel names** of such exports follow no convention of groundfault: give the roles in the corrections file, with
+  the pattern `*.mat` for the files of that recorder ([Corrections](corrections.md#role-codes)).
+
+```python
+from groundfault import matfile, open_recording
+
+rec = open_recording("campaigns/2026-07-08_Demo/raw/SUB_Trafo/export_0Ohm.mat")    # headers only
+print(rec, rec.channel_names, rec.units, rec.t_start, rec.skipped)
+rec.load()                                       # decompress into the cache now (otherwise on the first read)
+```
+
 ### Channel names
 
 The **role** of a channel – line-to-earth voltage, fault current, coil current, probe … – is detected from its
@@ -197,6 +226,33 @@ Recognised short names (case does not matter):
 | `u_gen`, `i_gen` | any other name, by the unit (V/kV or A/kA); other units: no role |
 
 The meaning of every role code is listed on the [corrections page](corrections.md#role-codes).
+
+### Units of the channels
+
+Every quotient of the evaluation – an impedance in Ω, a power in W, a reduction factor – assumes voltages in V and
+currents in A. Recorders store them so; protection relays and some exports write kV and kA, probes mV or mA. A
+recording is therefore **converted to V and A when it is opened**
+([`unit_scale`][groundfault.comtrade.unit_scale]):
+
+| Unit in the file | Read as | Factor |
+|---|---|---|
+| `V`, `A`, no unit, any other unit (`Hz`, `%` …) | unchanged | 1 |
+| `kV`, `KV`, `kv` · `kA`, `KA`, `ka` | V · A | 1000 |
+| `mV`, `mv` · `mA`, `ma` | V · A | 0.001 |
+| `µV`, `μV`, `uV` · `µA`, `μA`, `uA` | V · A | 10⁻⁶ |
+| `MV`, `MA` | unchanged, with a warning | – mega, or milli written in capitals by a device: ambiguous |
+
+This holds for COMTRADE recordings (`.cfg`, with the factors a, b and the PS field as before) and for MAT files (the
+unit of the channel table). `Recording.unit_conversions` and the columns `unit_file` and `unit_factor` of
+`channel_table()` list what was converted; the evaluation names it in its hints ("Units converted to the base unit:
+kV → V (× 1000): …") and stores it in the result file. `open_recording(…, scale_units=False)` keeps the values of
+the file.
+
+!!! warning "Corrections files written for groundfault up to 3.6"
+    Up to 3.6 a channel in kV was read as if it were in V, and a correction factor of 1000 was the remedy. With 3.7
+    such a factor is applied **in addition** to the conversion – the corrections file gets a hint when a factor
+    equals the factor of the unit; remove it there. For an ambiguous unit (`MV`, `MA`) the factor in the corrections
+    file remains the way to state what it means.
 
 **Probe distances** come from the name: `UE_70m`, `U70m`, `UE70`, `UE100` (in m, decimal comma allowed:
 `UE_2,5m`). Probes without a distance in their name (`UE`, `UEr`, `UEl`) need the column `distance_m` of the

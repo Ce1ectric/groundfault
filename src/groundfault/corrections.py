@@ -17,7 +17,7 @@ with ``#`` are comments)::
     SUB_*;IF2;;;yes;;main fault-current channel (the CT at the fault location)
     Station_*;UE?;;;;40;probes UEr/UEl at 40 m (distance not in the channel name)
 
-* **file** – file name or pattern (``*`` any characters, ``?`` one character), with or without ``.cfg``; applies
+* **file** – file name or pattern (``*`` any characters, ``?`` one character), with or without ``.cfg``/``.mat``; applies
   to the instantaneous-value and the RMS file if the pattern matches both (``SUB_7_5_*``).
 * **channel** – short name as in the channel name after the device prefix (``ISp21``) or a pattern (``ISp*``).
 * **factor** – multiplier applied to the measured values: ``10``, ``0.1``/``0,1``, ``1/3``, ``-1`` (polarity).
@@ -51,8 +51,8 @@ from .channels import LEGACY_ROLES, ROLE_ALIASES, ROLE_DESCRIPTIONS, _mv_levels_
 from .i18n import tr
 from .layout import ENGLISH, GERMAN, CampaignLayout, detect_layout, get_layout
 
-__all__ = ["CorrectionRule", "Corrections", "load", "path_for", "write_template", "template", "parse_factor",
-           "is_rms_channel", "COLUMNS", "HEADERS", "TEMPLATE", "NOTES_FOLDER", "FILENAME"]
+__all__ = ["CorrectionRule", "Corrections", "load", "open_corrected", "path_for", "write_template", "template",
+           "parse_factor", "is_rms_channel", "COLUMNS", "HEADERS", "TEMPLATE", "NOTES_FOLDER", "FILENAME"]
 
 COLUMNS = ("file", "channel", "factor", "role", "main_channel", "distance_m", "remark")
 """Column names (English layout); the German layout uses [`HEADERS`][groundfault.corrections.HEADERS] ``["de"]``."""
@@ -122,6 +122,13 @@ i18n.register({
     "corrections.channel_missing": {
         "en": "{file} line {line}: channel {channel!r} not in {recording} – check the spelling.",
         "de": "{file} Zeile {line}: Kanal {channel!r} nicht in {recording} – Schreibweise prüfen."},
+    "corrections.unit_twice": {
+        "en": "{file} line {line}: factor {factor:g} for {channel} in {recording}, whose unit {unit} is already "
+              "converted to {base} (× {unit_factor:g}) when the recording is opened – if the factor was meant for the "
+              "unit, remove it: it is applied in addition.",
+        "de": "{file} Zeile {line}: Faktor {factor:g} für {channel} in {recording}, dessen Einheit {unit} beim Öffnen "
+              "bereits in {base} umgerechnet wird (× {unit_factor:g}) – war der Faktor für die Einheit gedacht, ihn "
+              "entfernen: Er wird zusätzlich angewendet."},
     "corrections.rms_sign": {
         "en": "{file} line {line}: {channel} in {recording} contains RMS values – the sign has no meaning, {action}.",
         "de": "{file} Zeile {line}: {channel} in {recording} enthält Effektivwerte – Vorzeichen ohne Bedeutung, "
@@ -167,6 +174,12 @@ def is_rms_channel(rec, j: int) -> bool:
     """True if channel ``j`` of ``rec`` contains RMS values (device suffix ``RMS`` or a sampling rate below
     200 Hz, i.e. no instantaneous values of the 50-Hz quantities) – such values have no sign."""
     return short_name(rec.channel_names[j])[2].upper() == "RMS" or float(getattr(rec, "fs", 1e9)) < 200.0
+
+
+def _recording_name(rec) -> str:
+    """File name that the rules are matched against: the recording – for a phasor file
+    ([`groundfault.phasors`][groundfault.phasors]) the recording it was computed from."""
+    return getattr(rec, "source", None) or rec.cfg_path
 
 
 @dataclass
@@ -331,7 +344,7 @@ class Corrections:
         channel adds a hint to ``hints`` (if given)."""
         pairs = []
         name = os.path.basename(self.path) if self.path else ENGLISH.corrections_file
-        for r in self.for_file(rec.cfg_path):
+        for r in self.for_file(_recording_name(rec)):
             hits = [j for j, nm in enumerate(rec.channel_names) if r.matches_channel(nm)]
             if not hits and hints is not None:
                 hints.append(tr("corrections.channel_missing", file=name, line=r.line, channel=r.channel,
@@ -365,6 +378,13 @@ class Corrections:
                 hints.append(tr("corrections.rms_sign", file=name, line=r.line,
                                 channel=short_name(rec.channel_names[j])[0],
                                 recording=os.path.basename(rec.cfg_path), action=action))
+            ch = rec.analog[j] if hasattr(rec, "analog") else None
+            uf = float(getattr(ch, "unit_factor", 1.0) or 1.0)
+            if uf != 1.0 and abs(abs(f) / uf - 1.0) < 1e-9:       # the same factor as the unit: probably meant for it
+                hints.append(tr("corrections.unit_twice", file=name, line=r.line, factor=f,
+                                channel=short_name(rec.channel_names[j])[0],
+                                recording=os.path.basename(rec.cfg_path), unit=ch.unit_file, base=ch.unit,
+                                unit_factor=uf))
             if f != 1.0 and not applied:
                 rec.set_correction(j, f, r.remark, tr("corrections.source", path=self._file_label(), line=r.line))
         self.hints = list(dict.fromkeys(hints))
@@ -413,6 +433,47 @@ class Corrections:
 
     def __repr__(self) -> str:
         return "<Corrections: %d rules from %s>" % (len(self.rules), self.path or "–")
+
+
+def open_corrected(path, campaign_folder=None, fs_override: Optional[float] = None, emit_warnings: bool = True):
+    """Open a recording with the corrections of its campaign – factors applied, roles assigned.
+
+    What the measurement notebook does when it opens a recording, for code that needs a recording as the evaluation
+    sees it – e.g. the undisturbed recordings of the transformer node for the forecast (V3), whose channel names of
+    another recorder get their roles from the corrections file.
+
+    Parameters
+    ----------
+    path : str or path-like
+        Recording (``.cfg`` or ``.mat``).
+    campaign_folder : str or path-like, optional
+        Campaign folder with the corrections file (default: the campaign that contains ``path``,
+        [`campaign_root`][groundfault.layout.campaign_root]; none found → no corrections).
+    fs_override : float, optional
+        Enforce a sampling rate in Hz.
+    emit_warnings : bool, optional
+        Issue the findings of the reader as ``UserWarning``.
+
+    Returns
+    -------
+    rec : Recording
+        The opened recording with the factors of the corrections file.
+    roles : RoleAssignment
+        Channel roles with the roles, main channels and probe distances of the corrections file.
+    corrections : Corrections
+        The corrections of the campaign (``hints`` holds its hints on ``rec``).
+    """
+    from .channels import detect_roles
+    from .comtrade import open_recording
+    from .layout import campaign_root
+
+    folder = campaign_folder if campaign_folder is not None else campaign_root(path)
+    corr = load(folder) if folder else Corrections([], None)
+    rec = open_recording(os.fspath(path), fs_override=fs_override, emit_warnings=emit_warnings)
+    corr.apply(rec)
+    roles = detect_roles(rec.channel_names, rec.units, corr.role_overrides(rec), corr.main_channel(rec),
+                         corr.distances(rec))
+    return rec, roles, corr
 
 
 def path_for(campaign_folder, layout: Union[str, CampaignLayout, None] = None) -> str:

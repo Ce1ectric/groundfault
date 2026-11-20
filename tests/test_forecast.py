@@ -27,6 +27,12 @@ REST = 1.5          # harmonic content of the tests outside the modelled orders 
 DRIFT = {0.0: 1.0, 2.5: demo.polar(1.2, 30), 5.0: demo.polar(0.9, -25)}
 
 
+def _read_json(path):
+    """A JSON file, read and closed (no ResourceWarning)."""
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def close(a, b, tol=1e-9):
     assert abs(complex(a) - complex(b)) <= tol * max(1.0, abs(complex(b))), (a, b)
 
@@ -427,7 +433,7 @@ def test_save_and_load(three, tmp_path):
     three.add_upstream("0", {5: 0.4 + 6.0j})
     three.description = "Demo"
     p = three.save(str(tmp_path / "models" / "net.json"))
-    d = json.load(open(p, encoding="utf-8"))
+    d = _read_json(p)
     assert d["format"] == nm.MODEL_FORMAT and d["version"] == nm.MODEL_VERSION and d["name"] == "net"
     back = nm.NetworkModel.load(p)
     assert back.name == "net" and back.description == "Demo" and back.names == three.names
@@ -529,7 +535,7 @@ def test_result_files_contain_the_mean_fault_phasors(demo_results):
     """Busbar phasors during the fault averaged over the used windows of the steady state (the max window is a
     single window) – they agree with the max window for a stationary fault."""
     res, w, p, _ = demo_results[0.0]
-    v = json.load(open(p, encoding="utf-8"))["voltage"]
+    v = _read_json(p)["voltage"]
     assert v["fault_mean_windows"] >= 5
     orders = v["orders"]
     k = orders.index(5)
@@ -683,7 +689,7 @@ def test_recorded_earth_fault_with_saturating_coils(tmp_path):
                                        fault_source_in_coils=True)
     w["file"] = "NET_fault_10_000kHz.cfg"
     p = _evaluate(folder, w)
-    v = json.load(open(p, encoding="utf-8"))["voltage"]
+    v = _read_json(p)["voltage"]
     assert len(v["coil_mean_phasor"]) == 2                              # two coils, mean over the same windows
     fd = nm.load_fault_data(p)
     assert fd.kind == "fault" and set(fd.I_coil) >= {3, 5, 7, 11}
@@ -698,7 +704,7 @@ def test_reversed_coil_channel_is_turned(tmp_path):
     w = demo.make_substation_recording(os.path.join(folder, "R_0_10_000kHz.cfg"), 0.0, harmonic_sources=H)
     w["file"] = "R_0_10_000kHz.cfg"
     p = _evaluate(folder, w, 0.0)
-    d = json.load(open(p, encoding="utf-8"))
+    d = _read_json(p)
     name = next(k for k, s in d["signals"].items() if s.get("role") == "i_coil")
     for h in d["signals"][name]["harmonics"].values():
         h["ang_deg"] += 180.0                                          # clamp reversed: every phasor of the channel
@@ -706,7 +712,8 @@ def test_reversed_coil_channel_is_turned(tmp_path):
         if name in d["voltage"].get(key, {}):
             d["voltage"][key][name] = [dict(re=-z["re"], im=-z["im"]) for z in d["voltage"][key][name]]
     q = os.path.join(folder, "R_rev_result.json")
-    json.dump(d, open(q, "w", encoding="utf-8"))
+    with open(q, "w", encoding="utf-8") as f_:
+        json.dump(d, f_)
     a, b = nm.load_fault_data(p, 0.0), nm.load_fault_data(q, 0.0)
     assert any("um 180° gedreht" in h and "ISp" in h for h in b.hints)
     for m in a.I_coil:
@@ -720,13 +727,14 @@ def test_coil_currents_before_the_fault_are_subtracted(tmp_path):
     w = demo.make_substation_recording(os.path.join(folder, "R_0_10_000kHz.cfg"), 0.0, harmonic_sources=H)
     w["file"] = "R_0_10_000kHz.cfg"
     p = _evaluate(folder, w, 0.0)
-    d = json.load(open(p, encoding="utf-8"))
+    d = _read_json(p)
     ords = [int(o) for o in d["voltage"]["orders"]]
     name = next(iter(d["voltage"]["coil_pre_phasor"]))
     pre = {m: complex(z["re"], z["im"]) for m, z in zip(ords, d["voltage"]["coil_pre_phasor"][name])}
     d["voltage"]["coil_pre_phasor"][name] = [dict(re=0.0, im=0.0) for _ in ords]
     q = os.path.join(folder, "R_nopre_result.json")
-    json.dump(d, open(q, "w", encoding="utf-8"))
+    with open(q, "w", encoding="utf-8") as f_:
+        json.dump(d, f_)
     a, b = nm.load_fault_data(p, 0.0), nm.load_fault_data(q, 0.0)
     assert any(abs(pre[m]) > 0 for m in a.I_coil)
     for m in a.I_coil:

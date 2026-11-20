@@ -20,6 +20,8 @@ complex RMS phasors, English column names and language-neutral codes in all tabl
 | Module | Content |
 |---|---|
 | [comtrade](comtrade.md) | read COMTRADE files (IEEE C37.111, revisions 1991/1999/2013; binary data memory-mapped for large files) and write them (revision 1999, for synthetic recordings) |
+| [matfile](matfile.md) | read MATLAB MAT files of recorder exports (Level 5, also compressed, and v7.3) as recordings: metadata of the export, decompression as a stream into a cache, memory-mapped like COMTRADE |
+| [phasors](phasors.md) | phasor files: the window phasors of a recording instead of its samples (long undisturbed recordings of the transformer node), opened like a recording by the window-based functions of the transformer node |
 | [channels](channels.md) | channel roles (line-to-earth voltages, fault current, coil currents, station, transformer) |
 | [evaluation](evaluation.md) | evaluation of one recording (assessment quantities, voltages, station, transformer) |
 | [disturbances](disturbances.md) | disturbed states during the fault (active residual current increase, network change) – not the reference of the assessment |

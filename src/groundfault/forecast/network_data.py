@@ -5,7 +5,7 @@ The forecast without an earth fault takes the impedances of the fault loop from 
 the rating plate of the transformer, the short-circuit power of the HV network, the capacitive earth-fault current
 and the operating capacitance of the MV network. All values are referred to the MV side.
 
-* [`transformer_reactance`][groundfault.forecast.network_data.transformer_reactance] – X_T = u_k·U_n²/S_rT;
+* [`transformer_reactance`][groundfault.forecast.network_data.transformer_reactance] – X_T = u_k·U_rT²/S_rT;
 * [`hv_network_reactance`][groundfault.forecast.network_data.hv_network_reactance] – X_Q = c·U_n²/S″_k;
 * [`at_order`][groundfault.forecast.network_data.at_order] – an impedance at order m from its reactance at the
   fundamental and an R/X ratio you choose, m·X·(R/X + j);
@@ -27,7 +27,11 @@ __all__ = ["transformer_reactance", "hv_network_reactance", "at_order", "earth_c
 
 
 def transformer_reactance(u_k: float, S_rT: float, U_n: float) -> float:
-    """Short-circuit reactance of the transformer at the fundamental, X_T = u_k·U_n²/S_rT.
+    """Short-circuit reactance of the transformer at the fundamental, X_T = u_k·U_rT²/S_rT.
+
+    The short-circuit impedance of a two-winding transformer of IEC 60909-0 from its rating plate, taken as a
+    reactance (R_T ≪ X_T for a network transformer) and without the correction factor K_T of the short-circuit
+    calculation. u_k holds for the principal tap; it changes by a few percent over the tapping range.
 
     Parameters
     ----------
@@ -36,7 +40,9 @@ def transformer_reactance(u_k: float, S_rT: float, U_n: float) -> float:
     S_rT : float
         Rated power in VA.
     U_n : float
-        Nominal voltage (line-to-line) of the side the impedance is referred to, in V.
+        Rated voltage (line-to-line) of the transformer winding on the side the impedance is referred to, in V – for
+        the MV side the rated voltage of the MV winding (e.g. 21 kV), not the nominal voltage of the network (20 kV),
+        with which X_T would be (20/21)² = 9 % smaller.
 
     Returns
     -------
@@ -49,12 +55,19 @@ def transformer_reactance(u_k: float, S_rT: float, U_n: float) -> float:
 def hv_network_reactance(S_k: float, U_n: float, c: float = 1.1) -> float:
     """Reactance of the HV network at the fundamental from its short-circuit power, X_Q = c·U_n²/S″_k.
 
+    The impedance of a network feeder of IEC 60909-0, Z_Q = c·U_nQ²/S″_kQ at its connection point, referred to the
+    other side of the transformer with the square of its ratio: Z_Q/t². ``U_n`` stands for U_nQ/t. The nominal voltage
+    of the MV network is the usual choice; exact is the nominal voltage of the HV network divided by the actual ratio
+    t of the transformer (rated voltages and tap position – e.g. the ``ratio`` that
+    [`transformer_impedance`][groundfault.transformer.transformer_impedance] measures). The difference is up to about
+    10 % of X_Q, around 1 % of X_T + X_Q.
+
     Parameters
     ----------
     S_k : float
         Initial symmetrical short-circuit power S″_k of the HV network in VA.
     U_n : float
-        Nominal voltage (line-to-line) of the side the impedance is referred to, in V.
+        Nominal voltage (line-to-line) of the side the impedance is referred to, in V (see above).
     c : float, optional
         Voltage factor of the short-circuit calculation (1.1 = c_max of IEC 60909 for nominal voltages above 1 kV).
 
@@ -68,6 +81,10 @@ def hv_network_reactance(S_k: float, U_n: float, c: float = 1.1) -> float:
 
 def at_order(X1: float, m: int, r_x: float) -> complex:
     """Impedance at order m from the reactance at the fundamental with a constant R/X ratio: m·X1·(R/X + j).
+
+    The reactance of an inductance rises with the order – the leakage inductance of a transformer is constant up to
+    some kHz. Its resistance rises with the frequency as well (eddy-current and stray losses), so ``r_x`` is the ratio
+    at the order, not that of the fundamental. For an HV network the linear rise holds below its first resonance.
 
     Parameters
     ----------

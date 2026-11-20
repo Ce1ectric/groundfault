@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """groundfault – evaluation of staged earth-fault tests in compensated (resonant-earthed) medium-voltage networks.
 
-The package reads COMTRADE recordings of staged earth-fault tests and computes the residual earth-fault current and
+The package reads COMTRADE recordings (and MAT files of recorder exports) of staged earth-fault tests and computes the residual earth-fault current and
 its harmonic content, voltages and symmetrical components, the earth potential rise and touch voltage at secondary
 substations (direct and fault-related, by superposition), the current into the LV network and the reduction factor
 compared with earthing measurements. All algorithms live in the package; Jupyter notebooks are only a user
@@ -11,6 +11,8 @@ interface. User-facing output (hints, tables, figures, exported files) is availa
 Modules
 -------
 comtrade           read and write COMTRADE files (IEEE C37.111 1991/1999/2013, memory-mapped, large files)
+matfile            read MATLAB MAT files of recorder exports as recordings (Level 5 also compressed, v7.3; cache)
+phasors            phasor files: the window phasors of a long undisturbed recording instead of its samples
 channels           channel roles (line-to-earth voltages, fault current, coil currents, station, transformer)
 corrections        corrections per campaign (instrument-transformer ratio, polarity, roles, probe distance)
 sites              sites per campaign (location, coordinates, asset type for groundmeas)
@@ -50,7 +52,7 @@ forecast           forecast of the harmonic residual current: a learnable networ
                    checks, faults behind a line – built on the result files of the evaluation
                    (``from groundfault import forecast``)
 """
-__version__ = "3.6.0"
+__version__ = "3.7.0"
 """Version of the package."""
 
 from .comtrade import Recording, ComtradeError, open_recording, write_comtrade  # noqa: E402

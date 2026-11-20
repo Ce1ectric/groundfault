@@ -878,7 +878,8 @@ def make_undisturbed_transformer_recording(path: str, *, fs: float = 10000.0, du
                                            hv_fluctuation: float = 0.08, mv_fluctuation: float = 0.08,
                                            tau: float = 0.3, generator_reference: bool = False,
                                            ct_angle_deg=None, reference_clamp: bool = False,
-                                           start: Optional[_dt.datetime] = None, seed: int = 5) -> dict:
+                                           start: Optional[_dt.datetime] = None, seed: int = 5,
+                                           load_fluctuation: float = 0.0, ratio: float = 110000.0 / 20000.0) -> dict:
     """Write a COMTRADE recording of a transformer node in undisturbed operation (no earth fault): MV line currents
     of the transformer, MV busbar and HV voltages, with harmonic sources on both sides that fluctuate independently.
 
@@ -890,7 +891,12 @@ def make_undisturbed_transformer_recording(path: str, *, fs: float = 10000.0, du
         U = (E/Z_up + J) / (1/Z_up + 1/Z_mv),   I = (E − U)/Z_up (from the HV into the MV network),
         U_HV = t_s·(U + Z_T·I)
 
-    with t_s the ratio 110 kV/20 kV and the phase shift of vector group 5 (positive sequence +150°, negative −150°).
+    with t_s the ratio ``ratio`` (110 kV/20 kV) and the phase shift of vector group 5 (positive sequence +150°,
+    negative −150°). The fundamental is a positive-sequence load of 8 MW + j·2 Mvar at 20 kV; with ``load_fluctuation``
+    its active and reactive power vary independently and the HV source by 0.2 % (time constants 5 s and 8 s), and the
+    busbar voltage follows, U = E − Z_up·I – the variation from which Kirchhoff's voltage law gives the transformer
+    impedance at the fundamental as well
+    ([`transformer_impedance`][groundfault.transformer.transformer_impedance]).
     E and J vary as E₀·(1 + ``hv_fluctuation``·ξ_E(t)) and J₀·(1 + ``mv_fluctuation``·ξ_J(t)) with independent smooth
     random processes ξ (time constant ``tau``). Then ΔU = Z_mv·ΔI for the HV-driven part of the variation and
     ΔU = −Z_up·ΔI for the MV-driven part.
@@ -924,14 +930,19 @@ def make_undisturbed_transformer_recording(path: str, *, fs: float = 10000.0, du
         Start time of the recording (default 15 January 2026, 11:00).
     seed : int, optional
         Seed of the random generator.
+    load_fluctuation : float, optional
+        Relative RMS fluctuation of the active and of the reactive power of the fundamental load (0: constant load,
+        as up to groundfault 3.6 – then the fundamental carries no information on the transformer impedance).
+    ratio : float, optional
+        Voltage ratio of the transformer (HV/MV) – another value for another tap position.
 
     Returns
     -------
     dict
         True values (also saved as ``<stem>_truth.json``): ``Z_mv`` and ``Z_up`` per order (``re``, ``im``),
-        ``hv_share`` per order and sequence (``pos``, ``neg``: share of the HV-driven variation in the variance of the
-        busbar voltage, from the fluctuation settings), ``ct_angle_deg`` per order and ``sign`` (+1, −1 with
-        ``generator_reference``).
+        ``Z_T`` per order including the fundamental, ``ratio``, ``hv_share`` per order and sequence (``pos``, ``neg``:
+        share of the HV-driven variation in the variance of the busbar voltage, from the fluctuation settings),
+        ``ct_angle_deg`` per order and ``sign`` (+1, −1 with ``generator_reference``).
     """
     rng = np.random.default_rng(seed)
     n = int(round(duration * fs)); t = np.arange(n) / fs
@@ -950,13 +961,20 @@ def make_undisturbed_transformer_recording(path: str, *, fs: float = 10000.0, du
     ct_rot = lambda m: np.exp(1j * np.deg2rad(ct.get(m, 0.0)))
     ref_w = np.zeros(n)
     hv_share = {}
-    ratio = 110000.0 / 20000.0
+    ratio = float(ratio)
     fac = {1: ratio * np.exp(1j * np.deg2rad(150.0)), 2: ratio * np.exp(-1j * np.deg2rad(150.0))}
     seq_phase = {1: np.array([1, A2, A]), 2: np.array([1, A, A2])}
     U_w = [np.zeros(n) for _ in range(3)]; I_w = [np.zeros(n) for _ in range(3)]; H_w = [np.zeros(n) for _ in range(3)]
     # fundamental: positive sequence, load current (HV → MV)
     U1 = U_PH * np.exp(1j * th)
     I1 = np.conj(complex(8e6, 2e6) / (3 * U1))
+    if load_fluctuation > 0:                         # load and HV source vary, the busbar voltage follows
+        zup1 = z_at(Z_transformer, 1) + z_at(Z_hv, 1)
+        E1 = (U1 + zup1 * I1) * (1.0 + 0.002 * _fluctuation(np.random.default_rng(seed + 901), t, 8.0).real)
+        P = 8e6 * (1.0 + load_fluctuation * _fluctuation(np.random.default_rng(seed + 902), t, 5.0).real)
+        Q = 2e6 * (1.0 + load_fluctuation * _fluctuation(np.random.default_rng(seed + 903), t, 5.0).real)
+        I1 = np.conj((P + 1j * Q) / (3 * U1))
+        U1 = E1 - zup1 * I1
     for x in range(3):
         p = seq_phase[1][x]
         U_w[x] += _wave(t, f1, U1 * p)
@@ -1000,6 +1018,7 @@ def make_undisturbed_transformer_recording(path: str, *, fs: float = 10000.0, du
     cx = lambda z: dict(re=float(np.real(z)), im=float(np.imag(z)))
     truth = dict(file=os.path.basename(path), f1=f1, Z_mv={m: cx(z) for m, z in Z_mv.items()},
                  Z_up={m: cx(z_at(Z_transformer, m) + z_at(Z_hv, m)) for m in Z_mv},
+                 Z_T={m: cx(z_at(Z_transformer, m)) for m in [1] + sorted(Z_mv)}, ratio=ratio,
                  hv_share=hv_share, ct_angle_deg={m: ct.get(m, 0.0) for m in [1] + sorted(Z_mv)},
                  sign=-1 if generator_reference else 1)
     _save_truth(path, truth)
