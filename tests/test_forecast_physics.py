@@ -490,8 +490,12 @@ def test_damping_of_the_zero_sequence_series_and_parallel():
     # the fundamental of a tuned network: only the parallel form leaves the active residual current d·I_C
     tuned = fml.zero_sequence_impedance(1, I_C, U_LE, None, d, "parallel")
     assert 3 * U_LE / abs(tuned) == pytest.approx(d * I_C) and abs(tuned.imag) < 1e-9
-    g1 = Grid(1, G_frac=d, G_load=0.0, X_coil=1 / (3 * W * CE), Z_up1=1e-9 + 1e-9j, E_seq=(0, U_LE, 0))
-    assert abs(g1.solve(0.0)[1]) == pytest.approx(d * I_C, rel=1e-4)     # nodal: the same active residual current
+    g1 = Grid(1, G_frac=d, G_load=0.0, X_coil=1 / (3 * W * CE), E_seq=(0, U_LE, 0))   # tuned coil, the same leakage
+    I_ref, U_pre = abs(g1.solve(0.0)[1]), abs(g1.U_pre_L1())
+    I_1 = fc.network_estimate(U_pre, 1, 1 / complex(d * W * CE, W * CE), complex(0.1, 1.8), I_C, U_LE, d=d,
+                              damping="parallel")
+    assert I_1 == pytest.approx(I_ref, rel=1e-6)                         # nodal: the same loop at the fundamental
+    assert I_ref == pytest.approx(d * I_C * U_pre / U_LE, rel=5e-3)      # the active residual current (Z_1 ≪ Z_0)
     with pytest.raises(ValueError, match="damping"):
         fml.zero_sequence_impedance(5, I_C, U_LE, I_L, d, "shunt")
     # side by side: the column V3 follows the form
