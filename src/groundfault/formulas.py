@@ -33,7 +33,11 @@ phasors.
   [`resistive_assessment`][groundfault.formulas.resistive_assessment],
   [`limit_distance`][groundfault.formulas.limit_distance]).
 * **Limits** – permissible residual current from the permissible touch voltage and the factor F given by the user
-  ([`max_residual_current`][groundfault.formulas.max_residual_current]).
+  ([`max_residual_current`][groundfault.formulas.max_residual_current]); the earthing impedance per order – earth
+  potential rise per order ([`earth_potential_rise`][groundfault.formulas.earth_potential_rise]), weights
+  τ_n = |T_n|/T_1 ([`transfer_weights`][groundfault.formulas.transfer_weights]) and the weighted residual current of
+  the assessment ([`weighted_residual_current`][groundfault.formulas.weighted_residual_current]); a value per order
+  ([`order_value`][groundfault.formulas.order_value]).
 * **Line parameters** – zero-sequence impedance of an overhead line without earth wire
   ([`z0_overhead_line`][groundfault.formulas.z0_overhead_line],
   [`r0_overhead_line`][groundfault.formulas.r0_overhead_line],
@@ -68,7 +72,8 @@ __all__ = [
     "sequence_voltage_from_ll", "limit_resistance", "resistive_assessment", "max_residual_current",
     "earth_return_depth", "z0_overhead_line", "r0_overhead_line", "limit_distance", "source_from_two_measurements",
     "residual_current_from_sources", "fundamental_from_network_data", "zero_sequence_impedance", "MU0",
-    "typical_factor", "TYPICAL_FACTORS", "standard_voltage_kV", "STANDARD_VOLTAGES_KV",
+    "typical_factor", "TYPICAL_FACTORS", "standard_voltage_kV", "STANDARD_VOLTAGES_KV", "order_value",
+    "transfer_weights", "weighted_residual_current", "earth_potential_rise",
 ]
 
 #: nominal system voltages of 1 kV to 35 kV in kV (IEC 60038, series I) usual for resonant-earthed networks; the
@@ -95,6 +100,13 @@ i18n.register({
     "formulas.limit_parameters": {
         "en": "R_E,max, U_Tp, F and r must be > 0.",
         "de": "R_E,max, U_Tp, F und r müssen > 0 sein."},
+    "formulas.order_missing": {
+        "en": "{name}: no value for the order(s) {orders} – give one per order (no default).",
+        "de": "{name}: kein Wert für die Ordnung(en) {orders} – einen je Ordnung angeben (kein Standardwert)."},
+    "formulas.transfer_fundamental": {
+        "en": "The weights τ_n = |T_n|/|T_1| need the transfer impedance at the fundamental (order 1), not 0.",
+        "de": "Die Gewichte τ_n = |T_n|/|T_1| brauchen die Übertragungsimpedanz bei der Grundschwingung (Ordnung 1), "
+              "ungleich 0."},
     "formulas.limit_not_given": {
         "en": "{names} not given – the permissible touch voltage U_Tp and the factor F are defined by the user "
               "(groundfault has no defaults).",
@@ -1069,6 +1081,155 @@ def max_residual_current(R_E_max: float, U_Tp: float, F: float, r: float = 1.0) 
     if R_E_max <= 0 or r <= 0 or U_Tp <= 0 or F <= 0:
         raise ValueError(tr("formulas.limit_parameters"))
     return F * U_Tp / (r * R_E_max)
+
+
+# -------------------------------------------------------------------------------- earthing impedance per order
+def order_value(value, m: int, name: str = "Z_F") -> complex:
+    """The value of order m of a quantity given once for all orders or per order.
+
+    Parameters
+    ----------
+    value : complex or mapping
+        One value (all orders) or ``{order: value}``.
+    m : int
+        Harmonic order.
+    name : str, optional
+        Name of the quantity (for the error message).
+
+    Returns
+    -------
+    complex
+
+    Raises
+    ------
+    ValueError
+        If a mapping has no value for m – there is no default.
+
+    Examples
+    --------
+    >>> order_value({5: 1 + 2j, 7: 3j}, 7)
+    3j
+    >>> order_value(0.5, 11)
+    (0.5+0j)
+    """
+    if isinstance(value, Mapping):
+        if int(m) not in {int(k) for k in value}:
+            raise ValueError(tr("formulas.order_missing", name=name, orders=int(m)))
+        return complex({int(k): v for k, v in value.items()}[int(m)])
+    return complex(value)
+
+
+def _missing(name: str, have: Mapping, orders) -> None:
+    lack = sorted(int(m) for m in orders if int(m) not in {int(k) for k in have})
+    if lack:
+        raise ValueError(tr("formulas.order_missing", name=name, orders=", ".join(map(str, lack))))
+
+
+def transfer_weights(T: Mapping[int, complex]) -> Dict[int, float]:
+    """Weights τ_n = |T_n|/|T_1| of the harmonic orders in the assessment of the earth potential rise.
+
+    The transfer impedance T_n = U_E,n/I_F,n of a station – the earth potential rise per ampere of the fault current
+    of order n, the reduction factor included – changes with the frequency: at cable stations it falls, at
+    overhead-line stations it rises. T_1 = r·R_E is the quantity of the fundamental. T_n comes from a measurement
+    ([`groundfault.earthing.frequency_response`][groundfault.earthing.frequency_response]) or a calculation
+    (groundinsight) – groundfault has no default.
+
+    Parameters
+    ----------
+    T : mapping
+        ``{order: T_n in Ω}`` (complex or magnitudes), order 1 included.
+
+    Returns
+    -------
+    dict
+        ``{order: τ_n}``, τ_1 = 1.
+
+    Raises
+    ------
+    ValueError
+        Without order 1 or with |T_1| = 0.
+
+    Examples
+    --------
+    >>> transfer_weights({1: 2.0, 5: 1.0, 7: 3.0})
+    {1: 1.0, 5: 0.5, 7: 1.5}
+    """
+    t = {int(m): abs(complex(v)) for m, v in T.items()}
+    if not t.get(1):
+        raise ValueError(tr("formulas.transfer_fundamental"))
+    return {m: v / t[1] for m, v in sorted(t.items())}
+
+
+def weighted_residual_current(I_G: float, I_H: Mapping[int, float], tau: Mapping[int, float]) -> float:
+    """Residual current weighted with the earthing impedance per order, √(I_G² + Σ(τ_n·I_H,n)²).
+
+    The earth potential rise of a residual current with harmonics is U_E = √Σ(|T_n|·I_n)² = T_1·√(I_G² +
+    Σ(τ_n·I_H,n)²): the weighted current compared with I_lim = F·U_Tp/T_1
+    ([`max_residual_current`][groundfault.formulas.max_residual_current] with R_E,max = T_1, r = 1) is the earth
+    potential rise compared with F·U_Tp. With τ_n = 1 it is the residual current itself.
+
+    Parameters
+    ----------
+    I_G : float
+        Fundamental component in A.
+    I_H : mapping
+        ``{order: current in A}`` of the harmonic orders.
+    tau : mapping
+        ``{order: τ_n}`` ([`transfer_weights`][groundfault.formulas.transfer_weights]) – one for every order of
+        ``I_H``.
+
+    Returns
+    -------
+    float
+        The weighted residual current in A.
+
+    Raises
+    ------
+    ValueError
+        If ``tau`` lacks an order of ``I_H``.
+
+    Examples
+    --------
+    >>> round(weighted_residual_current(30.0, {5: 10.0}, {5: 2.0}), 3)
+    36.056
+    """
+    _missing("tau", tau, I_H)
+    w = {int(m): float(v) for m, v in tau.items()}
+    return math.sqrt(float(I_G) ** 2 + sum((w[int(m)] * float(i)) ** 2 for m, i in I_H.items()))
+
+
+def earth_potential_rise(I: Mapping[int, float], T: Mapping[int, complex]) -> Dict[int, float]:
+    """Earth potential rise per order, U_E,n = |I_F,n|·|T_n|.
+
+    The orders add as RMS values, U_E = √Σ U_E,n². For the upper limit of the fault current T_n is better left out of
+    the fault loop (T_n = 0 is the safe side there – a probe measurement captures only part of T_n); for the earth
+    potential rise it is needed.
+
+    Parameters
+    ----------
+    I : mapping
+        ``{order: fault current in A}``.
+    T : mapping
+        ``{order: transfer impedance T_n in Ω}`` – one for every order of ``I``.
+
+    Returns
+    -------
+    dict
+        ``{order: U_E,n in V}``.
+
+    Raises
+    ------
+    ValueError
+        If ``T`` lacks an order of ``I``.
+
+    Examples
+    --------
+    >>> earth_potential_rise({1: 20.0, 5: 4.0}, {1: 2.0, 5: 3j})
+    {1: 40.0, 5: 12.0}
+    """
+    _missing("T", T, I)
+    t = {int(m): abs(complex(v)) for m, v in T.items()}
+    return {int(m): abs(float(i)) * t[int(m)] for m, i in I.items()}
 
 
 # -------------------------------------------------------------------------------- line parameters

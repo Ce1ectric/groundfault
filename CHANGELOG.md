@@ -42,6 +42,17 @@ not change.
   `verify` and `fault_check` take it as `factor` next to `margin_A` (I = s_Z·I_model + margin; the forecast table shows
   `factor`), and `forecast.anonymous_comparisons` writes the comparisons of a network without its names, so that
   those of several networks can be pooled.
+- **Earthing impedance per order**: the transfer impedance T_n of a station (earth potential rise per ampere of the
+  fault current of order n, from a measurement or a calculation) changes with the frequency. `formulas` gives the
+  earth potential rise per order U_E,n = |I_n|·|T_n| (`earth_potential_rise`), the weights τ_n = |T_n|/|T_1|
+  (`transfer_weights`) and the weighted residual current √(I_G² + Σ(τ_n·I_n)²) (`weighted_residual_current`), which
+  against F·U_Tp/T_1 is the earth potential rise against F·U_Tp. `NetworkModel.forecast(…, T=…)` and
+  `estimates_without_fault(…, T=…)` add |T_n| and U_E,n to their tables, with U_E of the harmonics, of the
+  fundamental and in total; `Forecast.earth_potential_rise` and `Forecast.weighted_IRES` give them per time step. The
+  fault impedance Z_F of the forecasts and the earthing impedance Z_E of the equivalent sources (`ires_at_impedance`,
+  `ires_over_time`, `ires_over_line`, `monte_carlo`, `expansion_curve`, `jackknife_table`) may be given per order,
+  `estimates_without_fault` also takes several variants of Z_F. There is no default for a missing order; left out of
+  the fault loop, T_n keeps the current on the safe side.
 - **Service layer** (`groundfault.api`, optional, not loaded by `import groundfault`): the orchestration of the
   notebooks once, for the notebooks and the GUI alike. A `Workspace` is the work folder with its campaigns, their
   recordings and result files (`Workspace.demo` creates the demo campaign); every step of a workflow returns a `Step`

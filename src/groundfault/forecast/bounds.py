@@ -30,18 +30,23 @@ estimate lies above the current. None of them contains a source that arises only
 from __future__ import annotations
 
 import warnings
-from typing import Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from ..formulas import zero_sequence_impedance
+from ..formulas import earth_potential_rise, order_value, zero_sequence_impedance
 from ..i18n import tr
 from ..legacy import deprecated
 from .network_data import mv_network_from_data
 
 __all__ = ["classical_bound", "resonance_bound", "network_data_estimate", "network_data_envelope", "network_estimate",
            "estimates_without_fault"]
+
+
+def _ohm(z) -> float:
+    """A fault impedance as a number of the table: a real value as given, a complex one as its magnitude."""
+    return float(z) if isinstance(z, (int, float, np.integer, np.floating)) else abs(complex(z))
 
 
 def _z0_capacitive(m: int, I_C: float, U_LE: float, I_L: Optional[float]) -> complex:
@@ -139,8 +144,8 @@ def network_estimate(U_m: float, m: int, Z_mv: complex, Z_up: complex, I_C: floa
         Capacitive earth-fault current in A.
     U_LE : float
         Line-to-earth voltage (fundamental) in V.
-    Z_F : complex, optional
-        Fault impedance in Ω.
+    Z_F : complex or mapping, optional
+        Fault impedance in Ω, or ``{order: Z_F}`` (the value of order m is used).
     I_L : float, optional
         Coil current in A (default I_C, tuned network).
     d : float, optional
@@ -159,7 +164,7 @@ def network_estimate(U_m: float, m: int, Z_mv: complex, Z_up: complex, I_C: floa
     Zup = complex(Z_up)
     Z1 = 1.0 / (1.0 / Zup + 1.0 / complex(Z_mv))
     Z2 = 1.0 / (1.0 / Zup + 1.0 / complex(Z_mv if Z_mv_neg is None else Z_mv_neg))
-    return float(3 * abs(U_m) / abs(Z0 + Z1 + Z2 + 3 * complex(Z_F)))
+    return float(3 * abs(U_m) / abs(Z0 + Z1 + Z2 + 3 * order_value(Z_F, m, "Z_F")))
 
 
 @deprecated("3.8.0", "4.0.0", "V2")
@@ -250,11 +255,12 @@ def network_data_envelope(U_m: float, m: int, G_min: float, G_max: float, C_1: f
 
 
 def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: float, Z_up: Mapping[int, complex],
-                            Z_F: Union[float, Sequence[float]] = 0.0, I_L: Optional[float] = None, d: float = 0.0,
+                            Z_F: Any = 0.0, I_L: Optional[float] = None, d: float = 0.0,
                             C_1: Optional[float] = None, m_r: Optional[float] = None, G_max: Optional[float] = None,
                             G: Optional[float] = None, G_range: Optional[Tuple[float, float]] = None,
                             Z_mv: Optional[Mapping[int, complex]] = None, f1: float = 50.0,
-                            damping: str = "series", v0_to_v2: Optional[bool] = None) -> pd.DataFrame:
+                            damping: str = "series", v0_to_v2: Optional[bool] = None,
+                            T: Optional[Mapping[int, complex]] = None) -> pd.DataFrame:
     """The estimates without an earth fault side by side – per order and fault impedance, and I_H over the orders.
 
     The columns of V0 to V2 (and ``m_over_mr``) are deprecated since 3.8.0 and will be removed in 4.0.0: with
@@ -267,10 +273,12 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
       over ``G_range`` with ``C_1``, without damping of the zero sequence (d = 0);
     * ``V3_A`` – [`network_estimate`][groundfault.forecast.bounds.network_estimate] with the MV network measured in
       undisturbed operation (``Z_mv`` per order, the natural sequence for both sequences – the MV network is
-      symmetrical).
+      symmetrical); with the transfer impedance ``T`` also ``T_Ohm`` = |T_n| and the earth potential rise
+      ``U_E_V`` = V3·|T_n| ([`earth_potential_rise`][groundfault.formulas.earth_potential_rise]).
 
-    A column is left out when its inputs are missing. The rows ``order == "I_H"`` hold √Σ I_m² over the orders of the
-    table for each fault impedance – only these orders, without a source that arises in the fault.
+    A column is left out when its inputs are missing. The rows ``order == "I_H"`` hold √Σ I_m² (and √Σ U_E,m²) over
+    the orders of the table for each fault impedance – only these orders, without a source that arises in the
+    fault.
 
     Parameters
     ----------
@@ -281,8 +289,10 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
     Z_up : mapping
         ``{order: upstream impedance in Ω}``, e.g. from
         [`at_order`][groundfault.forecast.network_data.at_order].
-    Z_F : float or sequence, optional
-        Fault impedance(s) in Ω.
+    Z_F : float, complex, mapping or sequence, optional
+        Fault impedance in Ω – one value, or ``{order: Z_F,m}`` (complex, e.g. the transfer impedance of a station in
+        the loop) – or a sequence of such variants. With a mapping among them the variants are numbered (column
+        ``variant``) and ``Z_F_Ohm`` is |Z_F,m| of the row.
     C_1 : float, optional
         Operating capacitance of the MV network per phase in F (V2).
     m_r : float, optional
@@ -299,18 +309,25 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
     v0_to_v2 : bool, optional
         False: V3 alone – ``Z_mv`` is needed, and ``C_1``, ``m_r``, ``G_max``, ``G`` and ``G_range`` are refused.
         None (default) or True: with the columns of V0 to V2 and a ``FutureWarning``.
+    T : mapping, optional
+        ``{order: T_n in Ω}`` – transfer impedance U_E,n/I_F,n of the station, one for every order (measured or
+        calculated; no default). It gives the earth potential rise of V3 and is not added to the loop (give it in
+        ``Z_F`` for that).
 
     Returns
     -------
     pandas.DataFrame
-        ``order`` (or ``"I_H"``), ``f_Hz``, ``m_over_mr``, ``Z_F_Ohm``, ``U_V`` and the columns of the methods in A.
+        ``variant`` (with a fault impedance per order), ``order`` (or ``"I_H"``), ``f_Hz``, ``m_over_mr``,
+        ``Z_F_Ohm``, ``U_V``, the columns of the methods in A and, with ``T``, ``T_Ohm`` and ``U_E_V``.
 
     Raises
     ------
     ValueError
-        With ``v0_to_v2=False``: without ``Z_mv`` or with an input of V0 to V2.
+        With ``v0_to_v2=False``: without ``Z_mv`` or with an input of V0 to V2; with ``T`` but without V3; if ``Z_F``
+        or ``T`` lack an order.
     """
-    zfs = [float(z) for z in (Z_F if isinstance(Z_F, (list, tuple)) else [Z_F])]
+    variants = list(Z_F) if isinstance(Z_F, (list, tuple)) else [Z_F]
+    numbered = any(isinstance(z, Mapping) for z in variants)
     orders = sorted(int(m) for m in voltages)
     if v0_to_v2 is False:
         given = [k for k, v in dict(C_1=C_1, m_r=m_r, G_max=G_max, G=G, G_range=G_range).items() if v is not None]
@@ -320,6 +337,13 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
             raise ValueError(tr("forecast.v3_needs_z_mv"))
     else:
         warnings.warn(tr("forecast.v0_to_v2_columns"), FutureWarning, stacklevel=2)
+    if T is not None and Z_mv is None:
+        raise ValueError(tr("forecast.v3_needs_z_mv"))
+    for z in variants:
+        for m in orders:
+            order_value(z, m, "Z_F")
+    if T is not None:
+        earth_potential_rise({m: 0.0 for m in orders}, T)          # every order needs its T_n
     classical, resonance = classical_bound.__wrapped__, resonance_bound.__wrapped__
     estimate, envelope = network_data_estimate.__wrapped__, network_data_envelope.__wrapped__
     old = v0_to_v2 is not False
@@ -327,12 +351,16 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
               (["V2_A"] if G is not None and C_1 else []) + (["V2_envelope_A"] if G_range is not None and C_1 else []) + \
               (["V3_A"] if Z_mv is not None and any(m in Z_mv for m in orders) else [])
     rows = []
-    for zf in zfs:
+    for k, z in enumerate(variants, start=1):
+        part = []
         for m in orders:
+            zf = order_value(z, m, "Z_F")
             U = abs(complex(voltages[m]))
-            r = dict(order=m, f_Hz=m * f1, Z_F_Ohm=zf, U_V=U)
+            r = dict(variant=k) if numbered else {}
+            r.update(order=m, f_Hz=m * f1)
             if m_r:
                 r["m_over_mr"] = m / m_r
+            r.update(Z_F_Ohm=abs(zf) if numbered else _ohm(z), U_V=U)
             if "V0_A" in methods:
                 r["V0_A"] = classical(U, m, I_C, U_LE, Z_F=zf, I_L=I_L)
             if "V1_A" in methods:
@@ -343,16 +371,20 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
                 r["V2_envelope_A"], r["G_envelope_S"] = envelope(U, m, G_range[0], G_range[1], C_1, Z_up[m], I_C,
                                                                  U_LE, Z_F=zf, I_L=I_L, d=0.0, f1=f1)
             if "V3_A" in methods:
-                z = Z_mv.get(m)
-                r["V3_A"] = (network_estimate(U, m, z, Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L, d=d, damping=damping)
-                             if z is not None and np.isfinite(complex(z)) else float("nan"))
-            rows.append(r)
-        part = [r for r in rows if r["Z_F_Ohm"] == zf and r["order"] != "I_H"]
-        total = dict(order="I_H", Z_F_Ohm=zf)
-        for c in methods:
+                zm = Z_mv.get(m)
+                r["V3_A"] = (network_estimate(U, m, zm, Z_up[m], I_C, U_LE, Z_F=zf, I_L=I_L, d=d, damping=damping)
+                             if zm is not None and np.isfinite(complex(zm)) else float("nan"))
+                if T is not None:
+                    r["T_Ohm"] = abs(order_value(T, m, "T"))
+                    r["U_E_V"] = r["V3_A"] * r["T_Ohm"]
+            part.append(r)
+        total = dict(variant=k) if numbered else {}
+        total.update(order="I_H", Z_F_Ohm=float("nan") if numbered else _ohm(z))
+        for c in methods + (["U_E_V"] if T is not None else []):
             total[c] = float(np.sqrt(sum(r[c] ** 2 for r in part)))
-        rows.append(total)
+        rows.extend(part + [total])
     df = pd.DataFrame(rows)
-    first = ["order", "f_Hz"] + (["m_over_mr"] if m_r else []) + ["Z_F_Ohm", "U_V"]
+    first = (["variant"] if numbered else []) + ["order", "f_Hz"] + (["m_over_mr"] if m_r else []) + \
+        ["Z_F_Ohm", "U_V"]
     rest = [c for c in df.columns if c not in first]
     return df[first + rest]

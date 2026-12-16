@@ -67,6 +67,7 @@ import numpy as np
 import pandas as pd
 
 from ..equivalent_source import SourceMeasurement, natural_sequence
+from ..formulas import earth_potential_rise, order_value, weighted_residual_current
 from ..i18n import tr
 from ..legacy import check_option
 from ._util import (SEQ, complex_aggregate, cx, finite, fnum, from_cx, json_safe, none_if_nan, order_of,
@@ -290,12 +291,15 @@ class Forecast:
         Line-to-earth voltage per order in V that was used (largest of the phases).
     terms : dict of int to SourceTerm
         Model per order.
-    Z_F : complex
-        Fault impedance in Ω.
+    Z_F : complex or dict of int to complex
+        Fault impedance in Ω – one value or one per order.
     margin : dict of int to float
         Margin per order in A.
     factor : dict of int to float
         Factor s_Z per order (1 = none).
+    T : dict of int to complex
+        Transfer impedance T_n = U_E,n/I_F,n of the station per order (empty: not given) – for the earth potential
+        rise.
     I1 : float
         Fundamental residual current in A (NaN if unknown).
     rest_A : float
@@ -309,13 +313,14 @@ class Forecast:
     currents: pd.DataFrame
     voltages: pd.DataFrame
     terms: Dict[int, SourceTerm]
-    Z_F: complex
+    Z_F: Any
     margin: Dict[int, float]
     I1: float
     rest_A: float
     hints: List[str] = field(default_factory=list)
     line: Optional[Line] = None
     factor: Dict[int, float] = field(default_factory=dict)
+    T: Dict[int, complex] = field(default_factory=dict)
 
     @property
     def IH(self) -> pd.Series:
@@ -352,8 +357,48 @@ class Forecast:
                     orders={int(m): float(self.currents[m].quantile(q)) for m in self.currents.columns})
 
     def loop_impedance(self, m: int) -> complex:
-        """Series impedance outside the busbar equivalent at order m: Z_F + Z_qL,m."""
-        return self.Z_F + (self.line.Zq(m) if self.line is not None else 0j)
+        """Series impedance outside the busbar equivalent at order m: Z_F,m + Z_qL,m."""
+        return order_value(self.Z_F, m, "Z_F") + (self.line.Zq(m) if self.line is not None else 0j)
+
+    def earth_potential_rise(self) -> pd.DataFrame:
+        """Earth potential rise U_E,m = I_m·|T_m| per order and time step (columns: orders) – with ``T``.
+
+        Raises
+        ------
+        ValueError
+            Without the transfer impedance ``T`` of every forecast order.
+        """
+        if not self.T:
+            raise ValueError(tr("forecast.T_missing"))
+        t = earth_potential_rise({int(m): 1.0 for m in self.currents.columns}, self.T)
+        return self.currents * pd.Series({m: t[int(m)] for m in self.currents.columns})
+
+    def weighted_IRES(self, tau: Mapping[int, float], tau_rest: Optional[float] = None) -> pd.Series:
+        """Residual current weighted with the earthing impedance per order in A,
+        √(I_1² + Σ(τ_m·I_m)² + (τ_rest·I_rest)²)
+        ([`weighted_residual_current`][groundfault.formulas.weighted_residual_current]) – compare it with
+        I_lim = F·U_Tp/T_1.
+
+        Parameters
+        ----------
+        tau : mapping
+            ``{order: τ_m}`` for every forecast order ([`transfer_weights`][groundfault.formulas.transfer_weights]).
+        tau_rest : float, optional
+            Weight of the remainder I_rest (orders outside the forecast) – needed if I_rest > 0; no default.
+
+        Raises
+        ------
+        ValueError
+            If ``tau`` lacks an order, or without ``tau_rest`` for a remainder.
+        """
+        weighted_residual_current(0.0, {int(m): 0.0 for m in self.currents.columns}, tau)     # every order
+        if self.rest_A > 0 and tau_rest is None:
+            raise ValueError(tr("forecast.tau_rest_missing", rest=self.rest_A))
+        w = {int(m): float(v) for m, v in tau.items()}
+        i1 = self.I1 if np.isfinite(self.I1) else 0.0
+        s2 = sum((w[int(m)] * self.currents[m]) ** 2 for m in self.currents.columns)
+        rest = (float(tau_rest) * self.rest_A) ** 2 if self.rest_A > 0 else 0.0
+        return np.sqrt(i1 ** 2 + s2 + rest)
 
     def table(self, q: Optional[float] = None) -> pd.DataFrame:
         """Forecast per order (single value, or the quantile ``q`` of a time series).
@@ -363,8 +408,10 @@ class Forecast:
         pandas.DataFrame
             Columns ``order``, ``kind``, ``U_V``, ``Us_V``, ``Z_line_Ohm`` (with a line: |Z_qL|), ``Zq_ZF_Ohm``
             (|Z_q + Z_qL + Z_F|), ``I_A`` (without factor and margin), ``factor``, ``margin_A``, ``I_forecast_A``
-            (= factor·I_A + margin_A); the last rows ``I_rest``,
-            ``I_H`` (total, rest included), ``I_1`` and ``I_RES``.
+            (= factor·I_A + margin_A), with ``T`` also ``T_Ohm`` (|T_m|) and ``U_E_V`` (I_forecast·|T_m|); the last
+            rows ``I_rest``, ``I_H`` (total, rest included), ``I_1`` and ``I_RES``, with ``T`` also ``U_E_H``
+            (√Σ U_E,m² of the forecast orders – the remainder has no T), ``U_E_1`` (I_1·|T_1|, with T_1) and
+            ``U_E``.
         """
         if len(self.currents) > 1 and q is None:
             raise ValueError(tr("forecast.quantile_needs_series"))
@@ -380,11 +427,19 @@ class Forecast:
             s_Z, add = self.factor.get(m, 1.0), self.margin.get(m, 0.0)
             row.update(Zq_ZF_Ohm=abs(T.Zq + self.loop_impedance(int(m))) if T.kind != "constant" else float("nan"),
                        I_A=(I - add) / s_Z, factor=s_Z, margin_A=add, I_forecast_A=I)
+            if self.T:
+                row.update(T_Ohm=abs(complex(self.T[int(m)])), U_E_V=I * abs(complex(self.T[int(m)])))
             rows.append(row)
         rows.append(dict(order="I_rest", kind="", I_forecast_A=self.rest_A))
         rows.append(dict(order="I_H", kind="", I_forecast_A=pick(self.IH)))
         rows.append(dict(order="I_1", kind="", I_forecast_A=self.I1))
         rows.append(dict(order="I_RES", kind="", I_forecast_A=pick(self.IRES)))
+        if self.T:
+            UH = pick(np.sqrt((self.earth_potential_rise() ** 2).sum(axis=1)))
+            U1 = (self.I1 * abs(complex(self.T[1]))) if 1 in self.T and np.isfinite(self.I1) else float("nan")
+            rows.append(dict(order="U_E_H", kind="", U_E_V=UH))
+            rows.append(dict(order="U_E_1", kind="", U_E_V=U1))
+            rows.append(dict(order="U_E", kind="", U_E_V=math.hypot(U1 if np.isfinite(U1) else 0.0, UH)))
         return pd.DataFrame(rows)
 
 
@@ -963,8 +1018,9 @@ class NetworkModel:
                           calibrations=[c.name for c in tests])
 
     # ------------------------------------------------------------------------------------ forecast
-    def forecast(self, voltages, Z_F: complex = 0.0, margin_A: Union[float, Mapping[int, float]] = 0.0, *,
-                 factor: Any = 1.0, orders: Optional[Iterable[int]] = None, how: str = "median",
+    def forecast(self, voltages, Z_F: Any = 0.0, margin_A: Union[float, Mapping[int, float]] = 0.0, *,
+                 factor: Any = 1.0, T: Optional[Mapping[int, complex]] = None,
+                 orders: Optional[Iterable[int]] = None, how: str = "median",
                  two_source: Union[str, Iterable[int], None] = "zero_sequence",
                  kinds: Iterable[str] = ("test", "fault"), reference: str = "LE",
                  percent_of: Optional[float] = None, fundamental_A: Optional[float] = None,
@@ -978,8 +1034,9 @@ class NetworkModel:
             Harmonic voltages: ``{order: U}`` (e.g. 95 % quantiles), a time series with one column per order (column
             names ``5``, ``"H5"``, ``"U_L1_H5"`` … – the last integer is the order), or ``{"L1": …, "L2": …,
             "L3": …}`` per phase (the largest current of the phases is used per order).
-        Z_F : complex, optional
-            Fault impedance in Ω.
+        Z_F : complex or mapping, optional
+            Fault impedance in Ω – one value or ``{order: Z_F,m}`` (complex, e.g. the transfer impedance of a station
+            in the loop; every forecast order needs its value). 0 – the default – gives the largest current.
         margin_A : float or mapping, optional
             Margin per order in A added to the forecast (0 = none) – define it yourself, e.g. from
             [`cross_check`][groundfault.forecast.model.NetworkModel.cross_check].
@@ -988,6 +1045,9 @@ class NetworkModel:
             value, ``{order: factor}`` (missing orders 1) or a
             [`ToleranceFactor`][groundfault.forecast.tolerance.ToleranceFactor] from the comparisons with measured
             earth faults.
+        T : mapping, optional
+            ``{order: T_n}`` – transfer impedance U_E,n/I_F,n of the station per order (measured or calculated; no
+            default) for the earth potential rise in the table; not added to the loop (give it in ``Z_F`` for that).
         orders : iterable of int, optional
             Orders to forecast (default: all of the model).
         how, two_source, kinds, upstream
@@ -1014,7 +1074,12 @@ class NetworkModel:
         line = as_line(line)
         terms = self.source_terms(orders, how=how, two_source=two_source, kinds=kinds, upstream=upstream)
         frames = _voltage_frames(voltages, reference, percent_of)
-        Z_F = complex(Z_F)
+        Z_F = ({int(m): complex(v) for m, v in Z_F.items()} if isinstance(Z_F, Mapping) else complex(Z_F))
+        for m in terms:
+            order_value(Z_F, m, "Z_F")
+        T_n = {int(m): complex(v) for m, v in (T or {}).items()}
+        if T is not None:
+            earth_potential_rise({m: 0.0 for m in terms}, T_n)        # every forecast order needs its T
         margin = ({int(m): float(v) for m, v in margin_A.items()} if isinstance(margin_A, Mapping)
                   else {m: float(margin_A) for m in terms})
         factors = _factors(factor, terms)
@@ -1041,7 +1106,7 @@ class NetworkModel:
                     continue
                 if T.kind == "two_source":
                     missing_src.append(m)
-            Zser = Z_F + (line.Zq(m) if line is not None else 0j)
+            Zser = order_value(Z_F, m, "Z_F") + (line.Zq(m) if line is not None else 0j)
             U_all = np.vstack(have) if have else np.zeros((1, len(index)))
             I_all = np.vstack([np.asarray(T.current(U, Zser), float) for U in U_all])
             cur[m] = factors.get(m, 1.0) * np.fmax.reduce(I_all, axis=0) + margin.get(m, 0.0)   # largest phase
@@ -1073,13 +1138,13 @@ class NetworkModel:
             rest = float(rest_A or 0.0)
         for T in terms.values():
             hints.extend(T.hints)
-            zser = abs(Z_F + (line.Zq(T.order) if line is not None else 0j))
+            zser = abs(order_value(Z_F, T.order, "Z_F") + (line.Zq(T.order) if line is not None else 0j))
             if T.kind == "constant" and T.order in currents.columns and zser < T.Z_F_constant - 1e-9:
                 hints.append(tr("forecast.constant_smaller_zf", order=T.order, z=T.Z_F_constant, zf=zser))
         hints.extend(_line_hints(line, currents.columns))
         return Forecast(currents=currents, voltages=voltages_used, terms=terms, Z_F=Z_F,
                         margin={m: margin.get(m, 0.0) for m in currents.columns}, I1=I1, rest_A=rest, hints=hints,
-                        factor={m: factors.get(m, 1.0) for m in currents.columns},
+                        factor={m: factors.get(m, 1.0) for m in currents.columns}, T=T_n,
                         line=line)
 
     # ------------------------------------------------------------------------------------ checks

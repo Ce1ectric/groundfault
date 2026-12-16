@@ -57,6 +57,9 @@ from .i18n import tr
 from .legacy import RESULT_FORMAT, LEGACY_RESULT_FORMAT, check_option, is_legacy_result, translate_result
 from .symmetrical import A as _A, A2 as _A2
 
+OrderImpedance = Union[complex, Mapping[int, complex]]
+"""An impedance in Ω, one value for all orders or ``{order: value}``."""
+
 try:
     from scipy.optimize import least_squares as _least_squares
 except Exception:  # pragma: no cover
@@ -1232,7 +1235,7 @@ class SourceSeries:
                               Zq_angle_deviation_deg=math.degrees(np.angle(zk[k] / med)) if abs(med) > 0 else np.nan))
         return pd.DataFrame(z, columns=columns)
 
-    def jackknife_table(self, Z_E: complex) -> pd.DataFrame:
+    def jackknife_table(self, Z_E: OrderImpedance) -> pd.DataFrame:
         """Jackknife: current at Z_E per order when the fit is repeated without one measurement at a time.
 
         With the measured source ([`measured_source`][groundfault.equivalent_source.measured_source]) Z_q is
@@ -1241,8 +1244,9 @@ class SourceSeries:
 
         Parameters
         ----------
-        Z_E : complex
-            Earthing impedance in Ω.
+        Z_E : complex or mapping
+            Earthing impedance in Ω, one value or ``{order: Z_E,n}`` (see
+            [`ires_at_impedance`][groundfault.equivalent_source.ires_at_impedance]).
 
         Returns
         -------
@@ -1253,8 +1257,9 @@ class SourceSeries:
         z = []
         n = len(self.measurements)
         rq = bool(self.settings.get("rq_non_negative"))
+        ze = _ze(self, Z_E)
         for m, F in sorted(self.fits.items()):
-            best = F.current(Z_E)
+            best = F.current(ze[m])
             measured = F.method == "measured"
             if n < (2 if measured else 3):
                 z.append(dict(order=m, I_at_ZE_A=best, min_A=np.nan, max_A=np.nan, span_pct=np.nan))
@@ -1270,7 +1275,7 @@ class SourceSeries:
                     Uq, Zq = _fit(F.I_fit[sel], F.Z[sel], F.method if F.method != "rq0" else "equation_error")
                     if rq and Zq.real < 0:
                         Uq, Zq = fit_rq0(F.I_fit[sel], F.Z[sel])
-                values.append(abs(Uq / (Zq + Z_E)))
+                values.append(abs(Uq / (Zq + ze[m])))
             v = np.array(values)
             z.append(dict(order=m, I_at_ZE_A=best, min_A=v.min(), max_A=v.max(),
                           span_pct=100 * (v.max() - v.min()) / (2 * best) if best > 0 else np.nan))
@@ -1887,6 +1892,12 @@ def _ig_choice(series: SourceSeries, IG: Union[str, float]) -> float:
             float(np.nanmedian(series.IG_measured)) if IG == "median" else float(IG))
 
 
+def _ze(series: SourceSeries, Z_E) -> Dict[int, complex]:
+    """Earthing impedance of every order of the model – one value for all orders or ``{order: Z_E,n}`` (no default
+    for a missing order)."""
+    return {m: fml.order_value(Z_E, m, "Z_E") for m in sorted(series.fits)}
+
+
 def _rest(series: SourceSeries, rest: bool) -> float:
     """Harmonic content not covered by the fitted orders: largest value of the series (0 if ``rest`` is False)."""
     if not rest:
@@ -1950,7 +1961,7 @@ def _check_margins(uncertainty_I: float, uncertainty_U: float) -> None:
             raise ValueError(tr("evaluation.uncertainty_invalid", name=name, value=value))
 
 
-def _ires(series: SourceSeries, Z_E: complex, IG: Union[str, float], u95: Optional[Mapping[int, float]],
+def _ires(series: SourceSeries, Z_E: OrderImpedance, IG: Union[str, float], u95: Optional[Mapping[int, float]],
           u95_reference: str, thd95_percent: Optional[float], thd_measured_percent: Optional[float],
           safety_factor: float, rest: bool, uncertainty_I: float, terms: Optional[List[dict]] = None,
           table: bool = True, thd_text: Optional[str] = None, uncertainty_U: float = 0.0) -> Dict[str, object]:
@@ -1962,10 +1973,11 @@ def _ires(series: SourceSeries, Z_E: complex, IG: Union[str, float], u95: Option
     k, rules, f_thd, ll, scaled = _scaling(series, u95, u95_reference, thd95_percent, thd_measured_percent,
                                            safety_factor)
     min_level = float(series.settings.get("min_level_V", 1.0))
+    ze = _ze(series, Z_E)
     parts, parts_s = {}, {}
     for m, F in sorted(series.fits.items()):
-        parts[m] = F.current(Z_E)
-        parts_s[m] = F.current(Z_E, k[m])
+        parts[m] = F.current(ze[m])
+        parts_s[m] = F.current(ze[m], k[m])
     r = _rest(series, rest)
     best = None
     if rest:
@@ -1990,7 +2002,8 @@ def _ires(series: SourceSeries, Z_E: complex, IG: Union[str, float], u95: Option
     out = dict(Z_E=Z_E, IG=ig, IH=IH, IRES=IRES, parts=parts, factors=k, rules=rules, IH_rest=r, IH_rest_scaled=r_s,
                IH_scaled=IHs, IRES_scaled=IRESs, IRES_assessed=IRES * mi, IH_scaled_assessed=mi * math.sqrt(s2a),
                IRES_scaled_assessed=mi * math.sqrt(ig ** 2 + s2a), uncertainty_I=float(uncertainty_I),
-               uncertainty_U=float(uncertainty_U), interpolation=bool(zmin - 1e-9 <= abs(Z_E) <= zmax + 1e-9),
+               uncertainty_U=float(uncertainty_U),
+               interpolation=all(zmin - 1e-9 <= abs(z) <= zmax + 1e-9 for z in ze.values()),
                u95_reference="LL" if ll else "seq")
     if not table:
         return out
@@ -2041,7 +2054,7 @@ def _ires(series: SourceSeries, Z_E: complex, IG: Union[str, float], u95: Option
     return out
 
 
-def ires_at_impedance(series: SourceSeries, Z_E: complex, IG: Union[str, float] = "max",
+def ires_at_impedance(series: SourceSeries, Z_E: OrderImpedance, IG: Union[str, float] = "max",
                       u95: Optional[Mapping[int, float]] = None, u95_reference: str = "seq",
                       thd95_percent: Optional[float] = None, thd_measured_percent: Optional[float] = None,
                       safety_factor: float = 1.0, rest: bool = True,
@@ -2070,8 +2083,10 @@ def ires_at_impedance(series: SourceSeries, Z_E: complex, IG: Union[str, float] 
     series : SourceSeries
         Result of [`fit_equivalent_source`][groundfault.equivalent_source.fit_equivalent_source] or
         [`measured_source`][groundfault.equivalent_source.measured_source].
-    Z_E : complex
-        Earthing impedance in Ω.
+    Z_E : complex or mapping
+        Earthing impedance in Ω: one value for all orders or ``{order: Z_E,n}`` – one for every order of the model
+        (e.g. with the frequency response of the earthing; no default). Left out of the loop (Z_E = R_F alone) the
+        current is on the safe side.
     IG : {"max", "median"} or float, optional
         Fundamental component: ``"max"`` (largest measured value, conservative), ``"median"`` or a number in A (e.g.
         from network data,
@@ -2107,19 +2122,20 @@ def ires_at_impedance(series: SourceSeries, Z_E: complex, IG: Union[str, float] 
         the scaled result), ``rest_test`` (test of the remainder), ``table`` (the result per order: ``order``,
         ``f_Hz``, ``category``, ``part`` = ``"model"``/``"remainder"``, ``test``, ``I_A``, ``U_level_V``, ``U95_V``,
         ``factor``, ``rule`` = ``"own voltage"``/``"THD"``/``"as measured"``/``"no information"``, ``I_scaled_A``),
-        ``interpolation`` (True if |Z_E| lies within the range of the additional impedances) and ``hints``.
+        ``interpolation`` (True if |Z_E| – of every order – lies within the range of the additional impedances) and
+        ``hints``.
 
     Raises
     ------
     ValueError
         If ``thd95_percent`` is given without a positive ``thd_measured_percent``, for an unknown ``IG`` or
-        ``u95_reference``, or for a margin outside 0 ≤ m < 1.
+        ``u95_reference``, for a margin outside 0 ≤ m < 1 or if a mapping ``Z_E`` lacks an order of the model.
     """
     return _ires(series, Z_E, IG, u95, u95_reference, thd95_percent, thd_measured_percent, safety_factor, rest,
                  uncertainty_I, uncertainty_U=uncertainty_U)
 
 
-def ires_over_time(series: SourceSeries, Z_E: complex, voltages: pd.DataFrame, IG: Union[str, float] = "max",
+def ires_over_time(series: SourceSeries, Z_E: OrderImpedance, voltages: pd.DataFrame, IG: Union[str, float] = "max",
                    u95_reference: str = "seq", thd_percent: Optional[pd.Series] = None,
                    thd_measured_percent: Optional[float] = None, safety_factor: float = 1.0, rest: bool = True,
                    uncertainty_I: float = 0.0, uncertainty_U: float = 0.0) -> pd.DataFrame:
@@ -2136,8 +2152,9 @@ def ires_over_time(series: SourceSeries, Z_E: complex, voltages: pd.DataFrame, I
     ----------
     series : SourceSeries
         Equivalent sources (fitted or measured).
-    Z_E : complex
-        Earthing impedance in Ω.
+    Z_E : complex or mapping
+        Earthing impedance in Ω, one value or ``{order: Z_E,n}`` (see
+        [`ires_at_impedance`][groundfault.equivalent_source.ires_at_impedance]).
     voltages : pandas.DataFrame
         One row per time step, one column per order (int) – harmonic voltage in V with the reference
         ``u95_reference`` (e.g. the largest phase per interval, line-to-earth).
@@ -2204,7 +2221,7 @@ def ires_over_time(series: SourceSeries, Z_E: complex, voltages: pd.DataFrame, I
     return out
 
 
-def ires_over_line(series: SourceSeries, Z_E: complex, Z1L: Union[complex, Callable[[int], complex]],
+def ires_over_line(series: SourceSeries, Z_E: OrderImpedance, Z1L: Union[complex, Callable[[int], complex]],
                    Z0L: Union[complex, Callable[[int], complex]], IG: Union[str, float] = "max",
                    factors: Optional[Mapping[int, float]] = None, rest: bool = True,
                    rest_A: Optional[float] = None) -> Dict[str, object]:
@@ -2220,8 +2237,9 @@ def ires_over_line(series: SourceSeries, Z_E: complex, Z1L: Union[complex, Calla
     ----------
     series : SourceSeries
         Result of [`fit_equivalent_source`][groundfault.equivalent_source.fit_equivalent_source].
-    Z_E : complex
-        Earthing impedance at the fault location in Ω.
+    Z_E : complex or mapping
+        Earthing impedance at the fault location in Ω, one value or ``{order: Z_E,n}`` (see
+        [`ires_at_impedance`][groundfault.equivalent_source.ires_at_impedance]).
     Z1L, Z0L : complex or callable
         Positive- and zero-sequence impedance of the whole line in Ω, or a function of the order m.
     IG : {"max", "median"} or float, optional
@@ -2242,18 +2260,19 @@ def ires_over_line(series: SourceSeries, Z_E: complex, Z1L: Union[complex, Calla
         ``IG``, ``IH``, ``IRES``, ``parts`` ({order: current in A}) and ``IH_rest``.
     """
     ig = _ig_choice(series, IG)
+    ze = _ze(series, Z_E)
     parts = {}
     for m, F in sorted(series.fits.items()):
         z1 = Z1L(m) if callable(Z1L) else complex(Z1L)
         z0 = Z0L(m) if callable(Z0L) else complex(Z0L)
         k = (factors or {}).get(m, 1.0)
-        parts[m] = float(abs(3 * k * F.Uq / (3 * F.Zq + 2 * z1 + z0 + 3 * Z_E)))
+        parts[m] = float(abs(3 * k * F.Uq / (3 * F.Zq + 2 * z1 + z0 + 3 * ze[m])))
     r = (float(rest_A) if rest_A is not None else _rest(series, True)) if rest else 0.0   # independent of the line
     IH = math.sqrt(sum(v * v for v in parts.values()) + r * r)
     return dict(IG=ig, IH=IH, IRES=math.sqrt(ig ** 2 + IH ** 2), parts=parts, IH_rest=r)
 
 
-def monte_carlo(series: SourceSeries, Z_E: complex, n: int = 2000, sigma_magnitude: float = 0.01,
+def monte_carlo(series: SourceSeries, Z_E: OrderImpedance, n: int = 2000, sigma_magnitude: float = 0.01,
                 sigma_phase_deg: float = 0.5, sigma_Z: float = 0.02, sigma_level: float = 0.0,
                 IG: Union[str, float] = "max", seed: int = 0, model_error: bool = True) -> Dict[str, object]:
     """Uncertainty of I_RES(Z_E) due to random measurement errors (Monte Carlo).
@@ -2267,8 +2286,9 @@ def monte_carlo(series: SourceSeries, Z_E: complex, n: int = 2000, sigma_magnitu
     ----------
     series : SourceSeries
         Result of [`fit_equivalent_source`][groundfault.equivalent_source.fit_equivalent_source].
-    Z_E : complex
-        Earthing impedance in Ω.
+    Z_E : complex or mapping
+        Earthing impedance in Ω, one value or ``{order: Z_E,n}`` (see
+        [`ires_at_impedance`][groundfault.equivalent_source.ires_at_impedance]).
     n : int, optional
         Number of runs.
     sigma_magnitude : float, optional
@@ -2298,6 +2318,7 @@ def monte_carlo(series: SourceSeries, Z_E: complex, n: int = 2000, sigma_magnitu
     """
     rng = np.random.default_rng(seed)
     ig = _ig_choice(series, IG)
+    ze = _ze(series, Z_E)
     r_rest = _rest(series, True)
     rq = bool(series.settings.get("rq_non_negative"))
     impedance = series.settings.get("impedance", "median")
@@ -2323,7 +2344,7 @@ def monte_carlo(series: SourceSeries, Z_E: complex, n: int = 2000, sigma_magnitu
                 if rq and Zq.real < 0:
                     Uq, Zq = fit_rq0(I, Zs)
             zq[m][r] = Zq
-            s += abs(Uq / (Zq + Z_E)) ** 2
+            s += abs(Uq / (Zq + ze[m])) ** 2
         s += r_rest ** 2
         ih[r] = math.sqrt(s)
         ires[r] = math.sqrt(ig ** 2 + s)
@@ -2651,7 +2672,7 @@ def _expand(series: SourceSeries, I_C: float, I_C_new: float, bus: Optional[Dict
                             table=pd.DataFrame(rows), hints=hints)
 
 
-def expansion_curve(series: SourceSeries, Z_E: complex, I_C: float, I_C_values: Iterable[float], *,
+def expansion_curve(series: SourceSeries, Z_E: OrderImpedance, I_C: float, I_C_values: Iterable[float], *,
                     IG: Union[str, float] = "max", u95: Optional[Mapping[int, float]] = None,
                     u95_reference: str = "seq", thd95_percent: Optional[float] = None,
                     thd_measured_percent: Optional[float] = None, safety_factor: float = 1.0, rest: bool = True,
@@ -2666,8 +2687,9 @@ def expansion_curve(series: SourceSeries, Z_E: complex, I_C: float, I_C_values: 
     ----------
     series : SourceSeries
         Equivalent sources of the network today.
-    Z_E : complex
-        Earthing impedance in Ω.
+    Z_E : complex or mapping
+        Earthing impedance in Ω, one value or ``{order: Z_E,n}`` (see
+        [`ires_at_impedance`][groundfault.equivalent_source.ires_at_impedance]).
     I_C : float
         Capacitive earth-fault current today in A.
     I_C_values : iterable of float

@@ -30,6 +30,14 @@ i18n.register({
     "forecast.factor_invalid": {
         "en": "factor must be a positive number (or one per order), not {value!r}.",
         "de": "factor muss eine positive Zahl sein (oder eine je Ordnung), nicht {value!r}."},
+    "forecast.T_missing": {
+        "en": "The earth potential rise needs the transfer impedance T per order – give T to forecast().",
+        "de": "Die Erdungsspannung braucht die Übertragungsimpedanz T je Ordnung – T an forecast() übergeben."},
+    "forecast.tau_rest_missing": {
+        "en": "The remainder I_rest = {rest:.3g} A (orders outside the forecast) needs its weight tau_rest – no "
+              "default.",
+        "de": "Der Rest I_rest = {rest:.3g} A (Ordnungen außerhalb der Prognose) braucht sein Gewicht tau_rest – "
+              "kein Standardwert."},
     # ---------------------------------------------------------------- input data
     "forecast.no_current": {
         "en": "{name}: a calibration needs the fault current and the additional impedance Z – use add_fault for an "
