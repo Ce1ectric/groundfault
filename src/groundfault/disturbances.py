@@ -551,10 +551,11 @@ def _flags(n: int, steps: List[dict], threshold: float, with_u0: bool) -> Tuple[
     else:
         g = _cumulative(n, steps, "fundamental")
         flags = {"fundamental": np.abs(g - g[steady][0]) >= tol}
-    # a transition window belongs to the disturbed one of its neighbours
+    # a transition window belongs to the disturbed one of its neighbours; the last window has no neighbour after a
+    # step within itself and keeps its own level (that of the state after the step, see _cumulative)
     for name, f in flags.items():
         for k in np.flatnonzero(transition):
-            f[k] = any(f[j] for j in (k - 1, k + 1) if 0 <= j < n and not transition[j])
+            f[k] = any(f[j] for j in (k - 1, k + 1) if 0 <= j < n and not transition[j]) or (k == n - 1 and f[k])
     return flags, transition
 
 

@@ -363,7 +363,7 @@ def write_register(base: str, path: Optional[str] = None, df: Optional[pd.DataFr
                                     v = float(str(v).replace(",", "."))
                                 except ValueError:
                                     pass
-                            df.at[i, sp] = v
+                            df.loc[i, sp] = v
     for s in REGISTER_COLUMNS:
         if s not in df.columns:
             df[s] = ""

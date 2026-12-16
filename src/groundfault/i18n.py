@@ -11,7 +11,9 @@ codes such as ``"satisfied"``. Only the output is translated:
 
 The language is chosen with [`set_language`][groundfault.i18n.set_language] (or temporarily with
 [`language`][groundfault.i18n.language]), or with the environment variable ``GROUNDFAULT_LANGUAGE``. The default is
-English.
+English. A ``with language(…)`` block holds for its own thread or asyncio task only, so that two users of one process
+(two tabs of the GUI, a job in the background) can work in different languages; ``set_language`` sets the default of
+everything else.
 
 Examples
 --------
@@ -26,6 +28,7 @@ Examples
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import math
 import os
 import re
@@ -72,19 +75,29 @@ def _language_code(lang: Any) -> Optional[str]:
     return None
 
 
-# an unsupported value of GROUNDFAULT_LANGUAGE falls back to the default language
+# the default of the process; an unsupported value of GROUNDFAULT_LANGUAGE falls back to the default language
 _language = _language_code(os.environ.get("GROUNDFAULT_LANGUAGE") or DEFAULT_LANGUAGE) or DEFAULT_LANGUAGE
+# the language of a ``with language(…)`` block: per thread and asyncio task (None outside of every block)
+_context_language: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("groundfault_language",
+                                                                                   default=None)
 
 
 def set_language(lang: str) -> None:
-    """Set the output language (``"en"`` or ``"de"``) for everything that follows."""
+    """Set the output language (``"en"`` or ``"de"``) for everything that follows.
+
+    It is the default of the process – of every thread and task outside a [`language`][groundfault.i18n.language]
+    block. Called inside such a block, it also applies to the rest of the block at once.
+    """
     global _language
     _language = normalize_language(lang)
+    if _context_language.get() is not None:
+        _context_language.set(_language)
 
 
 def get_language() -> str:
-    """Active output language (``"en"`` or ``"de"``)."""
-    return _language
+    """Active output language (``"en"`` or ``"de"``): that of the innermost ``with language(…)`` block of this thread
+    or asyncio task, else the default ([`set_language`][groundfault.i18n.set_language])."""
+    return _context_language.get() or _language
 
 
 @contextlib.contextmanager
@@ -93,14 +106,16 @@ def language(lang: str) -> Iterator[str]:
 
         with i18n.language("de"):
             report.export_tables(tables, folder)
+
+    The block holds for its own thread or asyncio task only: another thread – a second tab of the GUI, a job in the
+    background – keeps its language meanwhile. A new thread starts with the default
+    ([`set_language`][groundfault.i18n.set_language]).
     """
-    global _language
-    old = _language
-    _language = normalize_language(lang)
+    token = _context_language.set(normalize_language(lang))
     try:
-        yield _language
+        yield _context_language.get()
     finally:
-        _language = old
+        _context_language.reset(token)
 
 
 # ---------------------------------------------------------------------------------------------- messages

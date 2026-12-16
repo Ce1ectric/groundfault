@@ -1923,7 +1923,7 @@ class PQAssessment:
         s = self.largest(order, factored)
         # the time stamp marks the end of the interval: its beginning gives the hour it belongs to
         t = s.index - pd.Timedelta(seconds=float(self.data.interval_s))
-        g = s.groupby([t.dayofweek, t.hour])
+        g = s.groupby([t.day_of_week, t.hour])
         out = pd.DataFrame({"median_V": g.median(), "P95_V": g.quantile(0.95), "n": g.size()})
         out.index.names = ["weekday", "hour"]
         return out.reset_index()
@@ -1991,12 +1991,12 @@ class PQAssessment:
                 if t0 is not None:
                     ts = s.index - pd.Timedelta(seconds=float(self.data.interval_s) / 2)   # middle of the interval
                     # hours of the week (Monday 00:00 = 0) – a window around midnight reaches into the other day
-                    week = np.asarray(ts.dayofweek * 24.0 + ts.hour + ts.minute / 60.0 + ts.second / 3600.0)
-                    week0 = t0.dayofweek * 24.0 + t0.hour + t0.minute / 60.0 + t0.second / 3600.0
+                    week = np.asarray(ts.day_of_week * 24.0 + ts.hour + ts.minute / 60.0 + ts.second / 3600.0)
+                    week0 = t0.day_of_week * 24.0 + t0.hour + t0.minute / 60.0 + t0.second / 3600.0
                     hours = (week - week0 + 84.0) % 168.0 - 84.0
                     w = np.abs(hours) <= window_h
                     sw = s[w]
-                    row.update(window="%s %02d:%02d ± %g h" % (names[t0.dayofweek], t0.hour, t0.minute, window_h),
+                    row.update(window="%s %02d:%02d ± %g h" % (names[t0.day_of_week], t0.hour, t0.minute, window_h),
                                percentile_window=100.0 * float((sw < u).mean()) if len(sw) else np.nan,
                                window_min_V=float(sw.min()) if len(sw) else np.nan,
                                window_max_V=float(sw.max()) if len(sw) else np.nan, n_window=int(len(sw)))

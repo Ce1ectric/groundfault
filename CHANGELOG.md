@@ -34,6 +34,15 @@ not change.
   name, rows of the key results and sentences of the summary.
 - `demo.make_evolving_fault_recording` – a double earth fault with saturated sensors and known solution; documentation
   page "Evolving faults and saturated sensors".
+- **Service layer** (`groundfault.api`, optional, not loaded by `import groundfault`): the orchestration of the
+  notebooks once, for the notebooks and the GUI alike. A `Workspace` is the work folder with its campaigns, their
+  recordings and result files (`Workspace.demo` creates the demo campaign); every step of a workflow returns a `Step`
+  – texts, hints, tables with English column names, Plotly figures and the files written, in the order of the
+  notebook –, which `api.show` displays in a notebook; `JobRunner` runs long steps off the caller's thread with
+  progress, cooperative cancel and the output language of the caller.
+- **groundfault-gui** (`gui/`, a distribution of its own with the same version): every function of the notebooks
+  without a notebook, with the look and feel of groundinsight-gui (NiceGUI 4.0, toolbar, colours, light and dark
+  appearance, German and English). It runs on this computer only and reads the campaign folders where they are.
 
 ### Changed
 
@@ -44,10 +53,18 @@ not change.
   recording if they cover less than half of it, and the waveforms of a test with `dc="fit"` are drawn without the
   decaying DC component (`report.instantaneous(…, remove_dc="fit")`, also in `report.all_figures`).
 
+- **Output language per thread and task**: a `with i18n.language(…)` block now holds for its own thread or asyncio
+  task only, so that two users of one process (two tabs of the GUI, a job in the background) work in different
+  languages; `set_language` sets the default of everything else as before.
+
 ### Fixed
 
 - The Word report no longer gives "share of the shield current in the fault current – %" if no shield current was
   measured.
+- A step of the fault current in the last window of the steady-state interval is always given the state after the
+  step (an active residual current increase, a network change). So far, depending on the noise, the window was
+  sometimes labelled as the reference while it was left out of it.
+- Deprecated pandas calls (`dayofweek`, enlarging a frame with `.at`) replaced; pandas 3 warned about them.
 
 ## [3.7.0] - 2026-11-20
 

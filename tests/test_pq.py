@@ -510,7 +510,7 @@ def test_time_window_around_midnight_and_naive_clock():
     the comparison names it."""
     idx = pd.date_range("2026-01-05 00:10", periods=14 * 144, freq="10min")       # Monday, two weeks
     hours = (idx - pd.Timedelta(minutes=5))
-    value = np.where(hours.dayofweek == 6, 100.0, np.where(hours.dayofweek == 0, 200.0, 300.0))
+    value = np.where(hours.day_of_week == 6, 100.0, np.where(hours.day_of_week == 0, 200.0, 300.0))
     a = pq.assess(pq.from_frame(_frame(idx, h5=value), timezone="UTC"), factor=1.0)
     t = a.comparability({"Mon": {5: 150.0}}, times={"Mon": pd.Timestamp("2026-01-12 00:30", tz="UTC")})
     row = t.iloc[0]

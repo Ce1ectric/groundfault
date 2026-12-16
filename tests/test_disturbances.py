@@ -11,14 +11,17 @@ from groundfault import Intervals, Settings, demo, disturbances, evaluate, i18n,
 
 T = 0.1 + 0.2 * np.arange(40)                          # window centres of an 8-s interval
 U0 = np.full(T.size, 11500.0 + 0j)                    # zero-sequence voltage (reference of the angle method)
-RNG = np.random.default_rng(1)
 
 
-def _I1(Iw, Iv, noise=0.03):
-    """Fault-current phasor with the angle-method components Iw (in phase with U0) and Iv (over-compensated > 0)."""
+def _I1(Iw, Iv, noise=0.03, seed=1):
+    """Fault-current phasor with the angle-method components Iw (in phase with U0) and Iv (over-compensated > 0).
+
+    The noise comes from a generator of its own per call: the same in every order of the tests (also when they run
+    in parallel)."""
+    rng = np.random.default_rng(seed)
     Iw = np.broadcast_to(np.asarray(Iw, float), T.shape)
     Iv = np.broadcast_to(np.asarray(Iv, float), T.shape)
-    return (Iw - 1j * Iv) + noise * (RNG.standard_normal(T.size) + 1j * RNG.standard_normal(T.size))
+    return (Iw - 1j * Iv) + noise * (rng.standard_normal(T.size) + 1j * rng.standard_normal(T.size))
 
 
 def test_active_increase_pulse():

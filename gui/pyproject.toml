@@ -1,0 +1,65 @@
+# The desktop and browser front end of groundfault, a distribution of its own in the library's repository (as
+# groundinsight-gui in groundinsight):
+#
+# * the library stays free of a web framework -- a script, a server or a notebook would otherwise install one it
+#   never uses;
+# * it is released together with the library and carries the same version, pinned in its dependency; the test of
+#   the versions (tests/test_api.py) checks both lines below.
+#
+# Neither distribution is on PyPI: install both in one pip call, so that pip satisfies the pin with the library
+# given beside it.
+#
+#     pip install -e ".[all]" -e "./gui[test]"          # development, from the repository root
+#     cd gui && python -m pytest
+[project]
+name = "groundfault-gui"
+version = "3.7.0"
+description = "Desktop and browser front end for groundfault (NiceGUI)"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Christian Ehlert" }]
+requires-python = ">=3.11"
+dependencies = [
+    "groundfault[interactive,export]==3.7.0",
+    # 4.0 changed run.cpu_bound, the process start method and the DOM ids; a minor release is an upgrade made on
+    # purpose, with the GUI tests (the same range as groundinsight-gui).
+    "nicegui>=4.0,<4.1",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+# ``--native`` opens a desktop window through pywebview instead of a browser.
+native = ["nicegui[native]>=4.0,<4.1"]
+# What the GUI job of the CI installs to run gui/tests. Playwright drives Chromium in tests/test_browser.py; its
+# browser comes with ``python -m playwright install chromium`` (or GROUNDFAULT_GUI_CHROMIUM names one), without it
+# those tests skip.
+test = ["pytest>=8.0", "playwright>=1.55,<2"]
+
+[project.scripts]
+groundfault-gui = "groundfault_gui.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/Ce1ectric/groundfault"
+Documentation = "https://ce1ectric.github.io/groundfault/"
+
+[tool.poetry]
+packages = [{ include = "groundfault_gui" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The NiceGUI ``user`` fixture simulates a browser without one; its async tests run on anyio's pytest plugin, which
+# NiceGUI's dependencies install.
+addopts = "-ra -p nicegui.testing.user_plugin"
+markers = [
+    "browser: drives the app in Chromium with Playwright (skipped without Playwright or Chromium)",
+]
+# No main file: each test registers the pages it needs through build_app().
+main_file = ""
+
+[build-system]
+requires = ["poetry-core>=2.2.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"

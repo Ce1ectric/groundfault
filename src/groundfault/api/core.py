@@ -1,0 +1,264 @@
+# -*- coding: utf-8 -*-
+"""What a step of a workflow returns: texts, hints, tables, figures and files, in the order of the notebook.
+
+A [`Step`][groundfault.api.Step] is plain data. Its tables keep the English column names and codes of the library
+(the front end translates them with [`groundfault.i18n.localize`] when it shows them), its texts and hints are
+written in the language the step ran in, its figures are Plotly figures of [`groundfault.interactive`] (missing
+without the extra ``interactive``). The notebooks show a step with [`show`][groundfault.api.show], the GUI with its
+own widgets – both from the same data.
+
+Examples
+--------
+>>> import pandas as pd
+>>> from groundfault.api import Step
+>>> step = Step("demo", "Demo")
+>>> step.add_text("one recording")
+>>> step.add_table("values", pd.DataFrame({"I_A": [1.5]}), "Values")
+>>> step.warning("check the clamp")
+>>> [type(item).__name__ for item in step.items], step.table("values")["I_A"].iloc[0]
+(['Text', 'Table', 'Message'], np.float64(1.5))
+"""
+from __future__ import annotations
+
+import contextlib
+import warnings
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
+
+import pandas as pd
+
+from .. import i18n
+
+__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "capture", "show"]
+
+LEVELS = ("info", "success", "warning", "error")
+"""Levels of a [`Message`][groundfault.api.Message], from the plain hint to the error."""
+
+_SYMBOLS = {"info": "ℹ", "success": "✓", "warning": "⚠", "error": "✗"}
+
+
+@dataclass
+class Text:
+    """A text of a step: ``"markdown"`` (a short paragraph) or ``"plain"`` (a summary in a fixed-width font)."""
+
+    text: str
+    kind: str = "markdown"
+
+
+@dataclass
+class Message:
+    """A hint of a step with its level (one of [`LEVELS`][groundfault.api.LEVELS])."""
+
+    level: str
+    text: str
+
+    def __post_init__(self) -> None:
+        if self.level not in LEVELS:
+            raise ValueError("level %r (known: %s)" % (self.level, ", ".join(LEVELS)))
+
+
+@dataclass
+class Table:
+    """A table of a step: its name (as in the result file or the export), the frame with English column names and
+    codes, and a caption in the language of the step."""
+
+    name: str
+    frame: pd.DataFrame
+    caption: str = ""
+
+    def localized(self, lang: Optional[str] = None) -> pd.DataFrame:
+        """The frame with column names and codes in ``lang`` (default: the active language)."""
+        return i18n.localize(self.frame, lang)
+
+
+@dataclass
+class Figure:
+    """A figure of a step: a Plotly figure with its name and a caption in the language of the step."""
+
+    name: str
+    figure: Any
+    caption: str = ""
+
+
+Item = Union[Text, Message, Table, Figure]
+
+
+@dataclass
+class Step:
+    """Result of one step of a workflow.
+
+    Attributes
+    ----------
+    key : str
+        Name of the step in its workflow (e.g. ``"evaluate"``).
+    title : str
+        Title in the language of the step.
+    items : list
+        Texts, hints, tables and figures in the order of the notebook.
+    files : list of str
+        Files the step has written.
+    skipped : str
+        Why the step does not apply (empty if it ran).
+    data : dict
+        Objects for later steps and for code (e.g. the result of the evaluation); not shown.
+    """
+
+    key: str
+    title: str = ""
+    items: List[Item] = field(default_factory=list)
+    files: List[str] = field(default_factory=list)
+    skipped: str = ""
+    data: Dict[str, Any] = field(default_factory=dict)
+
+    # ------------------------------------------------------------------ building
+    def add_text(self, text: str, kind: str = "markdown") -> None:
+        """Append a text (``"markdown"`` or ``"plain"``); an empty text is left out."""
+        if text:
+            self.items.append(Text(str(text), kind))
+
+    def add_message(self, level: str, text: str) -> None:
+        """Append a hint of the given level; the same hint is given once."""
+        message = Message(level, str(text))
+        if message not in self.messages:
+            self.items.append(message)
+
+    def info(self, text: str) -> None:
+        """Append a hint."""
+        self.add_message("info", text)
+
+    def success(self, text: str) -> None:
+        """Append a confirmation (something was written or entered)."""
+        self.add_message("success", text)
+
+    def warning(self, text: str) -> None:
+        """Append a warning: the result holds, but something needs a look."""
+        self.add_message("warning", text)
+
+    def error(self, text: str) -> None:
+        """Append an error: the step could not do its work."""
+        self.add_message("error", text)
+
+    def add_table(self, name: str, frame: Optional[pd.DataFrame], caption: str = "") -> None:
+        """Append a table; None is left out (an empty frame is kept: it says that nothing was found)."""
+        if frame is not None:
+            self.items.append(Table(name, frame, caption))
+
+    def add_figure(self, name: str, figure: Any, caption: str = "") -> None:
+        """Append a figure; None is left out."""
+        if figure is not None:
+            self.items.append(Figure(name, figure, caption))
+
+    def skip(self, reason: str) -> "Step":
+        """Mark the step as not applicable and return it."""
+        self.skipped = str(reason)
+        return self
+
+    # ------------------------------------------------------------------ reading
+    @property
+    def texts(self) -> List[Text]:
+        """The texts, in order."""
+        return [i for i in self.items if isinstance(i, Text)]
+
+    @property
+    def messages(self) -> List[Message]:
+        """The hints, in order."""
+        return [i for i in self.items if isinstance(i, Message)]
+
+    @property
+    def tables(self) -> List[Table]:
+        """The tables, in order."""
+        return [i for i in self.items if isinstance(i, Table)]
+
+    @property
+    def figures(self) -> List[Figure]:
+        """The figures, in order."""
+        return [i for i in self.items if isinstance(i, Figure)]
+
+    def table(self, name: str) -> pd.DataFrame:
+        """The frame of the table ``name`` (KeyError if the step has none of this name)."""
+        for t in self.tables:
+            if t.name == name:
+                return t.frame
+        raise KeyError(name)
+
+    def figure(self, name: str) -> Any:
+        """The figure ``name`` (KeyError if the step has none of this name)."""
+        for f in self.figures:
+            if f.name == name:
+                return f.figure
+        raise KeyError(name)
+
+    def has(self, name: str) -> bool:
+        """True if the step has a table or a figure of this name."""
+        return any(i.name == name for i in self.items if isinstance(i, (Table, Figure)))
+
+    @property
+    def ok(self) -> bool:
+        """True if the step ran without an error."""
+        return not self.skipped and not any(m.level == "error" for m in self.messages)
+
+
+@contextlib.contextmanager
+def capture(step: Step) -> Iterator[Step]:
+    """Collect the warnings of the library (``warnings.warn``, a ``UserWarning``) as warnings of ``step``.
+
+    Examples
+    --------
+    >>> import warnings
+    >>> from groundfault.api import Step, capture
+    >>> step = Step("demo")
+    >>> with capture(step):
+    ...     warnings.warn("clamp near its range")
+    >>> step.messages[0].text
+    'clamp near its range'
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            yield step
+        finally:
+            for w in caught:
+                if issubclass(w.category, UserWarning):           # the hints of the library (not numpy's
+                    step.warning(str(w.message))                  # RuntimeWarning or a DeprecationWarning)
+
+
+def show(step: Step, display: Optional[Callable[[Any], None]] = None) -> None:
+    """Show a step in a notebook: texts, hints (ℹ ✓ ⚠ ✗), tables in the active language and figures, in order.
+
+    Parameters
+    ----------
+    step : Step
+        The step.
+    display : callable, optional
+        Shows a table or a figure; default ``IPython.display.display`` (``print`` without IPython).
+    """
+    markdown: Callable[[str], Any] = lambda s: s                     # noqa: E731
+    if display is None:
+        try:
+            from IPython.display import Markdown, display as _display
+            display, markdown = _display, Markdown
+        except ImportError:                                           # pragma: no cover – IPython is in the notebook
+            display = print
+    if step.skipped:
+        print(_SYMBOLS["info"], step.skipped)
+        return
+    for item in step.items:
+        if isinstance(item, Text):
+            if item.kind == "plain":
+                print(item.text)
+            else:
+                display(markdown(item.text))
+        elif isinstance(item, Message):
+            print(_SYMBOLS[item.level], item.text)
+        elif isinstance(item, Table):
+            if item.caption:
+                display(markdown("**%s**" % item.caption))
+            display(item.localized())
+        elif isinstance(item, Figure):
+            if item.caption:
+                display(markdown("**%s**" % item.caption))
+            show_figure = getattr(item.figure, "show", None)
+            if callable(show_figure):
+                show_figure()
+            else:
+                display(item.figure)

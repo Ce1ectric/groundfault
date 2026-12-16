@@ -5110,11 +5110,11 @@ class _Writer:
         tz = c.info.timezone
         if tz and idx.tz is not None:
             idx = idx.tz_convert(tz)
-        med = ser.groupby(idx.dayofweek).median()
+        med = ser.groupby(idx.day_of_week).median()
         loc = _local(c.tests[n]["start"], tz)
-        if loc is None or len(med) < 2 or int(loc.dayofweek) not in med.index:
+        if loc is None or len(med) < 2 or int(loc.day_of_week) not in med.index:
             return ""
-        wd = int(loc.dayofweek)
+        wd = int(loc.day_of_week)
         days = tr("document.weekdays").split(",")
         tab = s["table"]
         own = tab[tab["rule"] == "own voltage"].sort_values("I_scaled_A", ascending=False).head(3)

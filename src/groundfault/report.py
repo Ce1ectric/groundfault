@@ -1595,7 +1595,7 @@ def pq_profile(assessment, order: Optional[int] = None, width="full", height_cm:
     m = _pq_orders(assessment, None if order is None else [order], 1)[0]
     s = assessment.largest(m).dropna()
     t = s.index - pd.Timedelta(seconds=float(assessment.data.interval_s))       # beginning of the interval
-    frame = pd.DataFrame({"u": s.to_numpy(), "day": t.dayofweek, "hour": t.hour + t.minute / 60.0})
+    frame = pd.DataFrame({"u": s.to_numpy(), "day": t.day_of_week, "hour": t.hour + t.minute / 60.0})
     fig, axes = figure(width, height_cm); ax = axes[0, 0]
     n = 0
     with _rc():

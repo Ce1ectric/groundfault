@@ -17,8 +17,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODULES = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(ROOT, "src", "groundfault",
                                                                                           "*.py"))
                  if not p.endswith("__init__.py"))
-#: the optional subpackage and its public modules (``forecast``, ``forecast.model`` …; private ones start with ``_``)
-SUBPACKAGES = ["forecast"]
+#: the optional subpackages and their public modules (``forecast``, ``forecast.model``, ``api`` …; private ones start
+#: with ``_``)
+SUBPACKAGES = ["forecast", "api"]
 MODULES += sorted([pkg for pkg in SUBPACKAGES]
                   + ["%s.%s" % (pkg, os.path.splitext(os.path.basename(p))[0]) for pkg in SUBPACKAGES
                      for p in glob.glob(os.path.join(ROOT, "src", "groundfault", pkg, "*.py"))
