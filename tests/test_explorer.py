@@ -403,3 +403,15 @@ def test_missing_plotly_names_the_extra(monkeypatch):
     monkeypatch.setitem(sys.modules, "plotly.graph_objects", None)
     with pytest.raises(ImportError, match=r'^plotly ist nicht installiert: pip install "groundfault\[interactive\]"$'):
         explorer._go()
+
+
+def test_the_intervals_are_named_once_in_the_top_panel(station):
+    """Every panel of the RMS figure shades the analysis intervals, only the top one names them: no annotation is left
+    without a text (Plotly would write "new text" there)."""
+    w, rec, res = station
+    with i18n.language("en"):
+        fig = interactive.rms_values(rec, intervals=res.intervals)
+    texts = [a.text for a in fig.layout.annotations]
+    assert len([s for s in fig.layout.shapes if s.type == "rect"]) > 3 and all(texts)
+    names = [interactive.tr(interactive._INTERVAL_NAMES[k], "en") for k in ("pre_fault", "steady_state", "post_fault")]
+    assert all(texts.count(n) == 1 for n in names), texts

@@ -280,10 +280,11 @@ def _draw_intervals(fig, intervals, rows: int):
         b = getattr(intervals, name, None) if not isinstance(intervals, dict) else intervals.get(name)
         if b:
             for r in range(1, rows + 1):
+                # the name in the top panel only: an annotation without a text would read "new text" in Plotly
+                named = dict(annotation_text=tr(_INTERVAL_NAMES[name]), annotation_position="top left") if r == 1 \
+                    else {}
                 fig.add_vrect(x0=b[0], x1=b[1], fillcolor=INTERVAL_COLORS[name], opacity=0.35, line_width=0,
-                              row=r, col=1, layer="below",
-                              annotation_text=tr(_INTERVAL_NAMES[name]) if r == 1 else None,
-                              annotation_position="top left")
+                              row=r, col=1, layer="below", **named)
 
 
 def _draw_disturbed(fig, disturbances, rows: int) -> None:
