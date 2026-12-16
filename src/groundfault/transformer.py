@@ -50,6 +50,16 @@ that the currents were measured in the generator reference arrow system: with ``
 Orders divisible by 3 (strongly excited in the zero sequence during the fault) and the fundamental (load changes)
 do not take part in this decision.
 
+Undisturbed operation (forecast without an earth fault, V3)
+-----------------------------------------------------------
+[`mv_network_impedance`][groundfault.transformer.mv_network_impedance] – and
+[`mv_network_series`][groundfault.transformer.mv_network_series] for a measuring day or the sections of a long
+recording – gives the impedance of the MV network from the variation of the undisturbed node, with the HV voltage as
+instrument; [`transformer_impedance`][groundfault.transformer.transformer_impedance] the transformer by Kirchhoff's
+voltage law across it, which also decides the polarity of the currents;
+[`upstream_from_variation`][groundfault.transformer.upstream_from_variation] the upstream impedances from a variation
+driven from the MV side – the check of the values from S″_k and the nameplate.
+
 Fault current estimated from the transformer currents
 -----------------------------------------------------
 Without a fault-current channel, I_F ≈ 3·c·ΔI_2,1 (c = 1, a, a² for a fault in L1, L2, L3) – the change of the
@@ -76,7 +86,8 @@ __all__ = ["STATES", "SEQUENCES", "SIGNIFICANCE", "T_SETTLE_S", "NOISE_FACTOR", 
            "fault_end_index", "estimate_noise", "node_analysis", "plausibility_rows", "power_overview",
            "summary_text", "is_natural", "voltage_windows", "voltage_divider", "IV_MIN_CORRELATION",
            "IV_MAX_ANGLE_DEG", "IV_CHUNK_S", "mv_network_impedance", "mv_network_series", "ct_angle_from_reference",
-           "transformer_impedance", "line_current_phasors", "KVL_MAX_DEVIATION_PCT", "KVL_TAP_SPREAD_PCT"]
+           "transformer_impedance", "line_current_phasors", "KVL_MAX_DEVIATION_PCT", "KVL_TAP_SPREAD_PCT",
+           "KVL_SIGNIFICANCE", "upstream_from_variation"]
 
 STATES = ("pre_fault", "fault", "post_fault")
 """States of the transformer node: before, during (reference windows of the steady-state interval) and after the
@@ -249,6 +260,11 @@ i18n.register({
         "de": "Polarität der Trafoströme nicht bestimmbar (weder die Maschenregel über den Trafo noch eine Ordnung mit "
               "starkem Instrument entscheidet) – Ströme wie gemessen; sign= aus der Auswertung eines Erdschlusses "
               "desselben Geräts angeben."},
+    "transformer.var_sign_unknown": {
+        "en": "Polarity of the transformer currents not determinable by Kirchhoff's voltage law across the transformer "
+              "– currents taken as measured; give sign=.",
+        "de": "Polarität der Trafoströme nach der Maschenregel über den Trafo nicht bestimmbar – Ströme wie gemessen; "
+              "sign= angeben."},
     "transformer.iv_reversed_kvl": {
         "en": "Transformer currents reversed (generator reference arrow system): by Kirchhoff's voltage law across the "
               "transformer the transformer is inductive only with the currents reversed.",
@@ -1024,6 +1040,31 @@ def _analyses(rec, roles, t0: float, t1: float, e, orders: Sequence[int], name: 
         yield b
 
 
+def _node_variation(recordings, orders: Sequence[int], intervals, settings, roles, ct_angles) -> dict:
+    """The undisturbed transformer node for the estimates from its variation: the deviations of the sequence
+    components of the MV voltages ``U``, of the transformer currents ``I`` (turned back by the angle error of the
+    current transformers) and of the HV voltages ``H`` from the mean of their range (windows × sequences × orders),
+    the voltage ratio and the vector group from the fundamental, the polarity by Kirchhoff's voltage law across the
+    transformer (``kvl_sign``, None if it does not decide) and the hints on the recordings."""
+    rot = np.exp(-1j * np.radians(ct_angles))[None, None, :]
+    with_1 = [1] + [m for m in orders if m != 1]          # the fundamental: ratio, vector group and polarity
+    data, used_roles, rec_hints = _windows_of(recordings, with_1, intervals, settings, roles)
+    ix = [with_1.index(m) for m in orders]
+    t_ratio = [complex(np.mean(h[:, 1, 0] / u[:, 1, 0])) for u, _, h in data]
+    dev = [(u[:, :, ix] - u[:, :, ix].mean(axis=0), (i[:, :, ix] - i[:, :, ix].mean(axis=0)) * rot,
+            h[:, :, ix] - h[:, :, ix].mean(axis=0)) for u, i, h in data if u.shape[0] >= 2]   # from the range mean
+    if not dev:
+        raise ValueError(tr("transformer.iv_no_windows"))
+    U, I, H = (np.concatenate([d[j] for d in dev]) for j in range(3))
+    zero_sum = sorted({"L%d" % (j + 1) for ro in used_roles for j, k in enumerate(ro.line_currents_completed)
+                       if k is None})
+    tt = complex(np.median(np.real(t_ratio)), np.median(np.imag(t_ratio))) if t_ratio else complex("nan")
+    return dict(U=U, I=I, H=H, ratio=float(abs(tt)),
+                group=int(round(np.degrees(np.angle(tt)) / 30.0)) % 12 if np.isfinite(tt) else 0,
+                kvl_sign=_kvl_polarity(data, with_1),
+                hints=list(rec_hints) + [tr("transformer.current_zero_sum", phase=ph) for ph in zero_sum])
+
+
 def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=None, settings=None, roles=None,
                          sign: Optional[float] = None, Z_hv=None, Z_up=None, ct_angle_deg=None, n_boot: int = 1000,
                          block_windows: int = 10, seed: int = 0, min_correlation: float = IV_MIN_CORRELATION,
@@ -1159,22 +1200,9 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     ct_angles = _angles_per_order(ct_angle_deg, orders)
     z_up = _impedance_per_order(Z_up, orders, "Z_up") if Z_up is not None else None
     z_hv = _impedance_per_order(Z_hv, orders, "Z_hv") if Z_hv is not None else None
-    rot = np.exp(-1j * np.radians(ct_angles))[None, None, :]
-    with_1 = [1] + [m for m in orders if m != 1]          # the fundamental: ratio, vector group and polarity
-    data, used_roles, rec_hints = _windows_of(recordings, with_1, intervals, settings, roles)
-    ix = [with_1.index(m) for m in orders]
-    t_ratio = [complex(np.mean(h[:, 1, 0] / u[:, 1, 0])) for u, _, h in data]
-    dev = [(u[:, :, ix] - u[:, :, ix].mean(axis=0), (i[:, :, ix] - i[:, :, ix].mean(axis=0)) * rot,
-            h[:, :, ix] - h[:, :, ix].mean(axis=0)) for u, i, h in data if u.shape[0] >= 2]   # from the range mean
-    if not dev:
-        raise ValueError(tr("transformer.iv_no_windows"))
-    U, I, H = (np.concatenate([d[j] for d in dev]) for j in range(3))
-    zero_sum = sorted({"L%d" % (j + 1) for ro in used_roles for j, k in enumerate(ro.line_currents_completed)
-                       if k is None})
+    node = _node_variation(recordings, orders, intervals, settings, roles, ct_angles)
+    U, I, H, ratio, group = node["U"], node["I"], node["H"], node["ratio"], node["group"]
     n = U.shape[0]
-    tt = complex(np.median(np.real(t_ratio)), np.median(np.imag(t_ratio))) if t_ratio else complex("nan")
-    ratio = float(abs(tt))
-    group = int(round(np.degrees(np.angle(tt)) / 30.0)) % 12 if np.isfinite(tt) else 0
 
     def correlations(H_):
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -1185,7 +1213,7 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
 
     Z = _iv_estimate(U, I, H)
     c_ih, c_uh = correlations(H)
-    hints = list(rec_hints) + [tr("transformer.current_zero_sum", phase=ph) for ph in zero_sum]
+    hints = node["hints"]
     if sign is None:                    # Kirchhoff's voltage law across the transformer, else the passivity of Z_MV
         use = [(s, j) for s in (1, 2) for j, m in enumerate(orders)
                if m % 3 and np.isfinite(Z[s, j]) and c_ih[s, j] >= min_correlation]
@@ -1193,7 +1221,7 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
         if use:
             c = sum(c_ih[s, j] * math.cos(np.angle(Z[s, j])) for s, j in use) / sum(c_ih[s, j] for s, j in use)
             passive = -1.0 if c < 0 else 1.0
-        sign = _kvl_polarity(data, with_1)
+        sign = node["kvl_sign"]
         if sign is not None:
             hints += [tr("transformer.iv_reversed_kvl")] if sign < 0 else []
             hints += [tr("transformer.iv_sign_conflict")] if passive not in (None, sign) else []
@@ -1397,6 +1425,78 @@ max_angle_deg, min_hv_share
     table.attrs["sign"] = float(sign)
     table.attrs["hints"] = hints
     return table, pooled
+
+
+def upstream_from_variation(recordings, orders: Sequence[int] = (5, 7), intervals=None, settings=None, roles=None,
+                            sign: Optional[float] = None, ct_angle_deg=None) -> pd.DataFrame:
+    """The upstream impedances from a variation driven from the MV side – the check of the values from S″_k and the
+    nameplate.
+
+    Where the sources of the MV network drive the variation of the undisturbed node, the HV source stays still, and
+    the busbar voltage and the HV voltage change only by the drops over the upstream impedances:
+
+        ΔU = −Z_up·ΔI,    ΔU_HV' = −Z_HV·ΔI
+
+    (I: transformer current from the HV into the MV network; U_HV' the HV voltage referred to the MV side with the
+    ratio and the vector group of the fundamental). The simple regressions over the windows (deviations from the
+    mean of each range) give Z_up = Z_T + Z_HV and the impedance of the HV network – which the corrected instrument of
+    [`mv_network_impedance`][groundfault.transformer.mv_network_impedance] (``Z_hv``) and the share of the HV-driven
+    variation (``Z_up``) otherwise take from S″_k. Where the HV side drives part of the variation, the regressions mix
+    in the MV network (ΔU = Z_MV·ΔI): use the recordings or sections whose share of the HV-driven variation is small
+    (``hv_share`` of [`mv_network_series`][groundfault.transformer.mv_network_series]) – the limit is yours. A high
+    ``corr_U_I`` shows one dominant driver, not which one.
+
+    Parameters
+    ----------
+    recordings, orders, intervals, settings, roles, ct_angle_deg
+        As in [`mv_network_impedance`][groundfault.transformer.mv_network_impedance].
+    sign : float, optional
+        Polarity of the currents (+1 as measured, −1 reversed). None: by Kirchhoff's voltage law across the
+        transformer (as in [`transformer_impedance`][groundfault.transformer.transformer_impedance]); where it does not
+        decide, as measured, with a hint.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per order and sequence (``pos``, ``neg``): ``order``, ``sequence``, ``natural_sequence``, ``windows``,
+        ``Z_up_Ohm``, ``Z_up_angle_deg``, ``R_up_Ohm``, ``X_up_Ohm``, ``X_up_per_order_Ohm``, ``Z_hv_Ohm``,
+        ``R_hv_Ohm``, ``X_hv_Ohm``, ``X_hv_per_order_Ohm``, ``corr_U_I`` (correlation of the busbar voltage with the
+        current) and ``corr_hv_I`` (of the HV voltage). ``attrs``: ``sign``, ``ratio``, ``group`` and ``hints``. The
+        values of the natural sequences may be given as ``Z_up`` and ``Z_hv`` (``{order: complex}``) to
+        [`mv_network_series`][groundfault.transformer.mv_network_series].
+
+    Raises
+    ------
+    ValueError
+        As [`mv_network_impedance`][groundfault.transformer.mv_network_impedance].
+    """
+    orders = [int(m) for m in orders]
+    node = _node_variation(recordings, orders, intervals, settings, roles, _angles_per_order(ct_angle_deg, orders))
+    U, hints, ratio, group = node["U"], node["hints"], node["ratio"], node["group"]
+    if sign is None:
+        sign = node["kvl_sign"]
+        hints += ([tr("transformer.var_sign_unknown")] if sign is None else
+                  [tr("transformer.iv_reversed_kvl")] if sign < 0 else [])
+    I = float(sign if sign is not None else 1.0) * node["I"]
+    fac = (np.array([1.0, _hv_factor(1, ratio, group), _hv_factor(2, ratio, group)])[:, None]
+           if np.isfinite(ratio) and ratio > 0 else np.full((3, 1), np.nan))
+    H = node["H"] / fac                                         # HV voltage referred to the MV side
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ii = (np.abs(I) ** 2).sum(axis=0)
+        slope = lambda X: -(X * np.conj(I)).sum(axis=0) / ii
+        corr = lambda X: np.abs((X * np.conj(I)).sum(axis=0)) / np.sqrt((np.abs(X) ** 2).sum(axis=0) * ii)
+        z_up, z_hv, c_u, c_h = slope(U), slope(H), corr(U), corr(H)
+    rows = []
+    for s, seq in ((1, "pos"), (2, "neg")):
+        for j, m in enumerate(orders):
+            zu, zh = complex(z_up[s, j]), complex(z_hv[s, j])
+            rows.append(dict(order=m, sequence=seq, natural_sequence=is_natural(m, seq), windows=int(U.shape[0]),
+                             Z_up_Ohm=abs(zu), Z_up_angle_deg=_deg(zu), R_up_Ohm=zu.real, X_up_Ohm=zu.imag,
+                             X_up_per_order_Ohm=zu.imag / m, Z_hv_Ohm=abs(zh), R_hv_Ohm=zh.real, X_hv_Ohm=zh.imag,
+                             X_hv_per_order_Ohm=zh.imag / m, corr_U_I=_f(c_u[s, j]), corr_hv_I=_f(c_h[s, j])))
+    df = pd.DataFrame(rows)
+    df.attrs.update(sign=float(sign if sign is not None else 1.0), ratio=ratio, group=group, hints=hints)
+    return df
 
 
 def _channel_index(rec, channel) -> int:

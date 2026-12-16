@@ -905,3 +905,25 @@ def test_sections_of_one_recording(tmp_path):
         assert r.Z_Ohm == pytest.approx(same.Z_Ohm, rel=1e-9)
     with pytest.raises(ValueError):
         transformer.mv_network_series([path], (5,), sections_s=0.0)
+
+
+def test_upstream_impedance_from_a_variation_driven_from_the_mv_side(tmp_path):
+    """Where the MV sources drive, ΔU_MV = −Z_up·ΔI and ΔU_HV = −Z_HV·ΔI (referred to the MV side): the simple
+    regressions measure the upstream impedance and that of the HV network – the check of the values from S″_k. The
+    polarity comes from the transformer, also for currents in the generator reference arrow system."""
+    for generator in (False, True):
+        p = str(tmp_path / ("TRV%d_10_000kHz.cfg" % generator))
+        w = demo.make_undisturbed_transformer_recording(p, hv_fluctuation=0.0, mv_fluctuation=0.12, duration=20.0,
+                                                         generator_reference=generator, ct_angle_deg=2.0, seed=8)
+        with i18n.language("en"):
+            df = transformer.upstream_from_variation(p, (5, 7), ct_angle_deg=2.0)
+        assert df.attrs["sign"] == (-1.0 if generator else 1.0) and df.attrs["group"] == 5
+        for _, r in df[df.natural_sequence].iterrows():
+            z_up = _complex(w["Z_up"][r.order])
+            z_hv = complex(0.03, 0.12 * r.order)
+            assert complex(r.R_up_Ohm, r.X_up_Ohm) == pytest.approx(z_up, rel=0.02)
+            assert r.X_up_per_order_Ohm == pytest.approx(z_up.imag / r.order, rel=0.02)
+            assert complex(r.R_hv_Ohm, r.X_hv_Ohm) == pytest.approx(z_hv, rel=0.05)
+            assert r.corr_U_I > 0.95 and r.windows > 50
+    with pytest.raises(ValueError):
+        transformer.upstream_from_variation(p, (5,), ct_angle_deg={7: 1.0})

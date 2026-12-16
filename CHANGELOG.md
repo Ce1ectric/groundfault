@@ -53,6 +53,11 @@ not change.
   `ires_over_time`, `ires_over_line`, `monte_carlo`, `expansion_curve`, `jackknife_table`) may be given per order,
   `estimates_without_fault` also takes several variants of Z_F. There is no default for a missing order; left out of
   the fault loop, T_n keeps the current on the safe side.
+- **Upstream impedance from a variation driven from the MV side** (`transformer.upstream_from_variation`): where the
+  MV sources drive, ΔU = −Z_up·ΔI and ΔU_HV = −Z_HV·ΔI (referred to the MV side) – the simple regressions measure the
+  upstream impedance and that of the HV network, the check of the values from S″_k and the nameplate; they may be
+  given as `Z_up` and `Z_hv` to `mv_network_series`. Which recordings or sections are driven from the MV side
+  (`hv_share`) is the user's choice.
 - **Sections of one recording** (`mv_network_series(…, sections_s=…)`): every undisturbed range is cut into
   sections of about that length, each evaluated on its own, and the reliable ones are pooled – for a long recording
   in which the HV side drives only at times. The table has the new columns `entry` and `section`.
