@@ -17,10 +17,15 @@ and the operating capacitance of the MV network. All values are referred to the 
 
 The R/X ratios, the damping G and the operating capacitance are assumptions about the network; the package contains
 no values for them.
+
+`earth_capacitance`, `mv_network_from_data` and `resonance_order` serve the estimates from network data alone (V0 to
+V2): they are deprecated since 3.8.0 and will be removed in 4.0.0. The upstream impedance stays – V3 needs it.
 """
 from __future__ import annotations
 
 import math
+
+from ..legacy import deprecated
 
 __all__ = ["transformer_reactance", "hv_network_reactance", "at_order", "earth_capacitance", "mv_network_from_data",
            "resonance_order"]
@@ -103,8 +108,11 @@ def at_order(X1: float, m: int, r_x: float) -> complex:
     return complex(r_x, 1.0) * float(m) * float(X1)
 
 
+@deprecated("3.8.0", "4.0.0", "V2")
 def earth_capacitance(I_C: float, U_LE: float, f1: float = 50.0) -> float:
     """Earth capacitance of the MV network from its capacitive earth-fault current, C_E = I_C/(3·ω₁·U_LE).
+
+    **Deprecated** since 3.8.0, removed in 4.0.0 – it serves the estimates from network data alone (V2).
 
     Parameters
     ----------
@@ -123,9 +131,12 @@ def earth_capacitance(I_C: float, U_LE: float, f1: float = 50.0) -> float:
     return float(I_C) / (3.0 * 2.0 * math.pi * float(f1) * float(U_LE))
 
 
+@deprecated("3.8.0", "4.0.0", "V2")
 def mv_network_from_data(m: int, G: float, C_1: float, f1: float = 50.0) -> complex:
     """Impedance of the MV network seen from the busbar at order m from a damping and the operating capacitance:
     Z_MV = 1/(G + j·m·ω₁·C_1).
+
+    **Deprecated** since 3.8.0, removed in 4.0.0 – it serves the estimates from network data alone (V2).
 
     The operating capacitance C_1 comes from the cable lengths, or as C_1 ≈ q·C_E from the earth capacitance (cable
     networks q ≈ 1, mixed networks somewhat more); the damping G of the MV network at the order (loads, lines) is
@@ -151,8 +162,11 @@ def mv_network_from_data(m: int, G: float, C_1: float, f1: float = 50.0) -> comp
     return 1.0 / complex(float(G), float(m) * 2.0 * math.pi * float(f1) * float(C_1))
 
 
+@deprecated("3.8.0", "4.0.0", "V0")
 def resonance_order(X_up: float, C_1: float, f1: float = 50.0) -> float:
     """Order of the parallel resonance of the busbar, m_r = √(X_C1/X_up) with X_C1 = 1/(ω₁·C_1).
+
+    **Deprecated** since 3.8.0, removed in 4.0.0 – it serves the estimates from network data alone (V0 to V2).
 
     The upstream impedance (transformer and HV network) resonates with the operating capacitance of the MV network.
     Above about m_r both are capacitive in the fault loop and the classical estimate lies above the current; below

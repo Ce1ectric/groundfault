@@ -568,6 +568,7 @@ def test_load_fault_data_errors(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------- bounds
+@pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0
 def test_bounds_without_calibration():
     U_LE = 20000 / math.sqrt(3)
     # tuned network: 3·U_m/|Z_0c| = U_m·(m − 1/m)·I_C/U_LE
@@ -944,6 +945,7 @@ def test_campaign_tests_and_build_model(tmp_path):
         nm.campaign_tests(str(tmp_path / "empty"), "x")
 
 
+@pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0
 def test_network_estimate_from_undisturbed_quantities():
     """Fault loop with Z_1 = Z_up ∥ Z_MV and the capacitive Z_0 from I_C: the limit Z_MV → 0 is the classical estimate,
     otherwise the formula of the loop; the negative-sequence impedance enters Z_2."""

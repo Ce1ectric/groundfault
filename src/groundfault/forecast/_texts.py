@@ -5,6 +5,18 @@ from __future__ import annotations
 from .. import i18n
 
 i18n.register({
+    # ---------------------------------------------------------------- V0 to V2 (deprecated since 3.8.0)
+    "forecast.v0_to_v2_columns": {
+        "en": "The columns V0_A to V2_envelope_A and m_over_mr of estimates_without_fault are deprecated since "
+              "groundfault 3.8.0 and will be removed in 4.0.0 – v0_to_v2=False gives V3 alone.",
+        "de": "Die Spalten V0_A bis V2_envelope_A und m_over_mr von estimates_without_fault sind seit groundfault 3.8.0 "
+              "abgekündigt und entfallen mit 4.0.0 – v0_to_v2=False liefert V3 allein."},
+    "forecast.v0_to_v2_inputs": {
+        "en": "{inputs}: inputs of V0 to V2 – not used with v0_to_v2=False.",
+        "de": "{inputs}: Eingaben von V0 bis V2 – mit v0_to_v2=False nicht verwendet."},
+    "forecast.v3_needs_z_mv": {
+        "en": "V3 needs the impedance of the MV network per order (Z_mv, from mv_network_series).",
+        "de": "V3 braucht die Impedanz des MS-Netzes je Ordnung (Z_mv, aus mv_network_series)."},
     # ---------------------------------------------------------------- input data
     "forecast.no_current": {
         "en": "{name}: a calibration needs the fault current and the additional impedance Z – use add_fault for an "

@@ -66,6 +66,16 @@ not change.
   task only, so that two users of one process (two tabs of the GUI, a job in the background) work in different
   languages; `set_language` sets the default of everything else as before.
 
+### Deprecated
+
+- **The estimates from network data alone (V0 to V2)** – the forecast concentrates on the transformer node (V3) and
+  on measured earth faults (V4 to V7), decision of 2026-12-13: `classical_bound` (V0), `resonance_bound` (V1),
+  `network_data_estimate` and `network_data_envelope` (V2), with them `mv_network_from_data`, `earth_capacitance` and
+  `resonance_order`, and the columns `V0_A` to `V2_envelope_A` and `m_over_mr` of `estimates_without_fault`. They
+  compute as before and warn (`FutureWarning`); they will be removed in 4.0.0. `estimates_without_fault(…,
+  v0_to_v2=False)` gives the table of 4.0.0, V3 alone. V3 keeps `network_estimate`, `zero_sequence_impedance` and
+  the upstream impedance (`transformer_reactance`, `hv_network_reactance`, `at_order`).
+
 ### Fixed
 
 - The Word report no longer gives "share of the shield current in the fault current – %" if no shield current was

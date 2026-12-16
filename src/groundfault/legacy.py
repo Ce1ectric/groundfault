@@ -15,17 +15,24 @@ nor misread.
 """
 from __future__ import annotations
 
+import functools
 import re
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
+import warnings
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 from . import i18n
 from .i18n import tr
 
 __all__ = ["LEGACY_RESULT_FORMAT", "RESULT_FORMAT", "RESULT_VERSION", "is_legacy_result", "translate_result",
            "translate_key", "translate_columns", "update_result", "KEYS", "VALUES", "PREFIX_VALUES", "RENAMED",
-           "FORMER_OPTION_VALUES", "FORMER_OPTION_KEYS", "check_option", "check_keys"]
+           "FORMER_OPTION_VALUES", "FORMER_OPTION_KEYS", "check_option", "check_keys", "deprecated"]
 
 i18n.register({
+    "legacy.deprecated_forecast": {
+        "en": "{name} ({method}) is deprecated since groundfault {since} and will be removed in {removed}: the forecast "
+              "concentrates on the transformer node (V3) and on measured earth faults (V4 to V7).",
+        "de": "{name} ({method}) ist seit groundfault {since} abgekündigt und entfällt mit {removed}: Die Prognose "
+              "konzentriert sich auf den Trafoknoten (V3) und gemessene Erdschlüsse (V4 bis V7)."},
     "legacy.invalid_option": {"en": "{option}={value} is not allowed – allowed: {allowed}{former}",
                               "de": "{option}={value} ist nicht zulässig – zulässig: {allowed}{former}"},
     "legacy.unknown_key": {"en": "{option}: unknown key {name} – allowed: {allowed}{former}",
@@ -759,6 +766,33 @@ FORMER_OPTION_KEYS: Dict[str, Dict[str, str]] = {
 }
 """Former (German) keys of option dictionaries of the predecessor tool → current key, per option name. They are not
 accepted; ``check_keys`` names the current key in its error message."""
+
+
+def deprecated(since: str, removed: str, method: str) -> Callable[[Callable], Callable]:
+    """Decorator of a function of the forecast that is deprecated: each call warns
+    (``FutureWarning`` – shown to the users of notebooks, too – pointing at the caller) and computes as before. The
+    function itself stays reachable as ``__wrapped__`` for callers inside groundfault.
+
+    Parameters
+    ----------
+    since, removed : str
+        Version that deprecates the function and version that removes it.
+    method : str
+        The method of the forecast it belongs to, e.g. ``"V0"``.
+
+    Returns
+    -------
+    callable
+        The decorator.
+    """
+    def decorate(fn: Callable) -> Callable:
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            warnings.warn(tr("legacy.deprecated_forecast", name=fn.__name__, method=method, since=since,
+                             removed=removed), FutureWarning, stacklevel=2)
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorate
 
 
 def _shown(value: Any) -> str:

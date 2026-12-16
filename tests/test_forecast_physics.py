@@ -253,6 +253,7 @@ def test_fault_behind_a_line_and_the_line_from_the_fault():
     assert any("eigene Werte bei Ordnung 5" in h and "Ordnungen 7, 11 aus den 50-Hz-Werten" in h for h in f.hints)
 
 
+@pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0
 def test_classical_estimate_is_no_upper_bound_below_the_resonance():
     """Below the parallel resonance of the busbar (here m_r ≈ 5.4) Z_1 + Z_2 is inductive and partly cancels the
     capacitive Z_0 – a series resonance of the fault loop near m ≈ 3 – so the current exceeds the classical estimate
@@ -265,6 +266,7 @@ def test_classical_estimate_is_no_upper_bound_below_the_resonance():
         assert (est > I) if above else (I > 1.5 * est), (m, I, est)
 
 
+@pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0
 def test_estimates_from_network_data_against_the_reference():
     """V2: with the true damping and operating capacitance the fault loop from network data is the nodal solution;
     the envelope over a range of the damping is the largest nodal current over the same range – it is not always at
@@ -310,6 +312,7 @@ def test_network_data_helpers():
     assert fc.at_order(1.576, 5, 0.03) == pytest.approx(complex(0.2364, 7.88))
 
 
+@pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0
 def test_estimates_without_fault_side_by_side():
     """The table of the estimates without an earth fault: every column is the single function, I_H is √Σ I_m² over
     the orders of the table, columns without their inputs are left out."""
@@ -463,6 +466,7 @@ def test_network_expansion_rejects_a_busbar_split_with_negative_resistance():
     assert any("Order 5" in h or "Ordnung 5" in h for h in x.hints)
 
 
+@pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0
 def test_damping_of_the_zero_sequence_series_and_parallel():
     """The damping d = I_w/I_C enters Z_0 in one of two limiting forms. As a conductance parallel to the earth
     capacitances – the definition of the literature – the fault loop is the nodal solution with the same leakage, at
