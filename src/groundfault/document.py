@@ -267,6 +267,33 @@ i18n.register({
               "negative, i.e. the current measurement reversed (appendix B).",
         "de": "Zusätzlich wurde in {tests} der Zeiger des Fehlerstroms um 180° gedreht: Der Wirkstrom war negativ, die "
               "Strommessung also verpolt (Anhang B)."},
+    "document.sensors_intro": {
+        "en": "Type and range of the sensors as stated in the corrections file; the scan for saturation uses them:",
+        "de": "Typ und Messbereich der Sensoren laut Korrekturdatei; die Suche nach Sättigung verwendet sie:"},
+    "document.tab_sensors": {"en": "Sensors of the measurement chain", "de": "Sensoren der Messkette"},
+    "document.col_sensor": {"en": "Sensor", "de": "Sensor"},
+    "document.col_range": {"en": "Range (peak value)", "de": "Messbereich (Scheitelwert)"},
+    "document.col_poles": {"en": "Poles in 1/s", "de": "Pole in 1/s"},
+    "document.sensor_recorder": {"en": "input of the recorder", "de": "Eingang des Rekorders"},
+    "document.saturation_intro": {
+        "en": "The scan of every channel over the whole recording found saturated ranges or artefacts; the table "
+              "states what the evaluation did with them:",
+        "de": "Die Suche in jedem Kanal über die ganze Aufzeichnung fand gesättigte Bereiche oder Artefakte; die "
+              "Tabelle nennt, wie die Auswertung damit umging:"},
+    "document.tab_saturation": {"en": "Saturated ranges and artefacts", "de": "Gesättigte Bereiche und Artefakte"},
+    "document.col_recording": {"en": "Recording", "de": "Aufzeichnung"},
+    "document.col_kind": {"en": "Kind", "de": "Art"},
+    "document.col_time_s": {"en": "Time in s", "de": "Zeit in s"},
+    "document.sat_excluded": {"en": "{count} of {total} windows left out of the reference",
+                              "de": "{count} von {total} Fenstern nicht in der Referenz"},
+    "document.sat_everywhere": {"en": "in every window – the harmonics are not measured ones",
+                                "de": "in jedem Fenster – die Oberschwingungen sind keine gemessenen"},
+    "document.sat_kept": {"en": "kept in the reference (exclude_saturation=False)",
+                          "de": "in der Referenz belassen (exclude_saturation=False)"},
+    "document.sat_offset": {"en": "decays after the start of the steady-state interval – hint",
+                            "de": "klingt nach Beginn des stationären Bereichs ab – Hinweis"},
+    "document.sat_hint": {"en": "in the steady-state interval – hint", "de": "im stationären Bereich – Hinweis"},
+    "document.sat_outside": {"en": "outside the steady-state interval", "de": "außerhalb des stationären Bereichs"},
     "document.col_files": {"en": "Recordings", "de": "Aufzeichnungen"},
     "document.col_channel": {"en": "Channel", "de": "Kanal"},
     "document.col_factor": {"en": "Factor", "de": "Faktor"},
@@ -4304,7 +4331,9 @@ class _Campaign:
                     T_win=float(meas.get("T_win_s", np.nan)), window=meas.get("window", ""),
                     dc=_dc_method(meas), main=(meas.get("main_channel") or {}).get("i_res", ""),
                     corrections=list(meta.get("corrections") or []), Z=self.Z.get(n),
-                    polarity=meas.get("polarity_i_res"))
+                    polarity=meas.get("polarity_i_res"), sensors=dict(meta.get("sensors") or {}),
+                    saturation=e.tables.get("saturation"), main_short=str(v.get("main_channel_i_res") or ""),
+                    saturated=dict((getattr(e, "data", None) or {}).get("saturation") or {}))
 
     def assessed_currents(self, n: str) -> Dict[int, float]:
         """Assessment current per order of a test: I_G·(1 + m_I) and the scaled harmonics with the margins."""
@@ -5454,6 +5483,8 @@ class _Writer:
         self.photo("recorder", tr("document.photo_recorder"))
         self.extra_photos("1.1")
         self.corrections_table()
+        self.sensors_table()
+        self.saturation_table()
         d.heading(tr("document.sec_procedure"), 2)
         d.para(tr("document.procedure_intro"))
         if info.procedure:
@@ -5535,6 +5566,55 @@ class _Writer:
                     widths_cm=[3.8, 2.0, 2.2, 8.2], align=["left", "left", "right", "left"], font_size=8)
         if rotated:
             d.para(tr("document.polarity_rotated", tests=self.join(rotated)))
+
+    def sensors_table(self):
+        """Type, range and poles of the sensors from the corrections file, with the recordings they belong to."""
+        c, d = self.c, self.d
+        items: Dict[Tuple[str, str, str, str], List[str]] = {}
+        for n in c.names:
+            for channel, x in sorted(c.tests[n].get("sensors", {}).items()):
+                poles = ", ".join(_g(re_) + ("%s%sj" % ("+" if im >= 0 else "−", _g(abs(im))) if im else "")
+                                  for re_, im in x.get("poles") or [])
+                key = (channel, str(x.get("sensor") or tr("document.sensor_recorder")),
+                       _g(x["range"]) if x.get("range") is not None else "–", poles or "–")
+                items.setdefault(key, []).append(n)
+        if items:
+            d.para(tr("document.sensors_intro"))
+            d.table([tr("document.col_files"), tr("document.col_channel"), tr("document.col_sensor"),
+                     tr("document.col_range"), tr("document.col_poles")],
+                    [(", ".join(names),) + k for k, names in items.items()], caption=tr("document.tab_sensors"),
+                    widths_cm=[3.8, 2.0, 3.0, 2.8, 4.6], align=["left", "left", "left", "right", "left"], font_size=8)
+
+    def saturation_table(self):
+        """Saturated ranges and artefacts of every recording (table ``saturation`` of the results) and what the
+        evaluation did with them."""
+        c, d = self.c, self.d
+        rows = []
+        for n in c.names:
+            t = c.tests[n]
+            table, (a, b) = t.get("saturation"), (t.get("steady") or (np.nan, np.nan))[:2]
+            for (channel, kind), g in ([] if table is None or table.empty else
+                                       table.groupby(["channel", "kind"], sort=False)):
+                lo, hi = float(g["from_s"].min()), float(g["to_s"].max())
+                info = t.get("saturated") or {}
+                if not (hi >= a and lo <= b):
+                    what = tr("document.sat_outside")
+                elif kind == "offset":
+                    what = tr("document.sat_offset")
+                elif channel == t.get("main_short") and kind in ("plateau", "core", "jump") and info:
+                    what = (tr("document.sat_excluded", count=info["excluded"], total=info["windows"])
+                            if info.get("excluded") else tr("document.sat_everywhere") if info.get("exclude")
+                            else tr("document.sat_kept"))
+                else:
+                    what = tr("document.sat_hint")
+                rows.append((n, channel, str(i18n.value_label("kind", kind)), "%s–%s" % (_fixed(lo, 3), _fixed(hi, 3)),
+                             what))
+        if rows:
+            d.para(tr("document.saturation_intro"))
+            d.table([tr("document.col_recording"), tr("document.col_channel"), tr("document.col_kind"),
+                     tr("document.col_time_s"), tr("document.col_treatment")], rows,
+                    caption=tr("document.tab_saturation"), widths_cm=[3.0, 2.0, 2.2, 3.0, 6.0],
+                    align=["left", "left", "left", "left", "left"], font_size=8)
 
     # ------------------------------------------------------------------ chapter 2
     def chapter_results(self):

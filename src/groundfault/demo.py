@@ -497,7 +497,7 @@ def make_station_recording(path: str, *, fs: float = 10000.0, duration: float = 
                     background: Optional[Dict[int, complex]] = None, f1_drift_hz_s: float = 0.0,
                     background_post: Optional[Dict[int, complex]] = None,
                     background_fluctuation: float = 0.0, lv_network: Optional[dict] = None,
-                    r_per_order: Optional[Dict[int, complex]] = None) -> dict:
+                    r_per_order: Optional[Dict[int, complex]] = None, transit: complex = 0j) -> dict:
     """Write a COMTRADE recording of an earth fault at a secondary substation (MV/LV station) with known solution.
 
     Recorded are the earth potential rise at the probes, the touch voltage, the fault current, the shield current
@@ -556,6 +556,10 @@ def make_station_recording(path: str, *, fs: float = 10000.0, duration: float = 
         Physical model of the LV network instead of the simple PEN channel (see the notes).
     r_per_order : dict, optional
         ``{order: reduction factor}`` (otherwise ``r`` for all orders).
+    transit : complex, optional
+        Current in A at the fundamental through the earthing system during the fault that the fault current does not
+        contain, e.g. the capacitive earth-fault current of the cables behind the station (phasor referred to the
+        zero-sequence voltage of the fault: +90° is capacitive). It raises the earth potential by Z_E,1 times itself.
 
     Returns
     -------
@@ -619,6 +623,7 @@ def make_station_recording(path: str, *, fs: float = 10000.0, duration: float = 
             I_LV = UE / Z_LV
             i_lv += gate * wave(m, I_LV)
             true_m[m].update(Z_LV=Z_LV, I_LV=I_LV, k_LV=I_LV / I, I_E=r_m * I)
+    u_epr += gate * wave(1, (R_E + 1j * X_E1) * transit * U0 / abs(U0))
     post = (t >= t_off).astype(float) if background_post is not None else np.zeros(n)
     for m, B in (background or {}).items():
         if background_fluctuation:
@@ -657,7 +662,8 @@ def make_station_recording(path: str, *, fs: float = 10000.0, duration: float = 
     I_rms = math.sqrt(sum(abs(I) ** 2 for I in ordn.values()))
     UE_rms = math.sqrt(sum(abs(true_m[m]["rZE"] * I) ** 2 for m, I in ordn.items()))
     truth = dict(file=os.path.basename(path), f1=f1, f1_drift_hz_s=f1_drift_hz_s, IF_rms=I_rms, UE_full_rms=UE_rms,
-                background={m: B for m, B in (background or {}).items()}, t_on=t_on, t_off=t_off,
+                background={m: B for m, B in (background or {}).items()}, transit=complex(transit), t_on=t_on,
+                t_off=t_off,
                 probes=probes, F=F, r=r, R_E=R_E, X_E1=X_E1,
                 UE_70m_rms=probes.get("UE_70m", 1.0) * UE_rms, UT_rms=max(probes.values()) * UE_rms / F,
                 V_per_100A=100 * probes.get("UE_70m", 1.0) * UE_rms / I_rms,
@@ -689,7 +695,9 @@ def make_evolving_fault_recording(path: str, *, fs: float = 10000.0, f1: float =
     A with that of the arc-suppression coil (50 ms). Two current sensors with a range of about ±600 A record it: an
     integrator of second order, and one with an AC coupling behind its limiter. The earth potential rise follows the
     current with a first-order transfer function; in stage A the transit current of the network behind the station
-    flows through the earthing system as well.
+    flows through the earthing system as well. The line-to-earth voltages: L3 is earthed at the station from stage A
+    on, so the neutral point takes −E3 (stage A: the full displacement), the voltages of the other phases drop in the
+    double earth fault (L1 to a tenth, L2 to 1.5 times the phase voltage) and in the three-phase fault (to a tenth).
 
     Parameters
     ----------
@@ -755,14 +763,14 @@ def make_evolving_fault_recording(path: str, *, fs: float = 10000.0, f1: float =
     sensors = {"IF1": SensorModel((-2.2 + 5.5j, -2.2 - 5.5j), (-600.0, 580.0)),
                "IF2": SensorModel((-1.3 + 5.0j, -1.3 - 5.0j, -1.8), (-590.0, 620.0), coupling=-1.8)}
     E = U_PH * np.array([1, A2, A])
-    healthy = [np.ones(3), np.array([math.sqrt(3), math.sqrt(3), 0.0]), np.array([0.1, 1.5, 0.0]),
-               np.array([0.1, 0.1, 0.0]), np.array([0.1, 0.1, 0.0])]
+    shifted = (E - E[2]) / math.sqrt(3)                 # L3 earthed here: the neutral point takes −E3
+    voltages = [E, math.sqrt(3) * shifted, np.array([0.1, 1.5, 0.0]) * shifted, 0.1 * shifted, 0.1 * shifted]
     signals = {}
     for p in range(3):
         u = np.zeros(n)
         for k, (a, b) in enumerate(zip(np.r_[-1.0, edges], np.r_[edges, np.inf])):
             m = (t >= a) & (t < b)
-            u[m] = _wave(t[m], f1, E[p]) * (healthy[k][p] if k < 5 else 0.0)
+            u[m] = _wave(t[m], f1, voltages[k][p]) if k < 5 else 0.0
         signals["DANEO 1_Spannungen_V%d Inst" % (p + 1)] = ("V", u + _noise(rng, n, 3.0))
     signals["DANEO 1_Spannungen_UE_100m Inst"] = ("V", u_e + _noise(rng, n, noise_U))
     signals["DANEO 1_Spannungen_UT_1m Inst"] = ("V", 0.5 * u_e + _noise(rng, n, noise_U))
@@ -1462,7 +1470,7 @@ def make_campaign(base: str, name: str = "2026-01-15_Demo", layout: str = "en", 
     if path:
         remark = "touch-voltage probe at 1 m (demo)" if lay.language == "en" else "Berührungsspannungssonde in 1 m (Demo)"
         with open(path, "a", encoding="utf-8") as f:
-            f.write("%s_*;UT;;;;1;%s\n" % (station, remark))
+            f.write("%s_*;UT;;;;1;;;;%s\n" % (station, remark))
     # sites: line length from the feeding substation to the station
     path = sites.write_template(campaign, db_path=db or os.path.join(base, "no_groundmeas.db"), layout=lay)
     if path:

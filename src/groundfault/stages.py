@@ -45,7 +45,13 @@ import pandas as pd
 from . import dsp, i18n
 from .i18n import tr
 
-__all__ = ["Stage", "StageResult", "evaluate_stages", "stage_orders"]
+__all__ = ["Stage", "StageResult", "evaluate_stages", "scan_stages", "stage_orders", "STAGE_KINDS", "STAGE_COLUMNS"]
+
+#: types of a range of a recording in [`scan_stages`][groundfault.stages.scan_stages]
+STAGE_KINDS = ("undisturbed", "displacement", "single_phase", "two_phase", "two_phase_earth", "three_phase",
+               "de_energized")
+#: columns of [`scan_stages`][groundfault.stages.scan_stages]
+STAGE_COLUMNS = ("stage", "from_s", "to_s", "duration_ms", "kind", "phases", "U1_pu", "U2_pu", "U0_pu", "description")
 
 i18n.register({
     "stages.order": {
@@ -64,11 +70,26 @@ i18n.register({
               "phasors are uncertain.",
         "de": "Abschnitt {stage}: {ms:.1f} ms sind zu kurz für die Ordnungen {orders} (Konditionszahl {cond:.0f}) – "
               "die Zeiger sind unsicher."},
+    "stages.three_voltages": {
+        "en": "scan_stages needs the three line-to-earth voltages L1, L2, L3 – got {count}.",
+        "de": "scan_stages braucht die drei Leiter-Erde-Spannungen L1, L2, L3 – erhalten: {count}."},
+    "stages.kind_undisturbed": {"en": "undisturbed", "de": "ungestört"},
+    "stages.kind_displacement": {"en": "displacement voltage without a faulted phase",
+                                 "de": "Verlagerungsspannung ohne Fehlerleiter"},
+    "stages.kind_single_phase": {"en": "earth fault {phases}", "de": "Erdschluss {phases}"},
+    "stages.kind_two_phase": {"en": "two-phase short circuit {phases}", "de": "zweipoliger Kurzschluss {phases}"},
+    "stages.kind_two_phase_earth": {"en": "double earth fault {phases}", "de": "Doppelerdschluss {phases}"},
+    "stages.kind_three_phase": {"en": "three-phase fault", "de": "dreipoliger Fehler"},
+    "stages.kind_de_energized": {"en": "de-energized", "de": "spannungslos"},
 })
 i18n.register_labels(columns={
     "stage": "Abschnitt", "signal": "Signal", "error": "Unsicherheit", "peak_max": "Scheitel_max",
     "peak_min": "Scheitel_min", "ratio_angle_deg": "Verhaeltnis_Winkel_deg", "ratio_error": "Verhaeltnis_Unsicherheit",
-    "numerator": "Groesse", "denominator": "Bezugsgroesse", "periods": "Perioden", "dc": "Gleichanteil"})
+    "numerator": "Groesse", "denominator": "Bezugsgroesse", "periods": "Perioden", "dc": "Gleichanteil",
+    "reconstructed_pct": "rekonstruiert_proz", "phases": "Leiter", "description": "Beschreibung"},
+    values={"kind": {"undisturbed": "ungestört", "displacement": "Verlagerung", "single_phase": "Erdschluss",
+                     "two_phase": "zweipolig", "two_phase_earth": "Doppelerdschluss", "three_phase": "dreipolig",
+                     "de_energized": "spannungslos"}})
 
 
 @dataclass(frozen=True)
@@ -133,10 +154,12 @@ class StageResult:
         Fundamental frequency of the fits in Hz.
     phasors : pandas.DataFrame
         One row per stage, signal and order: ``value`` (complex RMS phasor, phase referred to the first sample of the
-        time vector), ``magnitude``, ``angle_deg`` and ``error`` (standard error of the magnitude).
+        time vector), ``magnitude``, ``angle_deg``, ``error`` (standard error of the magnitude) and
+        ``reconstructed_pct`` – the share of the samples of the fit that a reconstruction did not measure (0 for a
+        recorded signal): in the gaps the harmonics are those of the reference or of the model, not measured ones.
     summary : pandas.DataFrame
         One row per stage and signal: range, true RMS value, largest and smallest instantaneous value, constant part
-        of the fit (``dc``), RMS value of the residual.
+        of the fit (``dc``), RMS value of the residual and ``reconstructed_pct``.
     hints : list of str
     """
     stages: List[Stage]
@@ -285,10 +308,10 @@ def evaluate_stages(t, signals: Mapping[str, Any], stages: Sequence[Stage], *, f
         if s.name in seen:
             raise ValueError(tr("stages.twice", name=s.name))
         seen.add(s.name)
-    arrays, spread = {}, {}
+    arrays, spread, measured = {}, {}, {}
     for name, x in signals.items():
         if hasattr(x, "spread") and hasattr(x, "current"):
-            spread[name], x = x.spread, x.current
+            spread[name], measured[name], x = x.spread, np.asarray(x.measured, bool), x.current
         x = np.asarray(x, float)
         if len(x) != len(t):
             raise ValueError(tr("stages.length", name=name, have=len(x), need=len(t)))
@@ -309,13 +332,14 @@ def evaluate_stages(t, signals: Mapping[str, Any], stages: Sequence[Stage], *, f
 
         for name, x in arrays.items():
             r, p = fit(x)
+            rebuilt = float(100 * (1 - measured[name][a:b].mean())) if name in measured and b > a else 0.0
             errors = np.array([r.errors[m] for m in orders])
             if name in spread:
                 e = np.atleast_1d(spread[name](lambda c: fit(np.asarray(c, float))[1]))
                 errors = np.where(np.isfinite(e), np.hypot(errors, np.where(np.isfinite(e), e, 0.0)), errors)
             for m, v, e in zip(orders, p, errors):
                 rows.append(dict(stage=s.name, signal=name, order=int(m), value=complex(v), magnitude=float(abs(v)),
-                                 angle_deg=float(np.degrees(np.angle(v))), error=float(e)))
+                                 angle_deg=float(np.degrees(np.angle(v))), error=float(e), reconstructed_pct=rebuilt))
             seg = x[a0:b]
             ok = np.isfinite(seg)
             summary.append(dict(
@@ -323,8 +347,127 @@ def evaluate_stages(t, signals: Mapping[str, Any], stages: Sequence[Stage], *, f
                 periods=s.duration_s * f1, rms=float(np.sqrt(np.mean(seg[ok] ** 2))) if ok.any() else float("nan"),
                 peak_max=float(np.max(seg[ok])) if ok.any() else float("nan"),
                 peak_min=float(np.min(seg[ok])) if ok.any() else float("nan"),
-                dc=float(np.mean(r.drift)), deviation=r.residual))
+                dc=float(np.mean(r.drift)), deviation=r.residual, reconstructed_pct=rebuilt))
         if r.condition > 30:
             hints.append(tr("stages.condition", stage=s.name, ms=1e3 * length, cond=r.condition,
                             orders=", ".join(str(m) for m in orders)))
     return StageResult(stages, float(f1), pd.DataFrame(rows), pd.DataFrame(summary), hints)
+
+
+def scan_stages(t, voltages: Mapping[str, Any], *, currents: Optional[Mapping[str, Any]] = None, f1: float = 50.0,
+                U_n: Optional[float] = None, threshold: float = 0.05, min_ms: float = 5.0, low: float = 0.3,
+                dead: float = 0.05, displacement: float = 0.1, settle_ms: float = 1.0) -> pd.DataFrame:
+    """Stages of a fault found from the steps of the line-to-earth voltages, each with the type of the fault.
+
+    A step changes the RMS value over half a period, which is exact for a sinusoid: the difference between the half
+    period after and the one before an instant peaks at the step. Steps of more than ``threshold`` – of the phase
+    voltage for the voltages, of its largest RMS value for every other signal – at least ``min_ms`` apart divide the
+    recording into ranges. ``currents`` (e.g. the earth potential rise, which follows the fault current and does not
+    saturate) separate stages with the same voltages, such as a three-phase fault whose current changes. A decaying DC
+    component delays the peak; the range then begins after the last steady state before it (the residual
+    x(t) + x(t − T/2), zero for odd orders, below a tenth of ``threshold`` for a quarter of a half period).
+
+    The type of each range follows from the fundamental of the three voltages (least squares over at most ten periods
+    after ``settle_ms``) as a share of the phase voltage: all below ``dead`` – ``de_energized``; phases below ``low`` –
+    three: ``three_phase``, two: ``two_phase_earth`` (a double earth fault; from the voltages of one location it cannot
+    be told from a two-phase short circuit with earth there), one: ``single_phase`` (earth fault); none, but a
+    negative-sequence voltage above 0.2 with a zero-sequence voltage below it – ``two_phase`` (short circuit without
+    earth); a zero-sequence voltage above ``displacement`` – ``displacement``; else ``undisturbed``.
+
+    Parameters
+    ----------
+    t : array_like
+        Times in s, uniform.
+    voltages : mapping
+        The three line-to-earth voltages in the order L1, L2, L3 (``{name: array}``) in V.
+    currents : mapping, optional
+        Further signals whose steps count, e.g. ``{"UE": earth potential rise}``.
+    f1 : float, optional
+        Fundamental frequency in Hz.
+    U_n : float, optional
+        Rated line-to-line voltage in V. Without it the phase voltage is the positive-sequence voltage of the first ten
+        periods – the recording has to start before the fault.
+    threshold, min_ms : float, optional
+        Smallest step (share) and shortest range in ms.
+    low, dead, displacement : float, optional
+        Shares of the phase voltage: a low phase, a de-energized phase, the zero-sequence voltage of a displacement.
+        The natural displacement of a resonant-earthed network has to stay below ``displacement``.
+    settle_ms : float, optional
+        Time after a step that the fit of the fundamental leaves out.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per range (columns [`STAGE_COLUMNS`][groundfault.stages.STAGE_COLUMNS]); the ranges of a fault get
+        the names A, B, … in ``stage``, the others an empty name. ``attrs["stages"]``: the
+        [`Stage`][groundfault.stages.Stage] of every range of the fault, for
+        [`evaluate_stages`][groundfault.stages.evaluate_stages]; ``attrs["U_ph"]``: the phase voltage in V.
+
+    Raises
+    ------
+    ValueError
+        Unless three voltages are given.
+    """
+    from scipy.signal import find_peaks
+    names = list(voltages)
+    if len(names) != 3:
+        raise ValueError(tr("stages.three_voltages", count=len(names)))
+    t = np.asarray(t, float)
+    fs = (len(t) - 1) / float(t[-1] - t[0])
+    n, h, period = len(t), max(2, int(round(fs / f1 / 2.0))), int(round(fs / f1))
+    signals = {k: np.nan_to_num(np.asarray(x, float)) for k, x in list(voltages.items()) + list((currents or {}).items())}
+    a2 = np.exp(2j * np.pi / 3.0)
+
+    def sequence(lo, hi):                        # fundamentals of the three voltages, zero/positive/negative sequence
+        V = np.array([dsp.ls_phasors(signals[k][lo:hi], fs, f1, stage_orders((hi - lo) / fs, f1)).phasors[1]
+                      for k in names])
+        return np.abs(V), np.abs([V.sum() / 3.0, (V[0] + a2 * V[1] + a2 ** 2 * V[2]) / 3.0,
+                                  (V[0] + a2 ** 2 * V[1] + a2 * V[2]) / 3.0])
+
+    U_ph = float(U_n) / np.sqrt(3.0) if U_n else float(sequence(0, min(n, 10 * period))[1][1]) or 1.0
+    step, odd = np.zeros(n), np.zeros(n)
+    for k, x in signals.items():
+        c = np.cumsum(np.concatenate([[0.0], x ** 2]))
+        r = np.sqrt(np.maximum(c[h:] - c[:-h], 0.0) / h)           # half a period up to sample i + h − 1
+        ref = U_ph if k in voltages else float(np.max(r)) or 1.0
+        d = np.zeros(n)
+        d[h - 1:n - h] = np.abs(r[h:] - r[:-h]) / ref               # after sample i against up to it
+        step = np.maximum(step, d)
+        odd[h:] = np.maximum(odd[h:], np.abs(x[h:] + x[:-h]) / ref)   # zero in a steady state of odd orders
+    peaks, _ = find_peaks(step, height=threshold, distance=max(1, int(round(min_ms * 1e-3 * fs))),
+                          prominence=threshold / 2.0)
+    quiet = odd < max(threshold / 10.0, 4.0 * float(np.median(odd)))     # above the noise and the even orders
+    run, edges = max(2, h // 4), [0]          # steady for a quarter of a half period: longer than a zero crossing
+    for p in peaks:
+        k = int(p) + 1
+        a = max(edges[-1] + 1, k - h)
+        full = np.flatnonzero(np.convolve(quiet[a:k], np.ones(run), "valid") >= run) if k - a >= run else ()
+        j = a + int(full[-1]) + run if len(full) else k
+        if j == k and quiet[k] and (~quiet[k:k + h]).any():
+            j = k + int(np.argmax(~quiet[k:k + h]))
+        edges.append(j)
+    edges.append(n)
+    out, stages, settle = [], [], max(1, int(round(settle_ms * 1e-3 * fs)))
+    for a, b in zip(edges[:-1], edges[1:]):
+        lo = a + settle if b - a > 2 * settle else a
+        V, (u0, u1, u2) = sequence(lo, min(b, lo + 10 * period))
+        v, u0, u1, u2 = V / U_ph, u0 / U_ph, u1 / U_ph, u2 / U_ph
+        lows = [i for i in range(3) if v[i] < low]
+        kind = ("de_energized" if (v < dead).all() else ("single_phase", "two_phase_earth", "three_phase")[len(lows) - 1]
+                if lows else "two_phase" if u2 > 0.2 and u0 < 0.2 else "displacement" if u0 > displacement
+                else "undisturbed")
+        if kind == "two_phase":
+            lows = sorted(np.argsort(v)[:2].tolist())
+        phases = ", ".join("L%d" % (i + 1) for i in lows) if kind not in ("displacement", "undisturbed",
+                                                                          "de_energized") else ""
+        text, name = tr("stages.kind_" + kind, phases=phases), ""
+        from_s, to_s = float(t[a]), float(t[b - 1] + 1.0 / fs)
+        if kind not in ("undisturbed", "de_energized"):
+            name = chr(ord("A") + len(stages)) if len(stages) < 26 else "S%d" % (len(stages) + 1)
+            stages.append(Stage(name, from_s, to_s, text, settle_ms=min(settle_ms, 0.5e3 * (to_s - from_s))))
+        out.append(dict(stage=name, from_s=from_s, to_s=to_s, duration_ms=1e3 * (to_s - from_s), kind=kind,
+                        phases=phases, U1_pu=u1, U2_pu=u2, U0_pu=u0, description=text))
+    table = pd.DataFrame(out, columns=list(STAGE_COLUMNS))
+    table.attrs.update(stages=stages, U_ph=float(U_ph))
+    return table
+

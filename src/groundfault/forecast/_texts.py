@@ -200,6 +200,16 @@ i18n.register({
     "forecast.line_used": {
         "en": "fault behind the line {line}: Z_q + (2·Z_1L + Z_0L)/3, pre-fault voltage of the busbar",
         "de": "Fehler hinter der Leitung {line}: Z_q + (2·Z_1L + Z_0L)/3, Vorfehlerspannung der Sammelschiene"},
+    "forecast.line_used_fault": {
+        "en": "fault behind the line {line}: Z_q + (2·Z_1L + Z_0L)/3, pre-fault voltage at the fault location",
+        "de": "Fehler hinter der Leitung {line}: Z_q + (2·Z_1L + Z_0L)/3, Vorfehlerspannung am Fehlerort"},
+    "forecast.line_busbar_voltage": {
+        "en": "line {line}: a long line and the network behind it change the harmonic voltages along the feeder, and "
+              "the current follows the voltage at the fault location – where it was measured before the fault, give "
+              "it with voltage_at=\"fault\"",
+        "de": "Leitung {line}: Eine lange Leitung und das Netz dahinter ändern die Oberschwingungsspannungen entlang "
+              "des Abgangs, und der Strom folgt der Spannung am Fehlerort – wo sie vor dem Fehler gemessen wurde, mit "
+              "voltage_at=\"fault\" angeben"},
     "forecast.line_order_fields": {
         "en": "line segment, values of order {order}: {fields} missing (R1, X1, R0, X0 in Ω/km at that order)",
         "de": "Leitungsabschnitt, Werte der Ordnung {order}: {fields} fehlt (R1, X1, R0, X0 in Ω/km bei dieser "

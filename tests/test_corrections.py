@@ -292,3 +292,42 @@ def test_units_are_converted_before_the_corrections(tmp_path):
     with i18n.language("de"):
         k.apply(open_recording(p))
         assert "bereits in V umgerechnet" in k.hints[0]
+
+
+@pytest.mark.parametrize("layout", ["en", "de"])
+def test_type_range_and_poles_of_the_sensors(tmp_path, layout):
+    """The corrections file describes every sensor: type, range and poles become the sensor model of the channel,
+    which the recording carries for the scan and the reconstruction."""
+    from groundfault.saturation import CoreSensor, SensorModel
+    head = ";".join(corrections.HEADERS[layout])
+    kinds = ("rogowski", "core", "hall") if layout == "en" else ("Rogowski", "Wandler", "Hallwandler")
+    _csv(tmp_path, head + "\n"
+         "*;IF1;;;;;%s;600;-2,2+5,5j -2,2-5,5j;Rogowski\n"
+         "*;IF2;;;;;%s;1400;;Zange 1 kA\n"
+         "*;IF3;;;;;%s;200;;\n"
+         "*;UE;;;;;;800;;input range\n" % kinds, layout=layout)
+    k = corrections.load(tmp_path)
+    one, two, three, ue = (r.sensor_model() for r in k.rules)
+    assert isinstance(one, SensorModel) and one.poles == (-2.2 + 5.5j, -2.2 - 5.5j) and one.limits == (-600, 600)
+    assert isinstance(two, CoreSensor) and two.knee_As == pytest.approx(1400 / (2 * np.pi * 50))
+    assert not three.memory and ue.limits == (-800, 800) and not ue.memory
+    t = k.table()
+    assert list(t["range"]) == [600, 1400, 200, 800] and t["poles"][0] == "-2.2+5.5j -2.2-5.5j"
+    for line, word in (("*;IF1;;;;;rogowski;abc;;", "range"), ("*;IF1;;;;;rogowski;600;x+;", "poles"),
+                       ("*;IF1;;;;;fluxgate;600;;", "fluxgate"), ("*;IF1;;;;;core;;;", "range")):
+        _csv(tmp_path, head + "\n" + line + "\n", layout=layout)
+        with i18n.language("en"), pytest.raises(ValueError, match="line 2.*" + word):
+            corrections.load(tmp_path)
+
+
+def test_the_recording_carries_the_sensor_models(tmp_path):
+    camp = tmp_path / "Kampagne"
+    raw = camp / "1_Rohdaten" / "UW"
+    raw.mkdir(parents=True)
+    path = str(raw / "UW_0_10_000kHz.cfg")
+    demo.make_substation_recording(path, Z_F=0.0)
+    _csv(camp, ";".join(corrections.HEADERS["de"]) + "\n*;IF1;;;;;Wandler;1400;;Zange\n")
+    rec, roles, corr = corrections.open_corrected(path)
+    assert list(rec.sensors) == [n for n in rec.channel_names if "IF1" in n]
+    assert corr.log(rec)["sensor"].tolist() == ["Wandler"]
+    assert list(rec.sensor_info.values()) == [dict(sensor="Wandler", kind="core", range=1400.0, poles=[])]

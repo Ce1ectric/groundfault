@@ -6,6 +6,7 @@ import os
 import re
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from groundfault import formulas as fml
@@ -525,3 +526,82 @@ def test_fit_removes_the_dc_component_of_a_short_stage(tmp_path):
     late = Intervals((4.2, 5.8), (0.2, 1.8), (7.0, 7.8))
     a, b = evaluate(rec, late, Settings(dc="highpass")), evaluate(rec, late, Settings(dc="fit"))
     assert b.values["IRES"] == pytest.approx(a.values["IRES"], rel=1e-9)
+
+
+# ---------------------------------------------------------------- saturation in every evaluation, short stages
+def test_saturation_scan_in_every_evaluation(tmp_path):
+    """A decaying DC component of the coil current (150 A, τ = 0.3 s) drives the first sensor of the fault current to
+    the top of its range (1.5 times the steady peak): the scan lists the range, a hint names it, the window with
+    saturated samples is not the reference; the second sensor and the voltages show nothing. In an interval that
+    begins early the DC component has not decayed (hint for both sensors), in a later one it has."""
+    w = demo.make_substation_recording(str(tmp_path / "dc.cfg"), 0.0, duration=8.0, active_step=None,
+                                       dc_offset=(150.0, 0.3))
+    with open_recording(str(tmp_path / "dc.cfg")) as q:
+        x = q.read(0, q.n)
+        main = detect_roles(q.channel_names, q.units).main("i_res")
+        limit = 1.5 * np.nanmax(np.abs(x[int(4.5 * q.fs):int(5.5 * q.fs), main.index]))
+        signals = {nm: (unit, np.clip(x[:, j], -limit, limit) if j == main.index else x[:, j])
+                   for j, (nm, unit) in enumerate(zip(q.channel_names, q.units))}
+        write_comtrade(str(tmp_path / "clipped.cfg"), signals, q.fs, t_start=q.t_start)
+        zero = float(np.mean(x[int(0.2 * q.fs):int(1.8 * q.fs), main.index]))     # offset of the clamp at rest
+    rec = open_recording(str(tmp_path / "clipped.cfg"))
+    early = Intervals((2.1, 5.8), (0.2, 1.8), (7.0, 7.8))
+    with i18n.language("en"):
+        res, kept = evaluate(rec, early), evaluate(rec, early, Settings(exclude_saturation=False))
+    table = res.table("saturation")
+    assert table[["channel", "kind"]].values.tolist() == [[main.short, "plateau"]]
+    assert table.at[0, "value"] == pytest.approx(limit - zero, rel=1e-3)
+    assert table.at[0, "from_s"] == pytest.approx(2.0, abs=0.002) and 2.2 < table.at[0, "to_s"] < 2.35
+    hit = res.steady_state.t_mid - res.settings.T_win / 2 <= table.at[0, "to_s"]
+    assert hit.sum() == 1 and not res.reference[hit].any() and res.reference[~hit].all() and kept.reference.all()
+    assert any(h.startswith("Saturation scan: %s – plateau from 2.000 s to 2.2" % main.short) for h in res.hints)
+    assert "Left out of the reference: 1 of 18 windows" in " ".join(res.hints)
+    assert not any(h.startswith("Left out") for h in kept.hints)
+    assert res.values["IRES"] == pytest.approx(w["IRES"], rel=3e-3)
+    assert len([h for h in res.hints if h.startswith("The DC component of IF")]) == 2
+    done = dict(channel=main.short, windows=18, saturated=1, excluded=1, exclude=True)
+    assert res.result_set["saturation"] == done and kept.result_set["saturation"] == dict(done, excluded=0,
+                                                                                          exclude=False)
+    back = load_result(res.save_json(str(tmp_path / "result.json")))
+    assert back.data["saturation"] == done
+    pd.testing.assert_frame_equal(back.tables["saturation"], table, check_dtype=False)
+    late = evaluate(rec, Intervals((4.2, 5.8), (0.2, 1.8), (7.0, 7.8)))
+    assert not any("Gleichanteil" in h or "Sättigung" in h for h in late.hints)
+    assert "saturation" not in late.result_set                    # the same scan, its notes in German
+    assert late.tables["saturation"].drop(columns="note").equals(table.drop(columns="note"))
+
+
+def test_short_stage_with_the_settings_for_a_stage(tmp_path):
+    """The single-phase stage of an earth fault that turns into a double earth fault (250 ms, a coil DC component of
+    −200 A with τ = 50 ms, both sensors saturated from the second stage on): ``Settings.for_stage`` proposes window
+    and hop, the DC component is fitted, f1 comes from the pre-fault interval – the fundamental and the 5th harmonic
+    of the last window are the true ones; the saturation after the stage is listed, but no hint."""
+    truth = demo.make_evolving_fault_recording(str(tmp_path / "EV_10_000kHz.cfg"))
+    rec = open_recording(str(tmp_path / "EV_10_000kHz.cfg"))
+    a, b = truth["stages"][0]["start"] + 0.002, truth["stages"][0]["end"]
+    e = Settings.for_stage(b - a, harmonics=(1, 5, 7))
+    assert (e.T_win, e.T_hop, e.window, e.dc, e.f1_source) == (0.2, 0.02, "rectangular", "fit", "pre_fault")
+    with i18n.language("en"):
+        res, alone = evaluate(rec, Intervals((a, b), (0.1, 0.95)), e), evaluate(rec, Intervals((a, b)), e)
+    st, ires = res.steady_state, res.roles.main("i_res")
+    assert st.f1["f1_used"] == res.pre_fault.f1["f1_used"] and res.pre_fault.f1["plausible"]
+    assert "f1 of the steady-state interval from the pre-fault interval: 50.000 Hz." in res.hints
+    X = st.X[-1, ires.index]
+    assert abs(X[st.ix(1)]) == pytest.approx(abs(truth["currents"]["A"]), rel=0.01)
+    assert abs(X[st.ix(5)]) == pytest.approx(abs(truth["harmonics"][5]), rel=0.01)
+    assert not any(h.startswith(("The DC component", "Saturation scan", "Left out", "f1 in")) for h in res.hints)
+    table = res.table("saturation")
+    assert set(table["channel"]) == {"IF1", "IF2"} and set(table["kind"]) == {"plateau"}
+    assert table["from_s"].min() >= b
+    assert any(h.startswith('f1_source="pre_fault" without a pre-fault interval') for h in alone.hints)
+    with pytest.raises(ValueError, match="keine ganze Periode"):
+        Settings.for_stage(0.015)
+
+
+def test_settings_of_the_saturation_and_of_f1():
+    assert (Settings().exclude_saturation, Settings().f1_source) == (True, "interval")
+    with pytest.raises(ValueError, match="exclude_saturation"):
+        Settings(exclude_saturation="ja")
+    with pytest.raises(ValueError, match="f1_source"):
+        Settings(f1_source="vorfehler")
+

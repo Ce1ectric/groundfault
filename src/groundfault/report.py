@@ -298,6 +298,8 @@ i18n.register({
     "report.title_plausibility": {"en": "Plausibility checks", "de": "Plausibilitätsprüfungen"},
     "report.title_statistics": {"en": "Statistics over the steady-state interval",
                                 "de": "Statistik über den stationären Bereich"},
+    "report.title_saturation": {"en": "Saturated ranges and artefacts of every channel",
+                                "de": "Gesättigte Bereiche und Artefakte aller Kanäle"},
     "report.title_steady_state_segments": {"en": "States in the steady-state interval (undisturbed and disturbed)",
                                            "de": "Zustände im stationären Bereich (ungestört und gestört)"},
     "report.title_harmonics": {"en": "Harmonics in the max window", "de": "Harmonische im Max-Fenster"},
@@ -3349,7 +3351,7 @@ _TABLE_TITLES = ("voltages", "residual_current", "split_50hz", "epr", "shield_cu
                  "voltage_post_fault", "station_metrics", "station_voltages", "station_currents",
                  "station_currents_frequency", "station_extrapolation", "transformer_power", "transformer_node",
                  "transformer_power_change", "transformer_impedance", "transformer_divider", "transformer_summary",
-                 "steady_state_segments")
+                 "steady_state_segments", "saturation")
 
 
 def table_title(name: str, names: Iterable[str] = ()) -> str:

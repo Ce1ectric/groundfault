@@ -82,7 +82,8 @@ from .i18n import tr
 
 __all__ = ["fault_times", "settled_from", "frequency_selective", "MAX_PROBE", "METHODS", "T_TRANSIENT_S",
            "T_WINDOW_SEQUENCE_S", "UNCERTAIN_PCT", "T_TRANSIENT_MAX_S", "T_EDGE_S", "DF_SIDES_MAX_HZ",
-           "DF_FAULT_CURRENT_HZ", "F_SIGMA_MAX_HZ", "FREQUENCY_ORDERS", "T_NULL_TEST_MAX_S", "NULL_TEST_POSITIONS"]
+           "DF_FAULT_CURRENT_HZ", "F_SIGMA_MAX_HZ", "FREQUENCY_ORDERS", "T_NULL_TEST_MAX_S", "NULL_TEST_POSITIONS",
+           "TRANSIT_ANGLE_DEG"]
 
 i18n.register({
     # ---- labels of the methods (METHODS)
@@ -228,6 +229,21 @@ i18n.register({
               "determinable.",
         "de": "Station: nur ein Überlagerungsverfahren verfügbar ({method}) – keine gegenseitige Kontrolle, Streuung "
               "nicht bestimmbar."},
+    "station.transit": {
+        "en": "Station {probe}: the angle of U/I_F at {f:.0f} Hz ({angle:.0f}°) differs by {delta:.0f}° from the value "
+              "extrapolated from the harmonics ({expected:.0f}°, orders {orders}). Possible causes: a current through "
+              "the earthing system that the fault current does not contain – such as the capacitive earth-fault "
+              "current of the cables behind the station, which returns through their shields – or a reduction factor "
+              "that changes strongly with the frequency. The ratio at {f:.0f} Hz then does not describe the fault. The "
+              "shield currents of all cables of the station (role i_shield) tell both apart: their shares per order "
+              "are in the table station_currents_frequency.",
+        "de": "Station {probe}: Der Winkel von U/I_F bei {f:.0f} Hz ({angle:.0f}°) weicht um {delta:.0f}° von dem aus "
+              "den Oberschwingungen extrapolierten Wert ab ({expected:.0f}°, Ordnungen {orders}). Mögliche Ursachen: "
+              "ein Strom über die Erdungsanlage, den der Fehlerstrom nicht enthält – etwa der kapazitive "
+              "Erdschlussstrom der Kabel hinter der Station, der über ihre Schirme zurückfließt –, oder ein "
+              "Reduktionsfaktor, der sich stark mit der Frequenz ändert. Das Verhältnis bei {f:.0f} Hz beschreibt den "
+              "Fehler dann nicht. Die Schirmströme aller Kabel der Station (Rolle i_shield) trennen beides: Ihre "
+              "Anteile je Ordnung stehen in der Tabelle station_currents_frequency."},
 })
 
 
@@ -287,6 +303,10 @@ zero when neither the methods nor the measurement-uncertainty margin m_I give an
 MAX_PROBE = "max(UE)"
 """Channel name of the rows with the highest earth potential rise of all probes (probe maximum) – a code, not a
 message."""
+TRANSIT_ANGLE_DEG = 30.0
+"""Diagnostic limit: deviation in degrees of the angle of U/I_F at the fundamental from the value extrapolated from
+the harmonics above which a hint names a current through the earthing system that the fault current does not
+contain."""
 #: Former name of :data:`UNCERTAIN_PCT` (deprecated alias).
 SPREAD_WARNING_PCT = UNCERTAIN_PCT
 
@@ -1251,3 +1271,36 @@ def frequency_selective(res, rec, shift=None, orders: Optional[Sequence[int]] = 
     elif len(superposition) == 1:
         only = [METHODS[k].split(" (")[0] for k in results if k not in ("direct", "fault")][0]
         res.hints.append(tr("station.single_method", method=only))
+    transit = _transit(df) if not df.empty else None
+    if transit:
+        res.hints.append(tr("station.transit", f=f_steady, **transit))
+
+
+def _transit(df: pd.DataFrame) -> Optional[dict]:
+    """The probe of the earth potential rise whose U/I_F at the fundamental differs most in angle from the value that
+    the harmonics give for it, if by more than [`TRANSIT_ANGLE_DEG`][groundfault.station.TRANSIT_ANGLE_DEG].
+
+    The value of the harmonics: U/I_F linear in the order (exact for r·(R + j·m·X) with a constant reduction factor),
+    fitted to the reliable orders 2 to 13 – at least two – and extrapolated to the order 1. Fault-related component
+    where available, otherwise the direct quotient.
+    """
+    method = "fault" if "Z_fault_Ohm" in df else "direct"
+    worst = None
+    for probe, g in df[df["role"] == "u_e"].groupby("channel", sort=False):
+        z = (g["Z_%s_Ohm" % method] * np.exp(1j * np.radians(g["Z_%s_angle_deg" % method]))).to_numpy()
+        m = g["order"].to_numpy(int)
+        ok = np.isfinite(z) & (m > 1) & (m <= 13)
+        if "uncertain" in g:
+            ok &= ~g["uncertain"].fillna(True).to_numpy(bool)
+        first = np.flatnonzero((m == 1) & np.isfinite(z))
+        if ok.sum() < 2 or not len(first):
+            continue
+        a, b = np.linalg.lstsq(np.c_[np.ones(ok.sum()), m[ok]], z[ok], rcond=None)[0]
+        z1, expected = complex(z[first[0]]), complex(a + b)
+        if abs(expected) == 0.0:
+            continue
+        delta = float(np.degrees(np.angle(z1 / expected)))
+        if abs(delta) > TRANSIT_ANGLE_DEG and (worst is None or abs(delta) > abs(worst["delta"])):
+            worst = dict(probe=probe, angle=float(np.degrees(np.angle(z1))), delta=delta,
+                         expected=float(np.degrees(np.angle(expected))), orders=", ".join(str(x) for x in m[ok]))
+    return worst

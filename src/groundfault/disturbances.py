@@ -226,6 +226,16 @@ i18n.register({
         "de": "Der Fehlerzustand ist bis {t} s nicht eingeschwungen (Änderung von {quantities}: noch {drift} A je "
               "{block} s; Toleranz {tol:.2f} A) – durchsucht ab dem eingeschwungenen Effektivwert; Beginn des "
               "stationären Bereichs im Verlauf prüfen."},
+    "disturbances.summary_saturation": {
+        "en": "Saturation of {channel} until {t} s (plateaus or the offset of the sensor after them, table saturation "
+              "of the evaluation) – the scan starts after it.",
+        "de": "Sättigung von {channel} bis {t} s (Plateaus oder der Versatz des Sensors danach, Tabelle saturation der "
+              "Auswertung) – die Suche beginnt danach."},
+    "disturbances.summary_saturation_kept": {
+        "en": "Saturation of {channel} until {t} s reaches too far into the fault to be avoided – the evaluation leaves "
+              "the windows with saturated samples out of the reference (Settings.exclude_saturation).",
+        "de": "Sättigung von {channel} bis {t} s reicht zu weit in den Fehler, um sie zu umgehen – die Auswertung lässt "
+              "die Fenster mit gesättigten Abtastwerten aus der Referenz (Settings.exclude_saturation)."},
     "disturbances.q_iw": {"en": "Iw", "de": "Iw"},
     "disturbances.q_iv": {"en": "Iv", "de": "Iv"},
     "disturbances.q_ih1": {"en": "|I_H1|", "de": "|I_H1|"},
@@ -406,6 +416,10 @@ class Disturbances:
             key = "disturbances.summary_settled" if st.get("settled") else "disturbances.summary_not_settled"
             lines.append(tr(key, t=_seconds(st.get("t_s")), quantities=q or "–", drift=drift or "–",
                             block=_seconds(st.get("block_s")), tol=float(st.get("tol_A", float("nan")))))
+        sat = m.get("saturation") or {}
+        if sat:
+            lines.append(tr("disturbances.summary_saturation" if sat["shifted"] else "disturbances.summary_saturation_kept",
+                            channel=sat["channel"], t=_seconds(sat["until_s"])))
         if m.get("estimated"):
             lines.append(tr("disturbances.summary_estimated", phase=m.get("faulted_phase", "–")))
         lines += self.notes()
@@ -874,7 +888,9 @@ def scan(rec, roles=None, settings=None, *, threshold: Optional[float] = None) -
     The fault is found from the RMS trend of the fault current
     ([`groundfault.station.fault_times`][groundfault.station.fault_times]); the scan starts 0.1 s after the fault
     current has settled ([`groundfault.station.settled_from`][groundfault.station.settled_from]) and ends 0.1 s
-    before the clearance. A transformer recording without a fault-current channel is scanned with the fault current
+    before the clearance – or after a saturation of the fault-current channel that begins before and reaches into
+    it, plateaus or the offset of the sensor after them ([`groundfault.saturation.scan`][groundfault.saturation.scan]).
+    A transformer recording without a fault-current channel is scanned with the fault current
     estimated from the negative-sequence current of the transformer
     ([`groundfault.transformer`][groundfault.transformer]): the fault from the zero-sequence voltage
     ([`fault_times`][groundfault.transformer.fault_times]), the reference of the estimate before (else after) the
@@ -896,8 +912,9 @@ def scan(rec, roles=None, settings=None, *, threshold: Optional[float] = None) -
     Returns
     -------
     Disturbances
-        ``meta`` holds the fault inception and clearance (``t_fault_inception_s``, ``t_fault_clearance_s``) and the
-        scanned range (``t_from_s``, ``t_to_s``);
+        ``meta`` holds the fault inception and clearance (``t_fault_inception_s``, ``t_fault_clearance_s``), the
+        scanned range (``t_from_s``, ``t_to_s``) and ``saturation`` – the saturated range of the fault-current
+        channel after the inception that the scan waits for (``channel``, ``until_s``, ``shifted``; ``{}`` without);
         [`suggestion`][groundfault.disturbances.Disturbances.suggestion] gives the proposal for the steady-state
         interval and [`text`][groundfault.disturbances.Disturbances.text] a summary.
 
@@ -924,6 +941,8 @@ def scan(rec, roles=None, settings=None, *, threshold: Optional[float] = None) -
     t_to = (t_off - 0.1) if t_off is not None else rec.duration_s
     if t_to - t_from < 2 * e.T_win:
         raise ValueError(tr("disturbances.no_fault"))
+    saturation = _saturated_start(rec, roles, ires, t_on, t_from, t_to, e)
+    t_from = saturation.get("t_from_s", t_from)
     bl = condition_blocks(load_blocks(rec, {"steady_state": (t_from, t_to)}, None), rec, e)
     st = _analyse("steady_state", *bl["steady_state"], rec, roles, e)
     I1, U0, rms, coil = window_phasors(st, roles)
@@ -954,8 +973,29 @@ def scan(rec, roles=None, settings=None, *, threshold: Optional[float] = None) -
                None if coil is None else coil[sl], threshold=thr_share, T_win=e.T_win)
     d.meta.update(t_fault_inception_s=t_on, t_fault_clearance_s=t_off,
                   t_from_s=float(st.t_mid[k0] - e.T_win / 2.0) if k0 else float(t_from), t_to_s=float(t_to),
-                  settling=settling)
+                  settling=settling, saturation=saturation)
     return d
+
+
+def _saturated_start(rec, roles, ires, t_on: Optional[float], t_from: float, t_to: float, e) -> dict:
+    """Saturated ranges of the fault-current channel – plateaus, a saturated core, jumps and the offset of a sensor
+    after its saturation ([`groundfault.saturation.scan`][groundfault.saturation.scan] with the sensor models of the
+    corrections file) – that begin before the scan and reach into it: the scan starts 0.1 s after the last of them,
+    unless less than two windows would remain. Returns ``{}`` or ``channel``, ``until_s``, ``shifted`` and, if
+    shifted, ``t_from_s``."""
+    from .evaluation import Intervals, _saturation_scan
+    rest = (max(0.0, t_on - 10.0), t_on - 0.1) if t_on is not None and t_on > 0.3 else None
+    table = _saturation_scan(rec, roles, Intervals((t_from, t_to), rest), e)
+    if table is None or table.empty:
+        return {}
+    start = t_from
+    for r in table[(table["channel"] == ires.short) & (table["kind"] != "dc")].itertuples():   # sorted by from_s
+        if r.from_s <= start < r.to_s + 0.1:
+            start = r.to_s + 0.1
+    if start == t_from:
+        return {}
+    out = dict(channel=ires.short, until_s=float(start - 0.1), shifted=t_to - start >= 2 * e.T_win)
+    return dict(out, t_from_s=float(start)) if out["shifted"] else out
 
 
 def _scan_transformer(rec, roles, e, threshold: Optional[float]) -> Disturbances:

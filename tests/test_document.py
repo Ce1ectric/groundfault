@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from groundfault import demo, document, equivalent_source, evaluation, formulas, i18n, pq, report
+from groundfault import corrections, demo, document, equivalent_source, evaluation, formulas, i18n, pq, report
 
 docx = pytest.importorskip("docx")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -401,6 +401,48 @@ def test_report_with_a_short_stage_and_another_sampling_rate(tmp_path, monkeypat
     assert "Grundfrequenz aus der Leiter-Leiter-Spannung (%s Hz" % _n(results["lang"].measurement["f1_hz"], 5) in text
     assert re.search(r"kurz [+−]\d+ A mit dem Abklingen", text)                 # what the figure does not show
     assert drawn == {"lang": True, "kurz": "fit"}
+
+
+def test_sensors_and_saturated_ranges_in_the_report(tmp_path):
+    """The corrections file states type and range of the clamp of the fault current; a decaying DC component drives
+    it to the top of its range after the inception: the report lists the sensor, the saturated range and what the
+    evaluation did with it."""
+    import groundfault as gf
+    folder = tmp_path / "2026-03-01_Saettigung"
+    raw = folder / "1_Rohdaten" / "UW"
+    raw.mkdir(parents=True)
+    source = str(tmp_path / "dc.cfg")
+    demo.make_substation_recording(source, 0.0, duration=8.0, active_step=None, dc_offset=(150.0, 0.3))
+    cfg = str(raw / "UW_0_10_000kHz.cfg")
+    with gf.open_recording(source) as q:
+        x = q.read(0, q.n)
+        main = gf.detect_roles(q.channel_names, q.units).main("i_res")
+        limit = 1.5 * np.nanmax(np.abs(x[int(4.5 * q.fs):int(5.5 * q.fs), main.index]))
+        gf.write_comtrade(cfg, {nm: (unit, np.clip(x[:, j], -limit, limit) if j == main.index else x[:, j])
+                                for j, (nm, unit) in enumerate(zip(q.channel_names, q.units))}, q.fs, t_start=q.t_start)
+    path = corrections.path_for(str(folder), layout="de")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8-sig") as f:
+        f.write(";".join(corrections.HEADERS["de"]) + "\n*;%s;;;;;Rogowski;170;-2.2+5.5j -2.2-5.5j;\n" % main.short)
+    rec, roles, _ = corrections.open_corrected(cfg)
+    res = gf.evaluate(rec, gf.Intervals((2.1, 5.8), (0.2, 1.8), (7.0, 7.8)), roles=roles)
+    assert res.result_set["meta"]["sensors"] == {main.short: dict(sensor="Rogowski", kind="rogowski", range=170.0,
+                                                                  poles=[[-2.2, 5.5], [-2.2, -5.5]])}
+    out = folder / "2_Auswertung" / "UW"
+    out.mkdir(parents=True)
+    results = {"UW": gf.load_result(res.save_json(str(out / "UW_ergebnis.json")), "UW")}
+    doc = tmp_path / "saturation.docx"
+    document.campaign_report(results, str(doc), measurements=[dict(name="UW", measurement="UW", Z=0.0,
+                                                                   location="UW Nord")],
+                             campaign_folder=str(folder), bootstrap=0)
+    assert _table_with(doc, "Aufzeichnungen") == [["Aufzeichnungen", "Kanal", "Sensor", "Messbereich (Scheitelwert)",
+                                                    "Pole in 1/s"], ["UW", main.short, "Rogowski", "170",
+                                                                     "−2,2+5,5j, −2,2−5,5j"]]
+    table = _table_with(doc, "Aufzeichnung")
+    assert table[0] == ["Aufzeichnung", "Kanal", "Art", "Zeit in s", "Berücksichtigung"]
+    assert [r[:3] for r in table[1:]] == [["UW", main.short, "Plateau"]]
+    assert table[1][4] == "1 von 18 Fenstern nicht in der Referenz" and table[1][3].startswith("2,000–2,2")
+    assert "Die Suche in jedem Kanal über die ganze Aufzeichnung fand gesättigte Bereiche" in _text(doc)
 
 
 def test_range_of_the_rms_trend():

@@ -3,6 +3,7 @@
 English."""
 import math
 import re
+import warnings
 
 import numpy as np
 import pytest
@@ -119,6 +120,18 @@ def test_f1_implausible_without_fundamental():
     with pytest.warns(UserWarning):
         e = dsp.estimate_f1(x, fs)
     assert not e["plausible"]
+
+
+def test_f1_of_a_short_clean_section_is_plausible():
+    """In 0.8 s the main lobe of the window (±2.5 Hz) would fill the search band of ±3 Hz: the prominence is taken
+    beside it, so a clean fundamental is no weak peak."""
+    fs = 10000.0
+    t = np.arange(0, 0.8, 1 / fs)
+    x = 16000 * np.sin(2 * np.pi * 50.01 * t) + np.random.default_rng(1).normal(0, 3, t.size)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        e = dsp.estimate_f1(x, fs)
+    assert e["plausible"] and e["prominence"] > 100 and e["f1"] == pytest.approx(50.01, abs=2e-3)
 
 
 def test_f1_notes_in_german_and_english():

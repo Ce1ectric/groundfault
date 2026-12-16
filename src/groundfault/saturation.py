@@ -25,8 +25,28 @@ The module takes these effects back, in this order:
 
 The result states what was measured and what was reconstructed: the free samples keep their measured values, the gaps
 are marked, and the spread over the fits that each leave out one flank of the current (jackknife) gives the uncertainty
-of every later result. The reconstruction needs free segments: a current so large that the sensor shows no flank, or a
-fault without any linear reference, cannot be reconstructed.
+of every later result. The reconstruction needs free segments: a current so large that the sensor shows no flank cannot
+be reconstructed.
+
+**Every kind of sensor.** The steps are the same for every channel – find the saturation, describe the sensor,
+reconstruct from the best evidence available, mark what was reconstructed –, only the model of the sensor changes. Each
+model records a current, inverts a recording and marks its saturated samples
+([`sensor_model`][groundfault.saturation.sensor_model] builds it from the type and the range of the sensor):
+
+* [`SensorModel`][groundfault.saturation.SensorModel] with poles – a Rogowski coil with its integrator. It keeps its
+  state (``memory``): after a saturation every free segment has an unknown offset.
+* [`SensorModel`][groundfault.saturation.SensorModel] without poles – the input range of the recorder, a divider, a
+  probe, a Hall clamp: clipping without memory. The free samples are valid as recorded; the slowly drifting offset of a
+  Hall clamp is taken out linearly between the rest before the fault and the range ``zero`` after it.
+* [`CoreSensor`][groundfault.saturation.CoreSensor] – an iron-core clamp or a current transformer, whose core
+  saturates once its flux reaches the knee, earlier with a DC component or remanence. The samples up to the knee in
+  every half period are valid, the rest is a gap ([`fit_core`][groundfault.saturation.fit_core] reads knee and
+  remanence off a recording).
+
+Without a reference ``reconstruct(…, reference=None)`` fits a model of the current itself – harmonics and a decaying DC
+component per stage of the fault – to the free segments. [`scan`][groundfault.saturation.scan] lists the saturated
+ranges of every channel of a recording, [`evidence`][groundfault.saturation.evidence] compares the methods that apply
+(a second sensor, Kirchhoff's current law, a reference, the model of the current) stage by stage.
 
 Where the current of a stage is compared with its reference afterwards (e.g. the earth potential rise per ampere), the
 comparison is not independent in the gaps. [`Reconstruction.segments`][groundfault.saturation.Reconstruction] holds the
@@ -47,7 +67,8 @@ Examples
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -56,7 +77,20 @@ import pandas as pd
 from . import i18n
 from .i18n import tr
 
-__all__ = ["SensorModel", "fit_sensor", "find_limits", "saturated", "Reconstruction", "reconstruct"]
+__all__ = ["SensorModel", "CoreSensor", "sensor_model", "sensor_kind", "fit_sensor", "fit_core", "find_limits",
+           "saturated", "scan", "Reconstruction", "reconstruct", "evidence", "SENSOR_KINDS", "SCAN_COLUMNS"]
+
+SENSOR_KINDS = ("rogowski", "core", "hall", "divider", "probe")
+"""Types of sensors: Rogowski coil with integrator, iron-core clamp or current transformer, Hall clamp, voltage divider,
+probe (see [`sensor_model`][groundfault.saturation.sensor_model])."""
+_KIND_ALIASES = {"rogowskispule": "rogowski", "integrator": "rogowski", "ct": "core", "clamp": "core",
+                 "wandler": "core", "stromwandler": "core", "eisenkern": "core", "stromzange": "core", "zange": "core",
+                 "hallwandler": "hall", "hallzange": "hall", "teiler": "divider", "spannungsteiler": "divider",
+                 "tastkopf": "probe", "sonde": "probe"}
+SCAN_COLUMNS = ("channel", "kind", "from_s", "to_s", "duration_ms", "value", "note")
+"""Columns of [`scan`][groundfault.saturation.scan]."""
+_EVIDENCE_COLUMNS = ("stage", "order", "method", "basis", "magnitude", "angle_deg", "error", "reconstructed_pct",
+                     "deviation_pct", "best")
 
 i18n.register({
     "saturation.poles": {
@@ -99,12 +133,70 @@ i18n.register({
               "current with a first-order transfer function, or the free segments do not determine it.",
         "de": "Die Zeitkonstante der Bezugsgröße liegt an ihrer Grenze ({ms:.3g} ms) – die Bezugsgröße folgt dem Strom "
               "nicht mit einer Übertragungsfunktion erster Ordnung, oder die freien Abschnitte bestimmen sie nicht."},
+    "saturation.large_gap_model": {
+        "en": "Between {start:.4f} s and {stop:.4f} s no sensor is free for {ms:.1f} ms – the waveform there follows "
+              "the model of the current alone.",
+        "de": "Zwischen {start:.4f} s und {stop:.4f} s ist {ms:.1f} ms lang kein Sensor frei – der Verlauf folgt dort "
+              "allein dem Modell des Stroms."},
+    "saturation.decay_at_bound": {
+        "en": "The time constant of the DC component lies at its bound ({ms:.3g} ms) – widen time_constant_ms, or the "
+              "free segments do not determine it.",
+        "de": "Die Zeitkonstante des Gleichanteils liegt an ihrer Grenze ({ms:.3g} ms) – time_constant_ms erweitern, "
+              "oder die freien Abschnitte bestimmen sie nicht."},
+    "saturation.gap_not_filled": {
+        "en": "{count} gaps longer than max_gap_ms = {ms:g} ms not filled (the longest {longest:.1f} ms): the current "
+              "there is unknown.",
+        "de": "{count} Lücken länger als max_gap_ms = {ms:g} ms nicht gefüllt (die längste {longest:.1f} ms): Der "
+              "Strom ist dort unbekannt."},
+    "saturation.no_reference": {
+        "en": "A reconstruction with the model of the current has no reference and no transfer function.",
+        "de": "Eine Rekonstruktion mit dem Modell des Stroms hat keine Bezugsgröße und keine Übertragungsfunktion."},
+    "saturation.knee": {
+        "en": "The knee of a core must be a positive flux in A·s: {knee}",
+        "de": "Das Knie eines Kerns muss ein positiver Fluss in A·s sein: {knee}"},
+    "saturation.kind": {
+        "en": "Unknown type of sensor {kind!r} – allowed: {allowed}",
+        "de": "Unbekannter Sensortyp {kind!r} – zulässig: {allowed}"},
+    "saturation.core_range": {
+        "en": "A core needs its range (peak value of the largest sinusoidal current without saturation).",
+        "de": "Ein Kern braucht seinen Messbereich (Scheitelwert des größten sinusförmigen Stroms ohne Sättigung)."},
+    "saturation.no_core": {
+        "en": "The recording shows no saturation of a core (no collapse of the secondary current).",
+        "de": "Die Aufzeichnung zeigt keine Sättigung eines Kerns (kein Zusammenbruch des Sekundärstroms)."},
+    "saturation.note_offset": {
+        "en": "offset of the sensor after the saturation, decays to {share:.0f} % of the limit",
+        "de": "Versatz des Sensors nach der Sättigung, klingt auf {share:.0f} % der Grenze ab"},
+    "saturation.note_offset_unknown": {
+        "en": "offset of the sensor after the saturation or a DC component of the current – a second sensor or the type "
+              "of the sensor tells them apart",
+        "de": "Versatz des Sensors nach der Sättigung oder Gleichanteil des Stroms – ein zweiter Sensor oder der "
+              "Sensortyp unterscheidet sie"},
+    "saturation.note_group_offset": {
+        "en": "offset after the saturation that {others} do not show",
+        "de": "Versatz nach der Sättigung, den {others} nicht zeigen"},
+    "saturation.note_plateau": {
+        "en": "{count} plateaus at the limit",
+        "de": "{count} Plateaus an der Grenze"},
+    "saturation.note_dc": {
+        "en": "DC component that {others} do not show",
+        "de": "Gleichanteil, den {others} nicht zeigen"},
+    "saturation.note_core": {
+        "en": "secondary current collapses at a flux of {flux:.3g} A·s",
+        "de": "Sekundärstrom bricht bei einem Fluss von {flux:.3g} A·s zusammen"},
+    "saturation.note_jump": {
+        "en": "step of {pct:.0f} % of the amplitude in one sample, no other channel changes",
+        "de": "Sprung um {pct:.0f} % der Amplitude in einem Abtastwert, kein anderer Kanal ändert sich"},
 })
 i18n.register_labels(columns={
     "sensor": "Sensor", "duration_ms": "Dauer_ms", "offset_A": "Versatz_A", "anchored": "Versatz_bekannt",
     "n_samples": "Abtastwerte",
     "deviation_without_A": "Abweichung_ohne_Abschnitt_A", "offset_without_A": "Versatzaenderung_ohne_Abschnitt_A",
-    "adjustment_start_A": "Anpassung_Beginn_A", "adjustment_end_A": "Anpassung_Ende_A", "peak_A": "Scheitel_A"})
+    "adjustment_start_A": "Anpassung_Beginn_A", "adjustment_end_A": "Anpassung_Ende_A", "peak_A": "Scheitel_A",
+    "filled": "gefuellt", "kind": "Art", "value": "Wert", "note": "Hinweis", "method": "Methode", "basis": "Grundlage",
+    "best": "beste", "reconstructed_pct": "rekonstruiert_proz"},
+    values={"kind": {"plateau": "Plateau", "offset": "Versatz", "dc": "Gleichanteil", "core": "Kern",
+                     "jump": "Sprung"},
+            "basis": {"measured": "gemessen", "reference": "Bezugsgroesse", "model": "Strommodell"}})
 
 
 # ---------------------------------------------------------------- sensor
@@ -178,6 +270,12 @@ class SensorModel:
         return complex(g) if np.ndim(f) == 0 else g
 
     @property
+    def memory(self) -> bool:
+        """True with a high-pass: the integrator keeps its state, and a saturation leaves an unknown offset behind.
+        Without poles the model clips without memory (the input range of a recorder, a divider, a Hall clamp)."""
+        return bool(self.poles)
+
+    @property
     def cutoff_hz(self) -> float:
         """Highest frequency at which the gain is 1/√2 (the lower cut-off frequency) in Hz; 0 without poles."""
         if not self.poles:
@@ -219,6 +317,35 @@ class SensorModel:
         y = np.asarray(recorded, float)
         return y if self.coupling is None else y - self.coupling * _cumulative(y, fs)
 
+    def with_limits(self, recorded, fs: float, name: str = "–") -> "SensorModel":
+        """The model with its limits – read off the plateaus of a recording
+        ([`find_limits`][groundfault.saturation.find_limits]) unless given.
+
+        Raises
+        ------
+        ValueError
+            If the recording shows no plateau on both sides.
+        """
+        if self.limits is not None:
+            return self
+        found = find_limits(self.at_limiter(recorded, fs), fs)
+        if found is None:
+            raise ValueError(tr("saturation.no_limits", name=name))
+        return replace(self, limits=found)
+
+    def saturation(self, recorded, fs: float, tolerance: float = 0.05, before_ms: float = 0.2,
+                   after_ms: float = 0.2) -> np.ndarray:
+        """Saturated samples of a recording: at the limits in front of the AC coupling, widened by the margins (see
+        [`saturated`][groundfault.saturation.saturated]). The recording starts with the sensor at rest.
+
+        Raises
+        ------
+        ValueError
+            Without limits, if the recording shows no plateau.
+        """
+        inner = self.at_limiter(recorded, fs)
+        return saturated(inner, fs, self.with_limits(recorded, fs).limits, tolerance, before_ms, after_ms)
+
     def record(self, current, fs: float, limits: bool = True) -> np.ndarray:
         """What the channel shows for a given current – for tests and demos.
 
@@ -254,7 +381,8 @@ class SensorModel:
 
     def to_dict(self) -> Dict[str, Any]:
         """JSON form."""
-        return dict(poles=[[p.real, p.imag] for p in self.poles], limits=list(self.limits) if self.limits else None,
+        return dict(kind="rogowski" if self.poles else "range",
+                    poles=[[p.real, p.imag] for p in self.poles], limits=list(self.limits) if self.limits else None,
                     coupling=self.coupling,
                     residual_A=None if not math.isfinite(self.residual) else float(self.residual),
                     cutoff_hz=self.cutoff_hz)
@@ -357,13 +485,214 @@ def fit_sensor(t, recorded, order: Optional[int] = None, limits: Optional[Tuple[
     return SensorModel(tuple(_poles_from(fits[m][0].x, m)), limits, residual=fits[m][1])
 
 
+@dataclass(frozen=True)
+class CoreSensor:
+    """Iron-core clamp or current transformer – a core that saturates with its flux.
+
+    The flux of the core is the integral of the voltage across the secondary loop, i.e. of the secondary current times
+    the resistance of the loop. Referred to the primary current it is λ(t) = λ_0 + ∫ i_2 dt in A·s. Below the knee the
+    secondary current follows the primary current (DC components too); at |λ| = knee the magnetising branch takes the
+    current and the secondary current collapses until the primary current reverses – the ideal saturation, the first
+    approximation of the models of current transformers in protection studies. A DC component or remanence shifts the
+    flux and saturates the core earlier. The samples up to the knee in every half period are valid, the rest is a gap;
+    the valid samples carry no offset (no memory).
+
+    Attributes
+    ----------
+    knee_As : float
+        Knee of the flux in A·s, referred to the primary current. A sinusoid of the peak value Î at f1 reaches
+        Î/(2π·f1): a core rated for Î without saturation has at least this knee (``sensor_model("core", Î)``).
+    remanence_As : float
+        Flux at the start of the recording in A·s.
+    residual : float
+        Spread of the flux levels of the saturations in A·s (of [`fit_core`][groundfault.saturation.fit_core]).
+
+    Raises
+    ------
+    ValueError
+        For a knee that is not positive.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> core = sensor_model("core", 1000.0)                 # 1 kA peak at 50 Hz without saturation
+    >>> t = np.arange(0, 0.2, 1e-4)
+    >>> i = 1414.0 * (np.exp(-t / 0.03) - np.cos(2 * np.pi * 50 * t))      # fully offset fault current
+    >>> y = core.record(i, 1e4)
+    >>> valid = ~core.saturation(y, 1e4)
+    >>> bool(np.allclose(y[valid], i[valid])), round(float(valid.mean()), 2)
+    (True, 0.51)
+    """
+    knee_As: float
+    remanence_As: float = 0.0
+    residual: float = float("nan")
+    memory = False
+    """A saturated core leaves no offset in the valid samples."""
+
+    def __post_init__(self):
+        if not (math.isfinite(float(self.knee_As)) and float(self.knee_As) > 0):
+            raise ValueError(tr("saturation.knee", knee=self.knee_As))
+        object.__setattr__(self, "knee_As", float(self.knee_As))
+        object.__setattr__(self, "remanence_As", float(self.remanence_As))
+
+    def gain(self, f) -> Union[complex, np.ndarray]:
+        """Gain below the knee: 1 at every frequency."""
+        return complex(1.0) if np.ndim(f) == 0 else np.ones(np.shape(f), complex)
+
+    def flux(self, recorded, fs: float) -> np.ndarray:
+        """Flux λ in A·s from the recorded secondary current (from rest, zero offset removed)."""
+        return self.remanence_As + np.cumsum(np.asarray(recorded, float)) / fs
+
+    def invert(self, recorded, fs: float) -> np.ndarray:
+        """The current behind the valid samples: the recording itself."""
+        return np.array(recorded, float)
+
+    def saturation(self, recorded, fs: float, tolerance: float = 0.05, before_ms: float = 0.2,
+                   after_ms: float = 0.2) -> np.ndarray:
+        """Samples with a flux within ``tolerance`` of the knee, widened by the margins in ms."""
+        hit = np.abs(self.flux(recorded, fs)) >= self.knee_As * (1 - tolerance)
+        return _widen(hit, fs, before_ms, after_ms)
+
+    def record(self, current, fs: float, limits: bool = True) -> np.ndarray:
+        """What the channel shows for a given current – for tests and demos (``limits=False``: the current)."""
+        x = np.asarray(current, float)
+        if not limits:
+            return x.copy()
+        y, lam, knee = np.empty(len(x)), self.remanence_As, self.knee_As
+        for k, v in enumerate(x):
+            new = min(knee, max(-knee, lam + v / fs))
+            y[k], lam = (new - lam) * fs, new
+        return y
+
+    def to_dict(self) -> Dict[str, Any]:
+        """JSON form."""
+        return dict(kind="core", knee_As=self.knee_As, remanence_As=self.remanence_As,
+                    residual_As=None if not math.isfinite(self.residual) else float(self.residual))
+
+
+def sensor_model(kind: str, peak: Optional[float], *, poles: Sequence[complex] = (), coupling: Optional[float] = None,
+                 f1: float = 50.0, remanence_As: float = 0.0) -> Union[SensorModel, CoreSensor]:
+    """Sensor model from the type and the range of a sensor (columns of the corrections file).
+
+    Parameters
+    ----------
+    kind : str
+        One of [`SENSOR_KINDS`][groundfault.saturation.SENSOR_KINDS] (German names such as ``Wandler``,
+        ``Eisenkern``, ``Hallwandler``, ``Teiler``, ``Tastkopf`` too): ``"rogowski"`` – high-pass with ``poles`` and
+        limits; ``"core"`` – [`CoreSensor`][groundfault.saturation.CoreSensor]; ``"hall"``, ``"divider"``, ``"probe"``
+        – clipping without memory.
+    peak : float or None
+        Range: the largest instantaneous value the sensor transfers, in the unit of the channel (for a rating in RMS
+        values of a sinusoid times √2). For a core the peak value of the largest sinusoidal current at ``f1`` without
+        saturation: knee = peak/(2π·f1). None: limits unknown (found from the plateaus).
+    poles, coupling
+        High-pass of a Rogowski coil (see [`SensorModel`][groundfault.saturation.SensorModel]).
+    f1 : float, optional
+        Frequency of the rating of a core in Hz.
+    remanence_As : float, optional
+        Remanence of a core in A·s.
+
+    Returns
+    -------
+    SensorModel or CoreSensor
+
+    Raises
+    ------
+    ValueError
+        For an unknown type, or a core without a range.
+    """
+    k = sensor_kind(kind)
+    if k == "core":
+        if not peak:
+            raise ValueError(tr("saturation.core_range"))
+        return CoreSensor(float(peak) / (2 * math.pi * f1), remanence_As)
+    limits = (-float(peak), float(peak)) if peak else None
+    return SensorModel(tuple(poles), limits, coupling) if k == "rogowski" else SensorModel((), limits)
+
+
+def sensor_kind(name: str) -> str:
+    """One of [`SENSOR_KINDS`][groundfault.saturation.SENSOR_KINDS] for a type of sensor as written in the corrections
+    file (``"Wandler"`` → ``"core"``); ValueError for an unknown one."""
+    k = str(name).strip().lower()
+    k = _KIND_ALIASES.get(k, k)
+    if k not in SENSOR_KINDS:
+        raise ValueError(tr("saturation.kind", kind=name, allowed=", ".join(SENSOR_KINDS)))
+    return k
+
+
+def fit_core(recorded, fs: float, f1: float = 50.0, min_ms: float = 1.0, tolerance: float = 0.05) -> CoreSensor:
+    """Knee and remanence of a core from a recording in which it saturates.
+
+    While the core is saturated the secondary current collapses to almost zero – a *dead stretch*, entered with a step
+    and shorter than half a period – and the flux stands at the knee: λ_rel = ∫ i_2 dt from the start reads knee − λ_0
+    on the positive and −knee − λ_0 on the negative side. With both sides the knee and the remanence follow; with one
+    side the remanence cannot be told from the knee and is taken as zero.
+
+    Parameters
+    ----------
+    recorded : array_like
+        Recorded secondary current, referred to the primary side, starting at rest with its zero offset removed.
+    fs : float
+        Sampling rate in Hz.
+    f1 : float, optional
+        Fundamental frequency in Hz (a dead stretch is shorter than half a period).
+    min_ms : float, optional
+        Shortest dead stretch in ms (a zero crossing of a sinusoid within 5 % lasts 0.3 ms at 50 Hz).
+    tolerance : float, optional
+        Band around zero of a dead stretch, as a share of the amplitude of the channel.
+
+    Returns
+    -------
+    CoreSensor
+
+    Raises
+    ------
+    ValueError
+        If the recording shows no saturation.
+    """
+    y = np.asarray(recorded, float)
+    lam = np.cumsum(y) / fs
+    levels: Dict[int, List[float]] = {1: [], -1: []}
+    for a, b, sign in _dead(y, fs, f1, min_ms, tolerance):
+        levels[sign].append(float(np.median(lam[a:b])))
+    if not levels[1] and not levels[-1]:
+        raise ValueError(tr("saturation.no_core"))
+    up, lo = (float(np.median(v)) if v else None for v in (levels[1], levels[-1]))
+    knee, rem = ((up - lo) / 2, -(up + lo) / 2) if up is not None and lo is not None else (abs(up or lo), 0.0)
+    spread = [x - float(np.median(v)) for v in levels.values() for x in v]
+    return CoreSensor(knee, rem, residual=float(np.sqrt(np.mean(np.square(spread)))))
+
+
+def _dead(y: np.ndarray, fs: float, f1: float, min_ms: float, tolerance: float,
+          every: bool = False) -> List[Tuple[int, int, int]]:
+    """(start, stop, sign) of the ranges in which a secondary current collapses: near zero for ``min_ms`` up to half a
+    period, entered with a step from at least a fifth of the amplitude (not at a zero crossing); ``every``: also the
+    longer ones and those that last to the end."""
+    amp = float(np.quantile(np.abs(y), 0.99)) if len(y) else 0.0
+    if amp <= 0:
+        return []
+    n_min, n_max, k = int(round(min_ms * 1e-3 * fs)), int(round(fs / (2 * f1))), max(1, int(round(3e-4 * fs)))
+    out = []
+    for a, b in _runs(np.abs(y) <= tolerance * amp):
+        if a == 0 or b - a < n_min or not every and (b == len(y) or b - a > n_max):
+            continue
+        before = y[max(0, a - k):a]
+        if np.abs(before).max() >= 0.2 * amp:
+            out.append((a, b, 1 if before[np.argmax(np.abs(before))] > 0 else -1))
+    return out
+
+
 # ---------------------------------------------------------------- clipping
-def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.01) -> Optional[Tuple[float, float]]:
+def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.01,
+                both: bool = True) -> Optional[Tuple[float, float]]:
     """Limits of a channel from its plateaus: the signal stays within ``tolerance`` of its largest (smallest) value for
     at least ``min_ms``.
 
-    A sinusoidal crest is flat as well: 1 % of the peak at 50 Hz lasts 0.9 ms. A plateau therefore only counts if the
-    signal enters it with a kink – the slope before it is at least five times the slope inside.
+    A sinusoidal crest is flat as well: 1 % of the peak at 50 Hz lasts 0.9 ms, longer with a fifth harmonic that
+    flattens the crest of a network voltage. A plateau therefore only counts if the signal enters it with a kink – the
+    slope before it is at least five times the slope inside – and stays flat: the median step between two samples in
+    it is at most 0.1 % of the limit (the noise of a clipped channel; a crest at 50 Hz and 10 kHz changes by about
+    0.2 % per sample).
 
     Parameters
     ----------
@@ -375,33 +704,38 @@ def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.0
         Shortest plateau in ms.
     tolerance : float, optional
         Height of the band below the extreme value, as a share of it.
+    both : bool, optional
+        True (default): both sides must show a plateau. False: one side is enough if it shows at least two – a DC
+        component drives a sensor to one of its limits only –; the other limit is then ±inf.
 
     Returns
     -------
     (float, float) or None
-        Smallest and largest value; None unless both sides show a plateau.
+        Smallest and largest value; None unless both sides (with ``both=False``: one side) show a plateau.
     """
     y = np.asarray(recorded, float)
     n = max(3, int(round(min_ms * 1e-3 * fs)))
-    out = []
-    for sign in (-1.0, 1.0):
-        v = sign * y
-        top = float(np.nanmax(v))
-        if top <= 0:
-            return None
-        runs = [r for r in _runs(v >= top * (1 - tolerance)) if r[1] - r[0] >= n]
-        ok = False
-        for a, b in runs:
-            w = v[max(0, a - n):a + 1]
-            if len(w) < 2:
-                continue
-            before = float(np.max(np.abs(np.diff(w))))
-            inside = float(np.median(np.abs(np.diff(v[a:b])))) if b - a > 2 else 0.0
-            ok |= before > 5 * inside and before > top * tolerance / 2
-        if not ok:
-            return None
-        out.append(sign * top)
-    return out[0], out[1]
+    (lo, n_lo), (hi, n_hi) = _plateaus(y, n, -1.0, tolerance), _plateaus(y, n, 1.0, tolerance)
+    if n_lo and n_hi:
+        return lo, hi
+    if both or max(n_lo, n_hi) < 2:
+        return None
+    return (lo if n_lo else -np.inf), (hi if n_hi else np.inf)
+
+
+def _plateaus(y: np.ndarray, n: int, sign: float, tolerance: float) -> Tuple[float, int]:
+    """Largest (``sign`` = 1) or smallest value (−1) of ``y`` and the number of plateaus at it."""
+    v = sign * y
+    top = float(np.nanmax(v))
+    count = 0
+    for a, b in _runs(v >= top * (1 - tolerance)) if top > 0 else ():
+        w = v[max(0, a - n):a + 1]
+        if b - a < n or len(w) < 2:
+            continue
+        before = float(np.max(np.abs(np.diff(w))))
+        inside = float(np.median(np.abs(np.diff(v[a:b])))) if b - a > 2 else 0.0
+        count += before > 5 * inside and before > top * tolerance / 2 and inside <= 1e-3 * top
+    return sign * top, int(count)
 
 
 def saturated(recorded, fs: float, limits: Tuple[float, float], tolerance: float = 0.05, before_ms: float = 0.2,
@@ -429,8 +763,12 @@ def saturated(recorded, fs: float, limits: Tuple[float, float], tolerance: float
     """
     y = np.asarray(recorded, float)
     lo, hi = limits
-    hit = (y >= hi * (1 - tolerance)) | (y <= lo * (1 - tolerance))
-    out = hit.copy()
+    return _widen((y >= hi * (1 - tolerance)) | (y <= lo * (1 - tolerance)), fs, before_ms, after_ms)
+
+
+def _widen(hit: np.ndarray, fs: float, before_ms: float, after_ms: float) -> np.ndarray:
+    """Runs of True widened by margins in ms."""
+    out = np.array(hit, bool)
     a, b = int(round(before_ms * 1e-3 * fs)), int(round(after_ms * 1e-3 * fs))
     for i, j in _runs(hit):
         out[max(0, i - a):j + b] = True
@@ -442,6 +780,30 @@ def _runs(mask: np.ndarray) -> List[Tuple[int, int]]:
     m = np.concatenate([[False], np.asarray(mask, bool), [False]])
     d = np.flatnonzero(m[1:] != m[:-1])
     return [(int(a), int(b)) for a, b in zip(d[::2], d[1::2])]
+
+
+def _merge(runs: Sequence[Tuple[int, int]], gap: int) -> List[Tuple[int, int, int]]:
+    """Runs less than ``gap`` samples apart joined into ranges: ``[(start, stop, number of runs)]``."""
+    out: List[Tuple[int, int, int]] = []
+    for a, b in sorted(runs):
+        if out and a - out[-1][1] <= gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b), out[-1][2] + 1)
+        else:
+            out.append((a, b, 1))
+    return out
+
+
+def _decay(x: np.ndarray, after: Sequence[Tuple[int, int]], level: float, T: int) -> List[Tuple[int, int]]:
+    """Ranges from the end of a saturation until ``|x|`` stays below ``level`` (before the next saturation), if it is
+    still above it one period after the end: ``after`` holds (end of the saturation, start of the next)."""
+    out = []
+    for b, c in after:
+        q = b + T
+        if c - b <= 2 * T or q >= len(x) or abs(x[q]) < level:
+            continue
+        above = np.flatnonzero(np.abs(x[q:min(c, len(x))]) >= level)
+        out.append((b, q + int(above[-1]) + 1))
+    return out
 
 
 # ---------------------------------------------------------------- reconstruction
@@ -458,7 +820,7 @@ class Reconstruction:
     measured : numpy.ndarray of bool
         True where at least one sensor was free and its offset is known.
     from_reference : numpy.ndarray
-        Current from the reference alone in A (NaN outside the range of the fit).
+        Current from the reference – or from the model of the current – alone in A (NaN outside the range of the fit).
     channels : dict
         Per sensor the signal without its high-pass and offset in A (NaN while it was saturated).
     segments : pandas.DataFrame
@@ -467,14 +829,17 @@ class Reconstruction:
         in shape (``deviation_without_A``) and the change of the offset (``offset_without_A``) – the
         independent check of the linear relation.
     gaps : pandas.DataFrame
-        The ranges without a free sensor: duration, largest current and the adjustment of the reference at both ends
-        (``adjustment_start_A``, ``adjustment_end_A``).
+        The ranges without a free sensor: duration, largest current, the adjustment of the reference at both ends
+        (``adjustment_start_A``, ``adjustment_end_A``) and whether the gap was filled (``filled``, see ``max_gap_ms``).
     parameters : dict
-        Transfer function of the reference per ampere: the gains and the time constant.
+        With a reference the transfer function per ampere: ``gains`` and the time constant ``T_s``. With the model of
+        the current ``T_s`` of the DC components and per stage (``stages``) its range, the RMS phasors per order
+        (``phasors``, phase referred to the first sample of ``t``) and the initial value of the DC component
+        (``decay_A``).
     replicates : list of numpy.ndarray
         The currents of the jackknife fits, each without one group of free segments that overlap in time.
     sensors : dict
-        Sensor models used.
+        Sensor models used (with the limits found from the plateaus).
     residual : float
         RMS deviation of the free samples from the reference in A.
     hints : list of str
@@ -488,14 +853,22 @@ class Reconstruction:
     gaps: pd.DataFrame
     parameters: Dict[str, Any]
     replicates: List[np.ndarray] = field(default_factory=list)
-    sensors: Dict[str, SensorModel] = field(default_factory=dict)
+    sensors: Dict[str, Any] = field(default_factory=dict)
     residual: float = float("nan")
     hints: List[str] = field(default_factory=list)
 
     def transfer(self, f: float, reference: Optional[str] = None) -> complex:
         """Reference per ampere of the fault current at the frequency ``f`` in Hz (e.g. V/A = Ω for a voltage) – with
-        several references the value of one of them with the others at zero."""
+        several references the value of one of them with the others at zero.
+
+        Raises
+        ------
+        ValueError
+            For a reconstruction with the model of the current (no reference).
+        """
         p = self.parameters
+        if "gains" not in p:
+            raise ValueError(tr("saturation.no_reference"))
         g0, g1 = p["gains"][reference or next(iter(p["gains"]))]
         s = 2j * np.pi * float(f)
         return complex((1 + s * p["T_s"]) / (g0 + s * g1))
@@ -535,23 +908,40 @@ def _low_pass(u: np.ndarray, T: float, fs: float) -> np.ndarray:
     return lfilter(b, den, u, zi=np.array([u[0] * (1 - b[0])]))[0]
 
 
-class _Fit:
-    """Least squares of the free segments against the references for one set of segments."""
-
-    def __init__(self, t, refs, segments, fs, start, scale, bounds, derivative):
-        self.t, self.refs, self.segments, self.fs = t, refs, segments, fs
-        self.start, self.scale, self.bounds, self.derivative = start, scale, bounds, derivative
-
-    def columns(self, T: float) -> np.ndarray:
+def _reference_basis(t, refs, fs, derivative):
+    """Columns of i = Σ (g_0 + s·g_1)/(1 + s·T)·u_j plus the free response of the low-pass from the start."""
+    def basis(T: float) -> np.ndarray:
         cols = []
-        for u in self.refs.values():
-            w = _low_pass(u, T, self.fs)
-            cols += [w, (u - w) / T] if self.derivative else [w]
-        cols.append(np.exp(-(self.t - self.start) / T))
+        for u in refs.values():
+            w = _low_pass(u, T, fs)
+            cols += [w, (u - w) / T] if derivative else [w]
+        cols.append(np.exp(-(t - t[0]) / T))
         return np.array(cols).T
+    return basis
+
+
+def _model_basis(t, spans, orders, f1, t0):
+    """Columns of the model of the current: per stage the harmonics and a DC component that decays from its start."""
+    def basis(T: float) -> np.ndarray:
+        cols = []
+        for a, b in spans:
+            w = np.zeros(len(t)); w[a:b] = 1.0
+            for m in orders:
+                arg = 2 * np.pi * f1 * m * (t - t0)
+                cols += [w * np.cos(arg), w * np.sin(arg)]
+            cols.append(w * np.exp(-np.clip(t - t[a], 0.0, None) / T))
+        return np.array(cols).T
+    return basis
+
+
+class _Fit:
+    """Least squares of the free segments against the columns of a basis(T) for one set of segments."""
+
+    def __init__(self, basis, segments, scale, bounds):
+        self.basis, self.segments, self.scale, self.bounds = basis, segments, scale, bounds
 
     def solve(self, T: float):
-        B = self.columns(T)
+        B = self.basis(T)
         free = [k for k, s in enumerate(self.segments) if not s["anchored"]]
         rows, rhs = [], []
         for k, s in enumerate(self.segments):
@@ -591,13 +981,10 @@ class _Fit:
                             bounds=(grid[max(0, k - 1)], grid[min(len(grid) - 1, k + 1)]), options=dict(xatol=1e-3))
         T = math.exp(r.x)
         cost, p, res, B, free = self.solve(T)
-        step = 2 if self.derivative else 1
-        n = step * len(self.refs) + 1
+        n = B.shape[1]
         offsets = {j: float(p[n + i]) for i, j in enumerate(free)}
-        gains = {name: (float(p[step * j]), float(p[step * j + 1]) if self.derivative else 0.0)
-                 for j, name in enumerate(self.refs)}
         at_bound = k in (0, len(grid) - 1) and min(abs(r.x - lo), abs(r.x - hi)) < 0.02 * (hi - lo)
-        return dict(T=T, gains=gains, offsets=offsets, reference=B @ p[:n], residual=res, at_bound=at_bound)
+        return dict(T=T, p=p[:n], offsets=offsets, reference=B @ p[:n], residual=res, at_bound=at_bound)
 
 
 def _groups(segments) -> List[List[int]]:
@@ -614,9 +1001,9 @@ def _groups(segments) -> List[List[int]]:
     return out
 
 
-def _assemble(t, segments, offsets, ref, k0, k1, skip: Sequence[int] = ()):
+def _assemble(t, segments, offsets, ref, k0, k1, skip: Sequence[int] = (), max_gap_ms: Optional[float] = None):
     """Current from the free segments and, in the gaps, the reference adjusted linearly to their ends (not to a
-    segment outside the fit)."""
+    segment outside the fit); gaps longer than ``max_gap_ms`` stay NaN."""
     n = len(t)
     total, count, fitted = np.zeros(n), np.zeros(n), np.zeros(n, bool)
     for k, s in enumerate(segments):
@@ -633,10 +1020,13 @@ def _assemble(t, segments, offsets, ref, k0, k1, skip: Sequence[int] = ()):
     for a, b in _runs(hole):
         e0 = out[a - 1] - ref[a - 1] if a > k0 and fitted[a - 1] else 0.0
         e1 = out[b] - ref[b] if b < n and fitted[b] and np.isfinite(ref[b]) else 0.0
-        out[a:b] = ref[a:b] + np.interp(t[a:b], [t[max(a - 1, 0)], t[min(b, n - 1)]], [e0, e1])
-        gaps.append(dict(from_s=float(t[a]), to_s=float(t[b - 1]), duration_ms=1e3 * float(t[b - 1] - t[a]) + 1e3 *
-                         float(t[1] - t[0]), peak_A=float(out[a:b][np.argmax(np.abs(out[a:b]))]),
-                         adjustment_start_A=float(e0), adjustment_end_A=float(e1)))
+        fill = ref[a:b] + np.interp(t[a:b], [t[max(a - 1, 0)], t[min(b, n - 1)]], [e0, e1])
+        ms = 1e3 * float(t[b - 1] - t[a]) + 1e3 * float(t[1] - t[0])
+        filled = max_gap_ms is None or ms <= max_gap_ms
+        out[a:b] = fill if filled else np.nan
+        gaps.append(dict(from_s=float(t[a]), to_s=float(t[b - 1]), duration_ms=ms,
+                         peak_A=float(fill[np.argmax(np.abs(fill))]), adjustment_start_A=float(e0),
+                         adjustment_end_A=float(e1), filled=filled))
     return out, count > 0, gaps
 
 
@@ -645,12 +1035,15 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
                 exclude: Sequence[Tuple[float, float]] = (),
                 lost: Optional[Mapping[str, Sequence[Tuple[float, float]]]] = None, tolerance: float = 0.05,
                 before_ms: float = 0.2, after_ms: float = 0.2, min_ms: float = 0.6,
-                time_constant_ms: Tuple[float, float] = (0.02, 20.0),
+                time_constant_ms: Optional[Tuple[float, float]] = None,
                 derivative: bool = True, scale_A: Optional[float] = None, smooth: int = 5,
-                jackknife: bool = True) -> Reconstruction:
-    """Reconstruct a current from saturated sensors and a reference that does not saturate.
+                jackknife: bool = True, breaks: Sequence[float] = (), f1: float = 50.0,
+                orders: Sequence[int] = (1,), max_gap_ms: Optional[float] = None) -> Reconstruction:
+    """Reconstruct a current from saturated sensors and a reference that does not saturate – or, without a reference,
+    from a model of the current.
 
-    The free segments of all sensors – each with its own offset – are fitted together with
+    The free segments of all sensors – each with its own offset if the sensor keeps a state (``memory``) – are fitted
+    together with
 
         i(t) = Σ_j (g_0j + s·g_1j)/(1 + s·T) · u_j(t)
 
@@ -660,8 +1053,15 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
     samples keep their measured value; in a gap the reference is shifted linearly so that it meets the free samples at
     both ends.
 
-    The offset of a segment is known – the segment is *anchored* – before the first saturation (the sensor was at rest
-    before the fault) and where it reaches the range ``zero`` without current. These segments fix the DC component.
+    Without a reference (``reference=None``) the flanks alone carry the information: the model of the current is, per
+    stage between ``breaks``, the harmonics ``orders`` of ``f1`` and a DC component that decays from the start of the
+    stage, i(t) = Σ_m √2·Re(I_m·e^{jmωt}) + A·e^{−(t − t_s)/T} – the current of a linear fault loop driven by the
+    voltages of the network, with one time constant T = L/R for all stages.
+
+    The offset of a segment is known – the segment is *anchored* – for a sensor without memory, before the first
+    saturation (the sensor was at rest before the fault) and where it reaches the range ``zero`` without current. These
+    segments fix the DC component. A sensor without memory (input range, Hall clamp) may drift: with ``zero`` its
+    offset is taken out linearly between ``rest`` and ``zero``.
 
     Parameters
     ----------
@@ -669,11 +1069,11 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
         Times in s, uniform, from the rest before the fault to the end of the range.
     recorded : array_like or mapping
         Recorded current in A, or ``{name: signal}`` for several sensors on the same conductor, all with the same sign.
-    sensors : SensorModel or mapping
-        Sensor model with its limits, or one per channel.
-    reference : array_like or mapping
+    sensors : SensorModel, CoreSensor or mapping
+        Sensor model (with its limits, else they are found from the plateaus), or one per channel.
+    reference : array_like, mapping or None
         Reference signal, or ``{name: signal}`` for several that act together, e.g. the earth potential rise and the
-        zero-sequence voltage (which drives further currents into the earthing system).
+        zero-sequence voltage (which drives further currents into the earthing system); None: the model of the current.
     rest : (float, float)
         Range before the fault without current: gives the zero offset of the sensors and of the references; the
         sensors are at rest at its end.
@@ -692,11 +1092,11 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
         integrator, which then loses its state. The sign is an offset that differs between two sensors on the same
         conductor.
     tolerance, before_ms, after_ms : float, optional
-        Detection of the clipped samples, see [`saturated`][groundfault.saturation.saturated].
+        Detection of the saturated samples, see [`saturated`][groundfault.saturation.saturated].
     min_ms : float, optional
         Shortest free segment in ms.
     time_constant_ms : (float, float), optional
-        Bounds of the time constant T in ms.
+        Bounds of the time constant T in ms (default: 0.02 to 20 ms with a reference, 0.5 to 500 ms for the model).
     derivative : bool, optional
         Fit the terms g_1 (default True). False for a voltage across a series impedance R + s·L, e.g. the voltage of
         the faulted phase at the busbar during a double earth fault: i = g_0·u/(1 + s·T) with g_0 = 1/R and T = L/R –
@@ -708,6 +1108,14 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
     jackknife : bool, optional
         Repeat the fit without each group of free segments for the uncertainty (default True). A group holds the
         segments of all sensors that overlap in time: two clamps on the same conductor show the same flank twice.
+    breaks : sequence of float, optional
+        Model of the current: times in s at which the fault changes (the limits of its stages).
+    f1 : float, optional
+        Model of the current: fundamental frequency in Hz (of the interval before the fault).
+    orders : sequence of int, optional
+        Model of the current: harmonic orders (default the fundamental; few free samples determine few orders).
+    max_gap_ms : float, optional
+        Longest gap in ms that is filled; longer gaps stay NaN, with a hint (default: every gap is filled).
 
     Returns
     -------
@@ -720,7 +1128,8 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
     """
     t = np.asarray(t, float)
     fs = (len(t) - 1) / float(t[-1] - t[0])
-    rec, refs = _as_dict(recorded, "i"), _as_dict(reference, "reference")
+    model = reference is None
+    rec, refs = _as_dict(recorded, "i"), ({} if model else _as_dict(reference, "reference"))
     sens = dict(sensors) if isinstance(sensors, Mapping) else {k: sensors for k in rec}
     for name, x in [*rec.items(), *refs.items()]:
         if len(np.asarray(x)) != len(t):
@@ -729,16 +1138,18 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
     masks, free_signal, usable = {}, {}, {}
     for name, x in rec.items():
         y = np.asarray(x, float) - float(np.mean(np.asarray(x, float)[r0:r1]))
-        inner = np.zeros(len(t)); inner[r1:] = sens[name].at_limiter(y[r1:], fs)
-        lim = sens[name].limits or find_limits(inner, fs)
-        if lim is None:
-            raise ValueError(tr("saturation.no_limits", name=name))
-        masks[name] = saturated(inner, fs, lim, tolerance, before_ms, after_ms)
+        s = sens[name]
+        s = s.with_limits(y[r1:], fs, name) if isinstance(s, SensorModel) else s
+        m = np.zeros(len(t), bool)
+        m[r1:] = s.saturation(y[r1:], fs, tolerance, before_ms, after_ms)
         for a, b in (lost or {}).get(name, ()):
-            masks[name] |= (t >= a) & (t <= b)
-        z = np.zeros(len(t)); z[r1:] = sens[name].invert(y[r1:], fs)
-        free_signal[name] = z
-        usable[name] = SensorModel(sens[name].poles, lim, sens[name].coupling, sens[name].residual)
+            m |= (t >= a) & (t <= b)
+        z = np.zeros(len(t)); z[r1:] = s.invert(y[r1:], fs)
+        if zero and not s.memory:                    # a drifting offset (Hall clamp): linear from rest to zero
+            q = (t >= zero[0]) & (t < zero[1])
+            t_r, t_z = 0.5 * (t[r0] + t[r1 - 1]), 0.5 * (zero[0] + zero[1])
+            z[r1:] -= float(np.mean(z[q])) * (t[r1:] - t_r) / (t_z - t_r) if q.any() else 0.0
+        masks[name], free_signal[name], usable[name] = m, z, s
     stop = float(stop if stop is not None else zero[0] if zero else t[-1])
     hits = [np.flatnonzero(m & (t <= stop)) for m in masks.values()]
     if not any(len(h) for h in hits):
@@ -758,7 +1169,7 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
         for a, b in _runs(ok):
             b_fit = min(b, k1)
             z = free_signal[name]
-            anchored, offset = b <= first[name], 0.0
+            anchored, offset = b <= first[name] or not usable[name].memory, 0.0
             if b_fit - a < (1 if anchored else n_min):
                 continue
             if zero and not anchored:
@@ -773,32 +1184,41 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
                 idx = idx[:0]
             segments.append(dict(sensor=name, all=np.arange(a, b), x_all=z[a:b], index=idx, x=z[idx],
                                  anchored=bool(anchored), offset=offset))
-    parameters = (2 if derivative else 1) * len(refs) + 1 + sum(not s["anchored"] for s in segments)
+    part = slice(k0, end)                                       # the basis starts with the fit
+    tp = t[part]
+    if model:
+        edges = [tp[0]] + sorted(float(b) for b in breaks if tp[0] < b < t[k1 - 1]) + [np.inf]
+        spans = [(int(np.searchsorted(tp, a - 0.25 / fs)), int(np.searchsorted(tp, b - 0.25 / fs)))
+                 for a, b in zip(edges[:-1], edges[1:])]
+        basis = _model_basis(tp, spans, [int(m) for m in orders], float(f1), float(t[0]))
+        n_basis = len(spans) * (2 * len(orders) + 1)
+    else:
+        sm = {}
+        for name, u in refs.items():
+            u = np.asarray(u, float)
+            u = u - float(np.mean(u[r0:r1]))
+            if smooth and smooth > 2:
+                from scipy.signal import savgol_filter
+                u = savgol_filter(u, int(smooth) | 1, 2)
+            sm[name] = u[part]
+        basis = _reference_basis(tp, sm, fs, derivative)
+        n_basis = (2 if derivative else 1) * len(refs) + 1
+    parameters = n_basis + sum(not s["anchored"] for s in segments)
     samples, used = sum(len(s["index"]) for s in segments), sum(len(s["index"]) > 0 for s in segments)
     if samples < 2 * parameters or used < 2:
         raise ValueError(tr("saturation.too_few", n=samples, k=used, p=parameters))
-    sm = {}
-    for name, u in refs.items():
-        u = np.asarray(u, float)
-        u = u - float(np.mean(u[r0:r1]))
-        if smooth and smooth > 2:
-            from scipy.signal import savgol_filter
-            u = savgol_filter(u, int(smooth) | 1, 2)
-        sm[name] = u
-    part = slice(k0, end)                                       # the reference is filtered from the start of the fit on
     shift = lambda s: dict(s, index=s["index"] - k0)
-    bounds = tuple(1e-3 * x for x in time_constant_ms)
+    bounds = tuple(1e-3 * x for x in (time_constant_ms or ((0.5, 500.0) if model else (0.02, 20.0))))
 
     def run(segs, scale):
-        f = _Fit(t[part], {k: u[part] for k, u in sm.items()}, [shift(s) for s in segs], fs, t[k0], scale, bounds,
-                 derivative)
+        f = _Fit(basis, [shift(s) for s in segs], scale, bounds)
         q = f.run()
         ref = np.full(len(t), np.nan); ref[part] = q["reference"]
         return q, ref, f.scale
 
     main, ref, scale = run(segments, scale_A)
-    current, measured, gaps = _assemble(t, segments, main["offsets"], ref, k0, k1)
-    current[r1:k0] = _mean_before(free_signal, masks, r1, k0)
+    current, measured, gaps = _assemble(t, segments, main["offsets"], ref, k0, k1, max_gap_ms=max_gap_ms)
+    current[r1:k0] = _mean_before(free_signal, masks, r1, k0, {n: s.memory for n, s in usable.items()})
     current[:r1] = 0.0
     measured[:k0] = np.isfinite(current[:k0])
     if zero:
@@ -827,7 +1247,8 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
                 e = s["x"] - ref_[s["index"]]
                 rows[k]["offset_without_A"] = float(np.mean(e)) - rows[k]["offset_A"]
                 rows[k]["deviation_without_A"] = float(np.std(e))
-        c_, _, _ = _assemble(t, segments, {kept[j]: v for j, v in q_["offsets"].items()}, ref_, k0, k1, skip=group)
+        c_, _, _ = _assemble(t, segments, {kept[j]: v for j, v in q_["offsets"].items()}, ref_, k0, k1, skip=group,
+                             max_gap_ms=max_gap_ms)
         bad = ~np.isfinite(c_)
         c_[bad] = current[bad]; c_[:k0] = current[:k0]
         replicates.append(c_)
@@ -835,10 +1256,14 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
     if not any(s["anchored"] and len(s["index"]) for s in segments):
         hints.append(tr("saturation.not_anchored"))
     for g in gaps:
-        if g["duration_ms"] > 10.0:
-            hints.append(tr("saturation.large_gap", start=g["from_s"], stop=g["to_s"], ms=g["duration_ms"]))
+        if g["duration_ms"] > 10.0 and g["filled"]:
+            hints.append(tr("saturation.large_gap_model" if model else "saturation.large_gap", start=g["from_s"],
+                            stop=g["to_s"], ms=g["duration_ms"]))
+    open_ = [g["duration_ms"] for g in gaps if not g["filled"]]
+    if open_:
+        hints.append(tr("saturation.gap_not_filled", count=len(open_), ms=max_gap_ms, longest=max(open_)))
     if main["at_bound"]:
-        hints.append(tr("saturation.corner_at_bound", ms=1e3 * main["T"]))
+        hints.append(tr("saturation.decay_at_bound" if model else "saturation.corner_at_bound", ms=1e3 * main["T"]))
     channels = {}
     for name in rec:
         c = np.full(len(t), np.nan)
@@ -846,19 +1271,237 @@ def reconstruct(t, recorded, sensors, reference, *, rest: Tuple[float, float], s
             if s["sensor"] == name:
                 c[s["all"]] = s["x_all"] - (s["offset"] if s["anchored"] else main["offsets"][k])
         channels[name] = c
+    p = main["p"]
+    info = dict(T_s=main["T"], start_s=float(t[k0]), stop_s=float(t[min(k1, len(t)) - 1]), scale_A=float(scale))
+    if model:
+        size = 2 * len(orders) + 1
+        info.update(f1=float(f1), orders=tuple(int(m) for m in orders), stages=[
+            dict(from_s=float(tp[a]), to_s=float(t[min(k0 + b, k1) - 1]),
+                 phasors={int(m): complex(p[j * size + 2 * i], -p[j * size + 2 * i + 1]) / math.sqrt(2)
+                          for i, m in enumerate(orders)}, decay_A=float(p[j * size + size - 1]))
+            for j, (a, b) in enumerate(spans)])
+    else:
+        step = 2 if derivative else 1
+        info["gains"] = {name: (float(p[step * j]), float(p[step * j + 1]) if derivative else 0.0)
+                         for j, name in enumerate(refs)}
     res = main["residual"]
     return Reconstruction(
         t=t, current=current, measured=measured, from_reference=ref, channels=channels, segments=pd.DataFrame(rows),
         gaps=pd.DataFrame(gaps, columns=["from_s", "to_s", "duration_ms", "peak_A", "adjustment_start_A",
-                                         "adjustment_end_A"]),
-        parameters=dict(T_s=main["T"], gains=main["gains"], start_s=float(t[k0]),
-                        stop_s=float(t[min(k1, len(t)) - 1]), scale_A=float(scale)),
-        replicates=replicates, sensors=usable, residual=float(np.sqrt(np.mean(res * res))), hints=hints)
+                                         "adjustment_end_A", "filled"]),
+        parameters=info, replicates=replicates, sensors=usable, residual=float(np.sqrt(np.mean(res * res))),
+        hints=hints)
 
 
-def _mean_before(signals: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray], a: int, b: int) -> np.ndarray:
-    """Mean of the sensors up to their first saturation, NaN after the last one: the offset of a later free segment is
-    unknown outside the fit (samples a … b)."""
-    x = np.array([np.where(np.maximum.accumulate(masks[n][a:b]), np.nan, v[a:b]) for n, v in signals.items()])
+def _mean_before(signals: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray], a: int, b: int,
+                 memory: Mapping[str, bool]) -> np.ndarray:
+    """Mean of the free sensors before the range of the fit (samples a … b): a sensor with memory only up to its first
+    saturation (its offset is unknown afterwards), one without at all its free samples; NaN where none is free."""
+    x = np.array([np.where(np.maximum.accumulate(masks[n][a:b]) if memory[n] else masks[n][a:b], np.nan, v[a:b])
+                  for n, v in signals.items()])
     n = np.isfinite(x).sum(axis=0)
     return np.where(n > 0, np.nansum(x, axis=0) / np.maximum(n, 1), np.nan)
+
+
+# ---------------------------------------------------------------- scan of every channel
+def scan(t, signals: Mapping[str, Any], sensors: Optional[Mapping[str, Any]] = None, *,
+         rest: Optional[Tuple[float, float]] = None, f1: float = 50.0, groups: Sequence[Sequence[str]] = (),
+         cores: Optional[Sequence[str]] = None, tolerance: float = 0.01, min_ms: float = 0.3, offset: float = 0.02,
+         jump: float = 0.5) -> pd.DataFrame:
+    """Saturated ranges and artefacts of every channel of a recording.
+
+    Kinds (column ``kind``):
+
+    * ``plateau`` – the channel stays flat within ``tolerance`` of a limit for at least ``min_ms`` (limits of its
+      sensor model, else from [`find_limits`][groundfault.saturation.find_limits] – one side is enough, as a DC
+      component drives a sensor to one limit only); one row per limit for plateaus less than a period apart, the
+      number in ``note``; ``value``: the limit (less the zero offset of ``rest``).
+    * ``offset`` – after a saturation (plateaus less than two periods apart) the state that an integrator lost,
+      decaying with the time constants of the sensor: it looks like a DC component of the current, which never flowed.
+      In a group of channels that measure the same current (``groups``): the mean over one period differs from the
+      median of the group (of the channels free at the time) by more than ``offset`` times the amplitude, from the end
+      of the saturation until it stays below; ``value``: the largest deviation (with two channels half their
+      difference). Without a group: the mean itself stays above ``offset`` times the limit, only for sensors with
+      memory or without a model – without a model the note says that a DC component of the current looks the same;
+      ``value``: the mean one period after the saturation.
+    * ``dc`` – the mean over one period of a channel differs from the median of its group by more than ``offset``
+      times its amplitude, for at least one period, and no saturation of a channel of the group explains it. With two
+      channels in a group both are listed.
+    * ``core`` – the signs of a saturating core: the secondary current collapses for a part of a half period, at
+      least twice ([`fit_core`][groundfault.saturation.fit_core]); with a
+      [`CoreSensor`][groundfault.saturation.CoreSensor] the samples at its knee. ``value``: the flux in A·s.
+    * ``jump`` – a step of more than ``jump`` times the amplitude within one sample while no other channel changes
+      within ±1 ms (by more than a tenth of its amplitude from one period to the next), e.g. a poor contact of a probe.
+      A change of the fault itself shows in several channels at once and is no artefact.
+
+    The amplitude of a channel is the 99 % quantile of its magnitude.
+
+    Parameters
+    ----------
+    t : array_like
+        Times in s, uniform.
+    signals : mapping
+        ``{channel: array}``.
+    sensors : mapping, optional
+        ``{channel: SensorModel or CoreSensor}`` – e.g. from the corrections file.
+    rest : (float, float), optional
+        Range without current before the fault: its mean is the zero offset of every channel (needed for a sensor
+        model with an AC coupling and for a core).
+    f1 : float, optional
+        Fundamental frequency in Hz.
+    groups : sequence of sequences, optional
+        Channels that measure the same current, e.g. two clamps on the same conductor.
+    cores : sequence of str, optional
+        Channels without a sensor model that may hold a core (default: all; give the current channels, so that the
+        drop-out of a probe counts as a jump).
+    tolerance, min_ms, offset, jump : float, optional
+        Thresholds of the kinds above.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns [`SCAN_COLUMNS`][groundfault.saturation.SCAN_COLUMNS], sorted by time.
+    """
+    t = np.asarray(t, float)
+    fs = (len(t) - 1) / float(t[-1] - t[0])
+    n, T = len(t), max(2, int(round(fs / f1)))
+    sensors = dict(sensors or {})
+    data, amp, change, mean = {}, {}, {}, {}
+    for name, x in signals.items():
+        y = np.asarray(x, float)
+        if rest is not None:
+            y = y - float(np.mean(y[(t >= rest[0]) & (t < rest[1])]))
+        data[name], amp[name] = y, float(np.quantile(np.abs(y), 0.99)) or 1.0
+        d = np.zeros(n); d[T:] = np.abs(y[T:] - y[:-T])
+        change[name] = _widen(d > 0.1 * amp[name], fs, 1.0, 1.0)
+        c = np.cumsum(np.concatenate([[0.0], y]))
+        mean[name] = (c[1:] - c[np.maximum(np.arange(1, n + 1) - T, 0)]) / np.minimum(np.arange(1, n + 1), T)
+    rows: List[Dict[str, Any]] = []
+
+    def add(name, kind, a, b, value, note=""):
+        rows.append(dict(channel=name, kind=kind, from_s=float(t[a]), to_s=float(t[b - 1]),
+                         duration_ms=1e3 * (b - a) / fs, value=float(value), note=note))
+    n_min, k_step = max(2, int(round(min_ms * 1e-3 * fs))), max(1, int(round(3e-4 * fs)))
+    grouped = {g for group in groups if sum(o in data for o in group) > 1 for g in group}
+    free, after = {}, {}
+    for name, y in data.items():
+        s, busy = sensors.get(name), np.zeros(n, bool)
+        lam = s.flux(y, fs) if isinstance(s, CoreSensor) else np.cumsum(y) / fs
+        if isinstance(s, CoreSensor):
+            fall = dead = _runs(s.saturation(y, fs, 0.05, 0.0, 0.0))
+        elif s is None and (cores is None or name in cores):
+            fall = [(a, b) for a, b, _ in _dead(y, fs, f1, 1.0, 0.05, every=True)]
+            dead = [(a, b) for a, b in fall if b < n and b - a <= T // 2]
+            dead = dead if len(dead) > 1 else []
+        else:
+            fall = dead = []
+        for a, b, _ in _merge(dead, T):
+            flux = float(lam[a + int(np.argmax(np.abs(lam[a:b])))])
+            add(name, "core", a, b, flux, tr("saturation.note_core", flux=flux))
+        for a, b in fall:                                 # the collapse of a core is no jump
+            busy[max(0, a - k_step):b + 1] = True
+        inner = s.at_limiter(y, fs) if isinstance(s, SensorModel) else y
+        lim = s.limits if isinstance(s, SensorModel) and s.limits else \
+            None if isinstance(s, CoreSensor) else find_limits(inner, fs, min_ms, both=False)
+        top = max(abs(x) for x in lim if np.isfinite(x)) if lim else 0.0
+        runs = [(a, b) for a, b in _runs(saturated(inner, fs, lim, tolerance, 0.0, 0.0)) if b - a >= n_min
+                and np.median(np.abs(np.diff(inner[a:b]))) <= 1e-3 * top] if lim else []
+        for side in (1, 0):                               # one row per range and limit
+            for a, b, count in _merge([r for r in runs if (inner[r[0]] > 0) == bool(side)], T):
+                add(name, "plateau", a, b, lim[side], tr("saturation.note_plateau", count=count) if count > 1 else "")
+        bad = np.zeros(n, bool)                           # the mean over one period sees the saturated samples
+        for a, b in runs + dead:
+            busy[a:b + 1] = True
+            bad[a:min(n, b + T)] = True
+        ranges = _merge(runs, 2 * T)                      # plateaus less than two periods apart
+        free[name], after[name] = ~bad, [(b, c) for (_, b, _), (c, _, _) in zip(ranges, ranges[1:] + [(n, n, 0)])]
+        if name not in grouped and (s is None or s.memory):   # without redundant channels: the mean itself
+            for a, b in _decay(mean[name], after[name], offset * top, T):
+                add(name, "offset", a, b, mean[name][a + T],
+                    tr("saturation.note_offset", share=100 * offset) if s is not None
+                    else tr("saturation.note_offset_unknown"))
+        steps = np.zeros(n, bool)
+        steps[1:] = np.abs(np.diff(y)) > jump * amp[name]
+        others = np.zeros(n, bool)
+        for o, c in change.items():
+            others |= c if o != name else False
+        cand = np.flatnonzero(steps & ~busy & ~others)
+        for group in np.split(cand, np.flatnonzero(np.diff(cand) > T) + 1) if len(cand) else []:
+            size = float(np.max(np.abs(y[group] - y[group - 1])))
+            add(name, "jump", int(group[0]), int(group[-1]) + 1, size,
+                tr("saturation.note_jump", pct=100 * size / amp[name]))
+    for group in groups:                                  # redundant channels: median of those free at the time
+        names = [g for g in group if g in mean]
+        if len(names) < 2:
+            continue
+        ok = np.array([free[g] for g in names])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)           # no channel free: NaN
+            median = np.nanmedian(np.where(ok, np.array([mean[g] for g in names]), np.nan), axis=0)
+        dev = {g: np.where(ok[k] & (ok.sum(axis=0) > 1), mean[g] - median, 0.0) for k, g in enumerate(names)}
+        explained = np.zeros(n, bool)                     # a deviation after the saturation of one channel
+        for g in names:
+            others = ", ".join(o for o in names if o != g)
+            for a, b in _decay(dev[g], after[g], offset * amp[g], T):
+                peak = a + int(np.argmax(np.abs(dev[g][a:b])))
+                add(g, "offset", a, b, dev[g][peak], tr("saturation.note_group_offset", others=others))
+                explained[a:b] = True
+        for g in names:
+            hit = (np.abs(dev[g]) > offset * amp[g]) & ~explained
+            hit[:T] = False
+            for a, b in _runs(hit):
+                if b - a >= T:
+                    add(g, "dc", a, b, dev[g][a + int(np.argmax(np.abs(dev[g][a:b])))],
+                        tr("saturation.note_dc", others=", ".join(o for o in names if o != g)))
+    out = pd.DataFrame(rows, columns=list(SCAN_COLUMNS))
+    return out.sort_values(["from_s", "channel"], kind="stable").reset_index(drop=True)
+
+
+# ---------------------------------------------------------------- the best evidence first
+def evidence(t, methods: Mapping[str, Any], stages: Sequence[Any], *, f1: float = 50.0,
+             decay_ms: Union[Sequence[float], Mapping[str, Sequence[float]]] = (),
+             degree: Optional[int] = None) -> pd.DataFrame:
+    """The same current from several methods side by side, stage by stage, and the best evidence available.
+
+    Recommended order, best first: a second sensor of the same current with a larger range or another principle (two
+    sensors with the same range saturate together and add little); Kirchhoff's current law from other measured
+    currents, e.g. the transformer currents at the substation (a lower limit where generation and motors feed in
+    too); a reconstruction from a reference over a linear path (the earth potential rise, the voltage of the faulted
+    phase at the busbar); the sensor model alone; the model of the current fitted to the free segments
+    (``reconstruct(…, reference=None)``). Interpolation only across gaps much shorter than a period.
+
+    Parameters
+    ----------
+    t : array_like
+        Times in s, uniform.
+    methods : mapping
+        ``{name: array or Reconstruction}`` in the order of the evidence, best first.
+    stages : sequence of Stage
+        Stages of the fault ([`groundfault.stages.Stage`][groundfault.stages.Stage]).
+    f1, decay_ms, degree
+        As in [`evaluate_stages`][groundfault.stages.evaluate_stages].
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per stage, order and method: ``basis`` (``measured``, ``reference`` or ``model`` – the assumption of the
+        method), ``magnitude``, ``angle_deg``, ``error``, ``reconstructed_pct`` (share of the samples of the stage that
+        were not measured), ``deviation_pct`` (distance of the phasor from that of the best method in per cent of it)
+        and ``best`` (the first method with a value that rests on measured samples).
+    """
+    from .stages import evaluate_stages
+    r = evaluate_stages(t, methods, stages, f1=f1, decay_ms=decay_ms, degree=degree)
+    basis = {k: ("model" if "stages" in getattr(v, "parameters", {}) else "reference") if hasattr(v, "measured")
+             else "measured" for k, v in methods.items()}
+    rows = []
+    for (stage, order), g in r.phasors.groupby(["stage", "order"], sort=False):
+        g = g.set_index("signal").reindex([k for k in methods if k in set(g["signal"])])
+        ok = [k for k in g.index if np.isfinite(abs(g.at[k, "value"])) and g.at[k, "reconstructed_pct"] < 100]
+        best = ok[0] if ok else None
+        ref = g.at[best, "value"] if best else complex("nan")
+        for k, q in g.iterrows():
+            rows.append(dict(stage=stage, order=int(order), method=k, basis=basis[k], magnitude=q["magnitude"],
+                             angle_deg=q["angle_deg"], error=q["error"], reconstructed_pct=q["reconstructed_pct"],
+                             deviation_pct=float(100 * abs(q["value"] - ref) / abs(ref)) if best else float("nan"),
+                             best=k == best))
+    return pd.DataFrame(rows, columns=list(_EVIDENCE_COLUMNS))

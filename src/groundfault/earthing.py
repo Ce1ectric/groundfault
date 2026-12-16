@@ -2167,7 +2167,8 @@ def _campaign_files(result, campaign_folder=None) -> Dict[str, str]:
 
 EXPORTED_HINT_KEYS = ("evaluation.angle_atypical", "evaluation.station_failed", "station.uncertain_values",
                       "station.frequency_not_estimable_inception", "station.frequency_not_estimable_clearance",
-                      "station.background_large", "station.fault_component_unavailable", "station.single_method")
+                      "station.background_large", "station.fault_component_unavailable", "station.single_method",
+                      "station.transit")
 """Message keys of the evaluation hints that [`export_fault_test`][groundfault.earthing.export_fault_test] passes on as
 warnings: the hints of the frequency-selective station evaluation and the atypical angle U_E/I_F. They are recognised in
 either output language by [`groundfault.i18n.message_key`][groundfault.i18n.message_key]."""

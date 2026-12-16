@@ -774,7 +774,10 @@ def f1_spectral(x: np.ndarray, fs: float, f_nominal: float = 50.0, band: float =
     duration_s : float, optional
         Use only this duration around the middle of the signal (None: all).
     min_prominence : float, optional
-        Minimum prominence (peak / median in the band); below it the nominal frequency is returned.
+        Minimum prominence (peak / median in the band); below it the nominal frequency is returned. The band of the
+        median is at least three times as wide as the main lobe of the window (half width 2/T for a section of T
+        seconds) and at most ±0.8·f_nominal: in a section shorter than about two seconds the main lobe would fill the
+        search band and make a clean fundamental look weak.
     zero_pad : int, optional
         Zero-padding factor of the FFT.
     interpolation : bool, optional
@@ -800,7 +803,8 @@ def f1_spectral(x: np.ndarray, fs: float, f_nominal: float = 50.0, band: float =
     if len(m) < 3:
         return f_nominal, 0.0
     k = int(m[np.argmax(X[m])])
-    prom = float(X[k] / (np.median(X[m]) + 1e-300))
+    wide = min(max(band, 6.0 * fs / len(seg)), 0.8 * f_nominal)       # beside the main lobe (half width 2/T)
+    prom = float(X[k] / (np.median(X[(fr > f_nominal - wide) & (fr < f_nominal + wide)]) + 1e-300))
     if prom < min_prominence:
         return f_nominal, prom
     f1 = fr[k]

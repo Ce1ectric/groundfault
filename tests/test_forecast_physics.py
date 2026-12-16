@@ -33,10 +33,10 @@ def _sym(y0, y1, y2):
 
 class Grid:
     """Reference network at one order m. Nodes 0–2: busbar L1–L3; 3–5: fault location behind ``line``
-    = (Z_1L, Z_0L, C_L in F per phase)."""
+    = (Z_1L, Z_0L, C_L in F per phase), with the harmonic sources ``I_remote_seq`` of the network behind it."""
 
     def __init__(self, m, *, C_E=CE, G_frac=0.03, coil=True, X_coil=X_N, Z_up1=0.1 + 1.8j, G_load=0.05,
-                 E_seq=(0, 0, 0), I_mv_seq=(0, 0, 0), line=None):
+                 E_seq=(0, 0, 0), I_mv_seq=(0, 0, 0), line=None, I_remote_seq=(0, 0, 0)):
         n = 6 if line else 3
         Y = np.zeros((n, n), complex)
         I = np.zeros(n, complex)
@@ -59,6 +59,7 @@ class Grid:
             yc = 1j * m * W * line[2] / 2
             Y[:3, :3] += np.eye(3) * yc
             Y[3:, 3:] += np.eye(3) * yc
+            I[3:] += _A @ np.asarray(I_remote_seq, complex)           # harmonic sources behind the line
         self.Y, self.I, self.f = Y, I, (3 if line else 0)
 
     def solve(self, Z_F=None, I_Nh=0.0, at_busbar=False):
@@ -251,6 +252,41 @@ def test_fault_behind_a_line_and_the_line_from_the_fault():
     assert any("alle Ordnungen aus den 50-Hz-Werten" in h for h in f.hints)
     f = model.forecast({m: 100.0 for m in orders}, line=fc.Line.from_impedances(*zl(1), orders={5: zl(5)}))
     assert any("eigene Werte bei Ordnung 5" in h and "Ordnungen 7, 11 aus den 50-Hz-Werten" in h for h in f.hints)
+
+
+def test_network_behind_the_line_and_the_voltage_at_the_fault_location():
+    """Harmonic sources of the network behind a line raise the voltage along the feeder: the forecast from the
+    pre-fault voltage of the busbar comes out too low (with a hint), the one from the pre-fault voltage at the fault
+    location (``voltage_at="fault"``) is the nodal solution. line_from_fault needs that voltage as well – on the
+    phase reference of the busbar recording – to measure the line."""
+    def zl(m):
+        return 8 * complex(0.05 + 0.002 * m, 0.093 * m ** 0.95), 8 * complex(0.54 + 0.03 * m, 0.18 * m ** 0.75)
+
+    orders = (5, 7)
+    line = fc.Line.from_impedances(*zl(1), "8 km", orders={m: zl(m) for m in orders})
+    behind = {5: (0, 0, -3.0), 7: (0, -2.0, 0)}
+    GL = {m: Grid(m, E_seq=BACKGROUND[m], line=(*zl(m), 0.0), I_remote_seq=behind[m]) for m in orders}
+    model = fc.NetworkModel("busbar")
+    for Z_F in (0.0, 2.5, 5.0):
+        model.add_test(record(GL, "%g" % Z_F, Z_F, at_busbar=True)[0])
+    for m, g in GL.items():
+        V = g.solve()[0]                                      # before the fault: L1 at the busbar and at the location
+        I_true = abs(g.solve(0.0)[1])
+        assert abs(V[3]) > 1.05 * abs(V[0])
+        busbar = model.forecast({m: abs(V[0])}, line=line)
+        assert busbar.currents.loc["value", m] < 0.96 * I_true
+        assert any("voltage_at" in h for h in busbar.hints)
+        at_fault = model.forecast({m: abs(V[3])}, line=line, voltage_at="fault")
+        assert at_fault.currents.loc["value", m] == pytest.approx(I_true, rel=1e-8)
+        assert at_fault.voltage_at == "fault" and not any("voltage_at" in h for h in at_fault.hints)
+    fault, _ = record(GL, "remote fault", 0.0, kind="fault")
+    rough = model.line_from_fault(fault)                      # without it: off by the difference along the line
+    assert all(abs(rough[m] - line.Zq(m)) > 0.1 * abs(line.Zq(m)) for m in orders)
+    exact = model.line_from_fault(fault, U_pre_location={m: complex(g.solve()[0][3]) for m, g in GL.items()})
+    for m in orders:
+        close(exact[m], line.Zq(m), 1e-8)
+    with pytest.raises(ValueError, match="voltage_at"):
+        model.forecast({5: 1.0}, voltage_at="station")
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")      # V0 to V2: deprecated since 3.8.0

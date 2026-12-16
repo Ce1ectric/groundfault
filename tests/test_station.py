@@ -356,3 +356,21 @@ def test_message_catalog_complete():
     assert i18n.has_message("station.uncertain_values") and i18n.has_message("station.lv_kcl_violated")
     for lang in ("en", "de"):
         assert [m for m in i18n.missing_keys(lang) if m.startswith("station.")] == []
+
+
+def test_hint_on_a_current_through_the_earthing_system_at_the_fundamental(tmp_path):
+    """A capacitive current of the cables behind the station through the earthing system at 50 Hz (not part of the
+    fault current) turns U/I_F at 50 Hz away from the value of the harmonics: a hint names it and the shield currents
+    that tell it from a reduction factor changing with the frequency. An inductive earthing system alone (R + j·m·X,
+    the angle rises with the order) gives none."""
+    found = {}
+    for name, kw in (("plain", dict(X_E1=0.35)), ("transit", dict(transit=demo.polar(20.0, 90.0)))):
+        p = str(tmp_path / ("%s.cfg" % name))
+        w = demo.make_station_recording(p, duration=6.0, t_on=1.5, t_off=4.5, **kw)
+        with i18n.language("en"):
+            res = evaluate(open_recording(p), Intervals(*[tuple(w["intervals"][k])
+                                                          for k in ("steady_state", "pre_fault", "post_fault")]))
+        found[name] = [h for h in res.hints if "extrapolated from the harmonics" in h]
+    assert not found["plain"]
+    assert len(found["transit"]) == 1 and "i_shield" in found["transit"][0]
+    assert found["transit"][0].startswith("Station UE_70m: the angle of U/I_F at 50 Hz")

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from groundfault import demo, i18n, open_recording, saturation
-from groundfault.stages import Stage, evaluate_stages, stage_orders
+from groundfault.stages import Stage, evaluate_stages, scan_stages, stage_orders
 
 FS = 10000.0
 T = np.arange(0, 0.3, 1 / FS)
@@ -106,3 +106,37 @@ def test_stages_of_a_reconstructed_current(tmp_path):
     assert [s["name"] for s in again["stages"]] == ["B", "C", "D"]
     assert complex(*again["stages"][2]["signals"]["i_f"]["phasors"]["1"]) == pytest.approx(r.value("D", "i_f"))
     assert list(i18n.localize(q, "de").columns)[:2] == ["Abschnitt", "Groesse"]
+
+
+# ---------------------------------------------------------------- stages found automatically
+def test_stages_found_from_the_voltages(tmp_path):
+    """The stages of the double earth fault of the demo from the steps of the line-to-earth voltages – the last two
+    have the same voltages and are told apart by the earth potential rise –, each with the type of the fault from the
+    sequence components: limits within a millisecond, ready for evaluate_stages."""
+    d = demo.make_evolving_fault_recording(str(tmp_path / "EV_10_000kHz.cfg"))
+    rec = open_recording(str(tmp_path / "EV_10_000kHz.cfg"))
+    x, t = rec.read(0, rec.n), d["t"]
+    ch = {n.split("_", 2)[-1].replace(" Inst", ""): x[:, k] for k, n in enumerate(rec.channel_names)}
+    voltages = {n: ch[n] for n in ("V1", "V2", "V3")}
+    table = scan_stages(t, voltages, currents={"UE_100m": ch["UE_100m"]}, U_n=20e3)
+    fault = table[table["stage"] != ""]
+    assert fault["stage"].tolist() == ["A", "B", "C", "D"]
+    for row, s in zip(fault.itertuples(), d["stages"]):
+        assert row.from_s == pytest.approx(s["start"], abs=1e-3) and row.to_s == pytest.approx(s["end"], abs=1e-3)
+    assert fault["kind"].tolist() == ["single_phase", "two_phase_earth", "three_phase", "three_phase"]
+    assert fault["phases"].tolist() == ["L3", "L1, L3", "L1, L2, L3", "L1, L2, L3"]
+    assert fault["U0_pu"].iloc[0] == pytest.approx(1.0, abs=0.02) and fault["U1_pu"].iloc[0] == pytest.approx(1.0,
+                                                                                                             abs=0.02)
+    assert table["kind"].iloc[0] == "undisturbed" and table["kind"].iloc[-1] == "de_energized"
+    found = table.attrs["stages"]
+    assert [s.name for s in found] == ["A", "B", "C", "D"] and found[1].description == "double earth fault L1, L3"
+    r = evaluate_stages(t, {"u_e": ch["UE_100m"]}, found[1:], f1=d["f1"], decay_ms=(2.0,))
+    assert list(r.summary["stage"]) == ["B", "C", "D"]
+    alone = scan_stages(t, voltages)                                    # without the earth potential rise: C and D
+    assert alone[alone["stage"] != ""]["kind"].tolist() == ["single_phase", "two_phase_earth", "three_phase"]
+    assert alone.attrs["U_ph"] == pytest.approx(20e3 / np.sqrt(3), rel=0.01)       # from the first range
+    with i18n.language("de"):
+        assert scan_stages(t, voltages).attrs["stages"][0].description == "Erdschluss L3"
+    with pytest.raises(ValueError, match="three line-to-earth voltages"):
+        scan_stages(t, {"V1": ch["V1"]})
+

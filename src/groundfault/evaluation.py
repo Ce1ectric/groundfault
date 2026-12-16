@@ -348,6 +348,44 @@ i18n.register({
     "evaluation.saturation_comment": {
         "en": "clipped waveform (measuring range/sensor saturated) – values distorted",
         "de": "abgeschnittene Kurvenform (Messbereich/Sensor gesättigt) – Werte verfälscht"},
+    "evaluation.saturation_found": {
+        "en": "Saturation scan: {channel} – {kinds} from {start:.3f} s to {stop:.3f} s, overlapping the steady-state "
+              "interval (table saturation).",
+        "de": "Suche nach Sättigung: {channel} – {kinds} von {start:.3f} s bis {stop:.3f} s, überschneidet den "
+              "stationären Bereich (Tabelle saturation)."},
+    "evaluation.saturation_offset": {
+        "en": "Saturation scan: the offset of {channel} after its saturation decays only until {stop:.3f} s – it looks "
+              "like a DC component of the current; let the steady-state interval begin after it.",
+        "de": "Suche nach Sättigung: Der Versatz von {channel} nach seiner Sättigung klingt erst bis {stop:.3f} s ab – "
+              "er wirkt wie ein Gleichanteil des Stroms; den stationären Bereich danach beginnen lassen."},
+    "evaluation.saturation_excluded": {
+        "en": "Left out of the reference: {count} of {total} windows with saturated samples of the fault current "
+              "(harmonics of free samples only; Settings.exclude_saturation=False keeps them).",
+        "de": "Nicht in der Referenz: {count} von {total} Fenstern mit gesättigten Abtastwerten des Fehlerstroms "
+              "(Oberschwingungen nur aus freien Abtastwerten; Settings.exclude_saturation=False behält sie)."},
+    "evaluation.saturation_everywhere": {
+        "en": "Every window of the steady-state interval contains saturated samples of the fault current – the "
+              "harmonics are not measured ones; reconstruct the current (groundfault.saturation).",
+        "de": "Jedes Fenster des stationären Bereichs enthält gesättigte Abtastwerte des Fehlerstroms – die "
+              "Oberschwingungen sind keine gemessenen; den Strom rekonstruieren (groundfault.saturation)."},
+    "evaluation.dc_not_decayed": {
+        "en": "The DC component of {channel} changes by {change:.3g} {unit} across the steady-state interval "
+              "({pct:.0f} % of the amplitude): it has not decayed, the interval is not steady yet. The removal of the "
+              "DC component (Settings.dc = \"{dc}\") has to separate it – let the interval begin later, or "
+              "Settings(dc=\"fit\") for a short stage.",
+        "de": "Der Gleichanteil von {channel} ändert sich über den stationären Bereich um {change:.3g} {unit} "
+              "({pct:.0f} % der Amplitude): Er ist nicht abgeklungen, der Bereich ist noch nicht stationär. Das "
+              "Entfernen des Gleichanteils (Settings.dc = \"{dc}\") muss ihn abtrennen – den Bereich später beginnen "
+              "lassen, oder Settings(dc=\"fit\") für einen kurzen Abschnitt."},
+    "evaluation.f1_pre_fault_missing": {
+        "en": "f1_source=\"pre_fault\" without a pre-fault interval: f1 estimated in the steady-state interval.",
+        "de": "f1_source=\"pre_fault\" ohne Vorfehlerbereich: f1 im stationären Bereich geschätzt."},
+    "evaluation.stage_too_short": {
+        "en": "The stage of {ms:.1f} ms holds no whole period of {period:.1f} ms after the settling time.",
+        "de": "Der Abschnitt von {ms:.1f} ms enthält nach der Einschwingzeit keine ganze Periode von {period:.1f} ms."},
+    "evaluation.f1_from_pre_fault": {
+        "en": "f1 of the steady-state interval from the pre-fault interval: {f1:.3f} Hz.",
+        "de": "f1 des stationären Bereichs aus dem Vorfehlerbereich: {f1:.3f} Hz."},
     # ---- result file
     "evaluation.not_a_result_file": {"en": "{path} is not a result file of groundfault.",
                                      "de": "{path} ist keine Ergebnisdatei von groundfault."},
@@ -532,6 +570,14 @@ class Settings:
         Smallest step of the active or reactive component (without U0: of |I_H1|) that counts as a disturbance, as a
         share of |I_H1| of the undisturbed state (default 0.05, at least
         [`STEP_MIN_A`][groundfault.disturbances.STEP_MIN_A]).
+    exclude_saturation : bool
+        Leave the windows with saturated samples of the fault current (plateaus, a saturated core, jumps – the scan of
+        [`groundfault.saturation.scan`][groundfault.saturation.scan], table ``saturation``) out of the reference
+        (default True): the harmonics then rest on free samples only. False: they are only reported.
+    f1_source : str
+        Fundamental frequency of the steady-state interval: ``"interval"`` (estimated in it, default) or
+        ``"pre_fault"`` – taken from the pre-fault interval, for a fault stage of a few periods, which does not
+        determine it well enough ([`for_stage`][groundfault.evaluation.Settings.for_stage]).
 
     Raises
     ------
@@ -540,8 +586,9 @@ class Settings:
         ``transformer_voltage``), also for a value of the predecessor tool such as ``"mittel"`` (the message names
         the allowed values and the current name); for limits that are not a sequence of positive currents, a
         ``u_tp``/``f_factor`` that is not positive, an uncertainty margin outside 0 ≤ m < 1, a
-        ``pq_safety_factor`` that is not > 0, an ``exclude_disturbances`` that is not a bool, a
-        ``disturbance_threshold`` outside 0 < x < 1 or a ``transformer_sign`` other than None, +1 and −1.
+        ``pq_safety_factor`` that is not > 0, an ``exclude_disturbances`` or ``exclude_saturation`` that is not a
+        bool, an ``f1_source`` other than ``"interval"`` and ``"pre_fault"``, a ``disturbance_threshold`` outside
+        0 < x < 1 or a ``transformer_sign`` other than None, +1 and −1.
 
     Notes
     -----
@@ -582,10 +629,54 @@ class Settings:
     # disturbed states (active residual current increase, steps of the reactive component) are not the reference
     exclude_disturbances: bool = True
     disturbance_threshold: float = dist.THRESHOLD    # smallest step as a share of |I_H1| of the undisturbed state
+    exclude_saturation: bool = True            # windows with saturated samples of the fault current: not the reference
+    f1_source: str = "interval"                # f1 of the steady state: "interval" | "pre_fault"
 
     def __post_init__(self):
         _check_settings(self)
         self.ires_limits = tuple(float(x) for x in self.ires_limits)
+
+    @classmethod
+    def for_stage(cls, duration_s: float, f_nominal: float = 50.0, settle_ms: float = 1.0, **changes) -> "Settings":
+        """Settings for a short stage of a fault, e.g. the single-phase earth fault before a double earth fault.
+
+        The window holds the largest whole number of periods that fits into the stage after ``settle_ms`` (at most
+        10 periods, i.e. 200 ms at 50 Hz), with a rectangular window (exact over whole periods); the hop is one
+        period; ``dc="fit"`` separates the decaying DC component, which a high-pass cannot in a few periods; f1 comes
+        from the pre-fault interval.
+
+        Parameters
+        ----------
+        duration_s : float
+            Length of the stage in s.
+        f_nominal : float, optional
+            Rated network frequency in Hz.
+        settle_ms : float, optional
+            Time after the change of the fault that is left out, in ms.
+        **changes
+            Further settings, e.g. ``harmonics``.
+
+        Returns
+        -------
+        Settings
+
+        Raises
+        ------
+        ValueError
+            If the stage holds less than one period.
+
+        Examples
+        --------
+        >>> e = Settings.for_stage(0.25)
+        >>> round(e.T_win, 3), round(e.T_hop, 3), e.window, e.dc, e.f1_source
+        (0.2, 0.02, 'rectangular', 'fit', 'pre_fault')
+        """
+        period = 1.0 / float(f_nominal)
+        n = min(10, int(math.floor((float(duration_s) - 1e-3 * settle_ms) / period + 1e-9)))
+        if n < 1:
+            raise ValueError(tr("evaluation.stage_too_short", ms=1e3 * float(duration_s), period=1e3 * period))
+        return cls(**{**dict(f_nominal=float(f_nominal), T_win=n * period, T_hop=period, window="rectangular",
+                             dc="fit", f1_source="pre_fault"), **changes})
 
     def current_orders(self) -> List[int]:
         """Assessed orders of the fault current, always including the fundamental (sorted)."""
@@ -646,8 +737,10 @@ def _check_settings(e: Settings) -> None:
             raise ValueError(tr("evaluation.uncertainty_invalid", name=name, value=value))
     if not _positive(e.pq_safety_factor):
         raise ValueError(tr("evaluation.factor_invalid", name="pq_safety_factor", value=e.pq_safety_factor))
-    if not isinstance(e.exclude_disturbances, (bool, np.bool_)):
-        raise ValueError(tr("evaluation.bool_invalid", name="exclude_disturbances", value=e.exclude_disturbances))
+    for name in ("exclude_disturbances", "exclude_saturation"):
+        if not isinstance(getattr(e, name), (bool, np.bool_)):
+            raise ValueError(tr("evaluation.bool_invalid", name=name, value=getattr(e, name)))
+    check_option("f1_source", e.f1_source, ("interval", "pre_fault"))
     try:
         ok = not isinstance(e.disturbance_threshold, bool) and 0.0 < float(e.disturbance_threshold) < 1.0
     except (TypeError, ValueError):
@@ -839,11 +932,14 @@ class _BlockAnalysis:
 
 
 def _analyse(name: str, i0: int, block: np.ndarray, rec: Recording, roles: RoleAssignment,
-                e: Settings, T_hop: Optional[float] = None) -> _BlockAnalysis:
-    """Frequency estimation, window grid, true RMS values and phasors of all channels of one interval."""
+                e: Settings, T_hop: Optional[float] = None, f1: Optional[dict] = None) -> _BlockAnalysis:
+    """Frequency estimation (unless ``f1`` gives it), window grid, true RMS values and phasors of all channels of one
+    interval."""
     fs = rec.fs
     ref, ref_name = _reference_signal(block, roles)
-    if e.estimate_frequency:
+    if f1 is not None:
+        f1 = dict(f1)
+    elif e.estimate_frequency:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             f1 = dsp.estimate_f1(ref[np.isfinite(ref)], fs, e.f_nominal, e.f1_method)
@@ -1130,12 +1226,21 @@ def evaluate(rec: Recording, intervals: Intervals, settings: Optional[Settings] 
     if rec.fs < 20 * e.f_nominal:
         raise ValueError(tr("evaluation.sampling_rate_too_low", fs=rec.fs))
     shift_ = _shift(rec, roles, alignment)
-    bl = load_blocks(rec, {"steady_state": intervals.steady_state, "pre_fault": intervals.pre_fault,
-                            "post_fault": intervals.post_fault}, shift_)
-    bl = condition_blocks(bl, rec, e)      # high-pass on every interval (mirror padding), then the mean per window
-    st = _analyse("steady_state", *bl["steady_state"], rec, roles, e)
+    raw = load_blocks(rec, {"steady_state": intervals.steady_state, "pre_fault": intervals.pre_fault,
+                             "post_fault": intervals.post_fault}, shift_)
+    bl = condition_blocks(raw, rec, e)     # high-pass on every interval (mirror padding), then the mean per window
+    hints.extend(_dc_decay(raw["steady_state"][1], roles, rec.fs, e))
     vf = _analyse("pre_fault", *bl["pre_fault"], rec, roles, e) if "pre_fault" in bl else None
+    f1_fixed = None
+    if e.f1_source == "pre_fault":
+        if vf is None:
+            hints.append(tr("evaluation.f1_pre_fault_missing"))
+        else:
+            f1_fixed = dict(vf.f1, plausible=True, note=tr("evaluation.f1_from_pre_fault", f1=vf.f1["f1_used"]))
+            hints.append(f1_fixed["note"])                # the estimate itself is checked in the pre-fault interval
+    st = _analyse("steady_state", *bl["steady_state"], rec, roles, e, f1=f1_fixed)
     nf = _analyse("post_fault", *bl["post_fault"], rec, roles, e) if "post_fault" in bl else None
+    scan = _saturation_scan(rec, roles, intervals, e)
     for b in (st, vf, nf):
         if b is not None and not b.f1["plausible"]:
             hints.append(tr("evaluation.f1_implausible", interval=b.name, note=b.f1.get("note", ""),
@@ -1178,6 +1283,7 @@ def evaluate(rec: Recording, intervals: Intervals, settings: Optional[Settings] 
                 hints.append(tr("disturbances.no_reference", parts=parts))
                 found.segments["used"] = True
         hints.extend(found.notes())
+    use, saturated = _without_saturation(scan, st, ires, intervals, e, use, hints)
     if ires is not None and use.any():
         r = np.where(use, st.rms[:, ires.index], -np.inf)
         wi = int(np.argmax(r))
@@ -1197,6 +1303,10 @@ def evaluate(rec: Recording, intervals: Intervals, settings: Optional[Settings] 
                    post_fault=nf, max_index=wi, polarity=1, hints=hints, disturbances=found, reference=use)
     if found is not None:
         res.tables["steady_state_segments"] = found.segments
+    if scan is not None:
+        res.tables["saturation"] = scan
+    if saturated:
+        res.values["saturation"] = saturated
     _assessment_quantities(res, z_fault_ohm)
     _voltage_analysis(res)
     _harmonic_scaling(res)
@@ -1230,6 +1340,87 @@ def _covered(t_mid: np.ndarray, t_ref: np.ndarray, T_win: float) -> np.ndarray:
     out = np.zeros(len(t_mid), bool)
     for a, b in spans:
         out |= (t_mid - half >= a - 1e-9) & (t_mid + half <= b + 1e-9)
+    return out
+
+
+def _saturation_scan(rec: Recording, roles: RoleAssignment, intervals: "Intervals",
+                     e: Settings) -> Optional[pd.DataFrame]:
+    """Scan of every channel of the recording for saturation and artefacts
+    ([`groundfault.saturation.scan`][groundfault.saturation.scan]) with the sensor models of the corrections file;
+    channel names are the short names."""
+    from . import saturation
+    try:
+        x = rec.read(0, rec.n)
+    except Exception:                                 # e.g. a recording without samples
+        return None
+    if x.ndim != 2 or x.shape[0] < 4:
+        return None
+    chans = [k for k in roles.channels if k.role]
+    models = getattr(rec, "sensors", None) or {}
+    sensors = {k.short: models[rec.channel_names[k.index]] for k in chans if rec.channel_names[k.index] in models}
+    groups = [[k.short for k in roles.with_role("i_res")]] if len(roles.with_role("i_res")) > 1 else []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return saturation.scan(np.arange(rec.n) / rec.fs, {k.short: x[:, k.index] for k in chans}, sensors,
+                               rest=intervals.pre_fault, f1=e.f_nominal, groups=groups,
+                               cores=[k.short for k in chans if k.role.startswith("i_")])
+
+
+def _without_saturation(scan: Optional[pd.DataFrame], st: _BlockAnalysis, ires, intervals: "Intervals", e: Settings,
+                        use: np.ndarray, hints: List[str]) -> Tuple[np.ndarray, dict]:
+    """Hints on the saturated ranges inside the steady-state interval; the windows with saturated samples of the
+    fault current left out of the reference (``Settings.exclude_saturation``). Returns the reference and what was
+    done: ``windows`` (of the reference before), ``saturated`` (of them with saturated samples), ``excluded``
+    (left out), ``exclude`` (the setting) – empty without saturated samples of the fault current."""
+    if scan is None or scan.empty:
+        return use, {}
+    a, b = intervals.steady_state
+    inside = scan[(scan["to_s"] >= a) & (scan["from_s"] <= b)]
+    for channel, g in inside.groupby("channel", sort=False):
+        offset = g[(g["kind"] == "offset") & (g["from_s"] <= a)]
+        if len(offset):
+            hints.append(tr("evaluation.saturation_offset", channel=channel, stop=float(offset["to_s"].max())))
+        other = g[g["kind"] != "offset"]
+        if len(other):
+            hints.append(tr("evaluation.saturation_found", channel=channel, start=float(other["from_s"].min()),
+                            stop=float(other["to_s"].max()),
+                            kinds=", ".join(i18n.value_label("kind", k) for k in dict.fromkeys(other["kind"]))))
+    rows = inside[(inside["channel"] == ires.short) & inside["kind"].isin(("plateau", "core", "jump"))] \
+        if ires is not None else inside.iloc[:0]
+    half = e.T_win / 2.0
+    hit = np.zeros(len(st.t_mid), bool)
+    for r in rows.itertuples():
+        hit |= (st.t_mid + half >= r.from_s) & (st.t_mid - half <= r.to_s)
+    if not (use & hit).any():
+        return use, {}
+    info = dict(channel=ires.short, windows=int(use.sum()), saturated=int((use & hit).sum()), excluded=0,
+                exclude=bool(e.exclude_saturation))
+    if not e.exclude_saturation:
+        return use, info
+    if (use & ~hit).any():
+        hints.append(tr("evaluation.saturation_excluded", count=info["saturated"], total=info["windows"]))
+        return use & ~hit, dict(info, excluded=info["saturated"])
+    hints.append(tr("evaluation.saturation_everywhere"))
+    return use, info
+
+
+def _dc_decay(block: np.ndarray, roles: RoleAssignment, fs: float, e: Settings) -> List[str]:
+    """Hints on channels of the fault current and of the probes whose DC component (mean over one period) differs
+    between the first and the last period of the steady-state interval by more than 5 % of the amplitude of the last
+    period – a DC component that has not decayed. None with ``dc="fit"`` on a short interval, which separates it."""
+    T = int(round(fs / e.f_nominal))
+    if block.shape[0] < 3 * T or (e.dc == "fit" and block.shape[0] <= _FIT_MAX_S * fs):
+        return []
+    out = []
+    for k in roles.with_role("i_res") + roles.with_role("u_e") + roles.with_role("u_t"):
+        x = block[:, k.index]
+        if not np.isfinite(x).all():
+            continue
+        change = float(np.mean(x[-T:]) - np.mean(x[:T]))
+        amp = math.sqrt(2) * float(np.std(x[-T:]))
+        if amp > 0 and abs(change) > 0.05 * amp:
+            out.append(tr("evaluation.dc_not_decayed", channel=k.short, change=change, unit=k.unit,
+                          pct=100 * abs(change) / amp, dc=e.dc))
     return out
 
 
@@ -2081,6 +2272,9 @@ def _result_set(res: Result, rec: Recording, z_fault_ohm, metadata: dict, alignm
     meta.update({k: v for k, v in metadata.items() if v is not None})
     if getattr(rec, "corrections", None):
         meta["corrections"] = [dict(k) for k in rec.corrections]
+    if getattr(rec, "sensor_info", None):                # type, range and poles of the corrections file
+        meta["sensors"] = {k.short: dict(rec.sensor_info[k.name]) for k in res.roles.channels
+                           if k.name in rec.sensor_info}
     if getattr(rec, "unit_conversions", None):
         meta["unit_conversions"] = [dict(k) for k in rec.unit_conversions]
     res.result_set = {
@@ -2120,6 +2314,8 @@ def _result_set(res: Result, rec: Recording, z_fault_ohm, metadata: dict, alignm
         res.result_set["transformer"] = _json_simple(res.values["transformer"])
     if "transformer_divider" in res.values:                 # HV share from HV and MV voltages (voltage divider)
         res.result_set["transformer_divider"] = _json_simple(res.values["transformer_divider"])
+    if "saturation" in res.values:                          # windows with saturated samples of the fault current
+        res.result_set["saturation"] = _json_simple(res.values["saturation"])
     # all tables (for campaign evaluations and report tables without raw data)
     for t, df in res.tables.items():
         if df is None or df.empty:

@@ -87,6 +87,7 @@ _PASSIVE_TOL_OHM = 0.05                 # line_from_fault: tolerance of the resi
 _HOW = ("median", "mean", "latest")
 _MODES = ("loo", "pairwise", "chain")
 _REFERENCES = ("LE", "LL", "seq")
+_VOLTAGE_AT = ("busbar", "fault")
 
 
 # ============================================================================================ model contents
@@ -308,6 +309,8 @@ class Forecast:
         Hints.
     line : Line, optional
         Line between the busbar and the fault location.
+    voltage_at : {"busbar", "fault"}
+        Where the voltages were measured before the fault.
     """
 
     currents: pd.DataFrame
@@ -321,6 +324,7 @@ class Forecast:
     line: Optional[Line] = None
     factor: Dict[int, float] = field(default_factory=dict)
     T: Dict[int, complex] = field(default_factory=dict)
+    voltage_at: str = "busbar"
 
     @property
     def IH(self) -> pd.Series:
@@ -468,10 +472,12 @@ def _voltage_frames(voltages, reference: str, percent_of: Optional[float]) -> Di
     return {"": frame(voltages)}
 
 
-def _line_hints(line: Optional[Line], orders: Iterable[int]) -> List[str]:
+def _line_hints(line: Optional[Line], orders: Iterable[int], voltage_at: str = "busbar") -> List[str]:
     if line is None:
         return []
-    out = [tr("forecast.line_used", line=line.name or "–")]
+    out = [tr("forecast.line_used" if voltage_at == "busbar" else "forecast.line_used_fault", line=line.name or "–")]
+    if voltage_at == "busbar":
+        out.append(tr("forecast.line_busbar_voltage", line=line.name or "–"))
     ords = sorted(int(m) for m in orders)
     if ords:
         given = [m for m in ords if line.source(m) in ("loop", "orders")]
@@ -812,8 +818,8 @@ class NetworkModel:
 
     def line_from_fault(self, data: FaultData, Z_F: complex = 0.0, *,
                         z0: Union[str, Mapping[int, complex]] = "tests", orders: Optional[Iterable[int]] = None,
-                        min_dU0_V: float = 0.5, two_source: Union[str, Iterable[int], None] = "zero_sequence"
-                        ) -> Dict[int, complex]:
+                        min_dU0_V: float = 0.5, two_source: Union[str, Iterable[int], None] = "zero_sequence",
+                        U_pre_location: Optional[Mapping[int, complex]] = None) -> Dict[int, complex]:
         """Loop contribution of the line per order from a recorded earth fault behind it – a measurement of the line
         at the harmonic orders from the busbar alone.
 
@@ -826,6 +832,9 @@ class NetworkModel:
 
             Z_qL,m = −U_L,bus,m/I_F,m − Z_F
 
+        This takes the voltages before the fault as equal at both ends of the line. Where the network behind the line
+        changes them along the feeder, the busbar voltage during the fault contains that difference as well: with
+        ``U_pre_location`` it is removed, U_L,bus,m − (U_L,bus,pre,m − U_L,loc,pre,m) takes the place of U_L,bus,m.
         The result goes into a [`Line`][groundfault.forecast.line.Line] as ``loop``. The shunt capacitance of the line
         carries part of the zero-sequence current; the estimate holds for a line short against a quarter wavelength
         (a few per cent for some kilometres of cable at 250 Hz). A result that is not resistive-inductive (real or
@@ -844,6 +853,10 @@ class NetworkModel:
             As in [`add_fault`][groundfault.forecast.model.NetworkModel.add_fault].
         orders : iterable of int, optional
             Orders (default: all orders with Z_0 of the tests).
+        U_pre_location : mapping, optional
+            ``{order: phasor in V}`` – voltage of the faulted phase at the fault location before the fault, in the
+            phase reference of the busbar voltages of ``data`` (recorders synchronised in time). Without it the
+            voltages before the fault count as equal at both ends.
 
         Returns
         -------
@@ -893,6 +906,8 @@ class NetworkModel:
             if abs(I_F) == 0:
                 continue
             U_bus = -source_voltage(pf, data.U_fault[m])           # faulted phase at the busbar during the fault
+            if U_pre_location is not None and m in U_pre_location:   # less the difference along the line before
+                U_bus -= -source_voltage(pf, data.U_pre[m]) - complex(U_pre_location[m])
             z = complex(-U_bus / I_F - complex(Z_F))
             if z.real < -_PASSIVE_TOL_OHM or z.imag < -_PASSIVE_TOL_OHM:
                 active.append(m)                                   # a series line is resistive-inductive
@@ -1033,8 +1048,9 @@ class NetworkModel:
                  kinds: Iterable[str] = ("test", "fault"), reference: str = "LE",
                  percent_of: Optional[float] = None, fundamental_A: Optional[float] = None,
                  rest_A: Union[str, float, None] = "calibration",
-                 upstream: Optional[Mapping[int, complex]] = None, line: Any = None, form: str = "complex") -> Forecast:
-        """Forecast of the harmonic residual current from harmonic voltages of the busbar.
+                 upstream: Optional[Mapping[int, complex]] = None, line: Any = None, form: str = "complex",
+                 voltage_at: str = "busbar") -> Forecast:
+        """Forecast of the harmonic residual current from the harmonic voltages before the fault.
 
         Parameters
         ----------
@@ -1072,14 +1088,19 @@ class NetworkModel:
             Harmonic content outside the forecast orders: ``"calibration"`` = largest value of the tests, a number,
             or None/0.
         line : Line, mapping or list, optional
-            Line between the busbar and a fault location in the network: Z_qL,m is added to the loop, the source is
-            the voltage of the busbar.
+            Line between the busbar and a fault location in the network: Z_qL,m is added to the loop.
+        voltage_at : {"busbar", "fault"}, optional
+            Where ``voltages`` were measured before the fault: at the busbar (default) or at the fault location. The
+            source of the loop is the voltage at the fault location (Thevenin there); behind a line the busbar
+            voltage stands in for it, and a hint says so – a long line and the network behind it change the harmonic
+            voltages along the feeder.
 
         Returns
         -------
         Forecast
         """
         check_option("reference", reference, _REFERENCES)
+        check_option("voltage_at", voltage_at, _VOLTAGE_AT)
         line = as_line(line)
         terms = self.source_terms(orders, how=how, two_source=two_source, kinds=kinds, upstream=upstream, form=form)
         frames = _voltage_frames(voltages, reference, percent_of)
@@ -1153,11 +1174,11 @@ class NetworkModel:
             zser = abs(order_value(Z_F, T.order, "Z_F") + (line.Zq(T.order) if line is not None else 0j))
             if T.kind == "constant" and T.order in currents.columns and zser < T.Z_F_constant - 1e-9:
                 hints.append(tr("forecast.constant_smaller_zf", order=T.order, z=T.Z_F_constant, zf=zser))
-        hints.extend(_line_hints(line, currents.columns))
+        hints.extend(_line_hints(line, currents.columns, voltage_at))
         return Forecast(currents=currents, voltages=voltages_used, terms=terms, Z_F=Z_F,
                         margin={m: margin.get(m, 0.0) for m in currents.columns}, I1=I1, rest_A=rest, hints=hints,
                         factor={m: factors.get(m, 1.0) for m in currents.columns}, T=T_n,
-                        line=line)
+                        line=line, voltage_at=voltage_at)
 
     # ------------------------------------------------------------------------------------ checks
     def _predict(self, terms: Mapping[int, SourceTerm], U_q: Mapping[int, complex], Zser: Callable[[int], complex],

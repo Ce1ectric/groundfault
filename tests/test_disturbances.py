@@ -262,6 +262,34 @@ def test_scan_waits_for_the_settled_fault_state(tmp_path):
         assert "Einschwingen nach dem Fehlereintritt bis" in d.text()
 
 
+def test_scan_begins_after_the_saturation_of_the_fault_current(tmp_path):
+    """A decaying DC component (150 A, τ = 0.3 s) drives the integrator of a Rogowski coil (range 1.3 times the steady
+    peak) into saturation right after the fault inception; its offset rings until about 3.4 s, the second sensor shows
+    none. The scan – and with it the suggestion – begins after it, the text says why; without the saturation nothing
+    changes."""
+    from groundfault import detect_roles, write_comtrade
+    from groundfault.saturation import SensorModel
+    base = str(tmp_path / "SUB_0_10_000kHz.cfg")
+    demo.make_substation_recording(base, 0.0, duration=9.0, active_step=None, dc_offset=(150.0, 0.3))
+    with open_recording(base) as q:
+        x = q.read(0, q.n)
+        main = detect_roles(q.channel_names, q.units).main("i_res")
+        peak = np.nanmax(np.abs(x[int(4.5 * q.fs):int(5.5 * q.fs), main.index]))
+        y = SensorModel((-2.2 + 5.5j, -2.2 - 5.5j), (-1.3 * peak, 1.3 * peak)).record(x[:, main.index], q.fs)
+        signals = {nm: (unit, y if j == main.index else x[:, j])
+                   for j, (nm, unit) in enumerate(zip(q.channel_names, q.units))}
+        write_comtrade(str(tmp_path / "ROG_10_000kHz.cfg"), signals, q.fs, t_start=q.t_start)
+    d0 = disturbances.scan(open_recording(base))
+    d = disturbances.scan(open_recording(str(tmp_path / "ROG_10_000kHz.cfg")))
+    sat = d.meta["saturation"]
+    assert sat["channel"] == main.short and sat["shifted"] and 3.2 < sat["until_s"] < 3.7
+    assert d.meta["t_from_s"] >= sat["until_s"] and d.suggestion()[0] >= sat["until_s"]
+    assert d0.meta["saturation"] == {} and d0.meta["t_from_s"] < 3.0
+    with i18n.language("en"):
+        assert "Saturation of %s until %s s" % (main.short, i18n.format_number(sat["until_s"], 1, "fixed")) \
+            in d.text()
+
+
 def test_suggestion_prefers_a_range_of_at_least_one_second():
     """A short undisturbed range at the start (0.4 s before an active residual current increase) is no suggestion
     when a range of at least MIN_SUGGESTION_S follows; with short ranges only, the longest one is suggested."""

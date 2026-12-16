@@ -10,12 +10,13 @@ documents every applied correction in the hints, the plausibility table and the 
 Format (semicolon, decimal point or comma; edit with a spreadsheet program or a text editor; lines starting
 with ``#`` are comments)::
 
-    file;channel;factor;role;main_channel;distance_m;remark
-    SUB_7_5_*;ISp22;10;;;;CT ratio of the coil current set wrongly (reads a tenth)
-    SUB_*;ISp21;2;;;;clamp encloses only one of two parallel coil cables
-    *;IF3;;ignore;;;spare channel, not connected – do not evaluate
-    SUB_*;IF2;;;yes;;main fault-current channel (the CT at the fault location)
-    Station_*;UE?;;;;40;probes UEr/UEl at 40 m (distance not in the channel name)
+    file;channel;factor;role;main_channel;distance_m;sensor;range;poles;remark
+    SUB_7_5_*;ISp22;10;;;;;;;CT ratio of the coil current set wrongly (reads a tenth)
+    SUB_*;ISp21;2;;;;;;;clamp encloses only one of two parallel coil cables
+    *;IF3;;ignore;;;;;;spare channel, not connected – do not evaluate
+    SUB_*;IF2;;;yes;;core;1400;;main fault-current channel (the CT at the fault location)
+    Station_*;UE?;;;;40;;;;probes UEr/UEl at 40 m (distance not in the channel name)
+    Station_*;IF1;;;;;rogowski;600;-2.2+5.5j -2.2-5.5j;Rogowski coil, range 600 A peak
 
 * **file** – file name or pattern (``*`` any characters, ``?`` one character), with or without ``.cfg``/``.mat``; applies
   to the instantaneous-value and the RMS file if the pattern matches both (``SUB_7_5_*``).
@@ -31,9 +32,17 @@ with ``#`` are comments)::
   (``UEr``, ``UE``; ``UE_70m``/``U1m`` already carry it). Used for the touch-voltage detection (probe ≤ 1.5 m),
   the comparison with earthing measurements and the export to groundmeas (``measurement_distance_m``). The
   column may be missing (older files) and may stand anywhere before ``remark``.
+* **sensor**, **range**, **poles** – optional: type of the sensor (``rogowski``, ``core`` for an iron-core clamp or a
+  current transformer, ``hall``, ``divider``, ``probe``; German names such as ``Wandler`` too), its range as the
+  largest instantaneous value in the unit of the corrected channel (a rating in RMS values times √2; for a core the
+  peak value of the largest sinusoidal current without saturation) and the known poles of a Rogowski integrator in
+  1/s, separated by spaces. They describe the sensor for the scan for saturation and the reconstruction
+  ([`groundfault.saturation.sensor_model`][groundfault.saturation.sensor_model]). The minimum and maximum of a COMTRADE
+  channel describe the scaling of the export, not the range of the sensor. A range without a type is the input range of
+  the recorder. The columns may be missing and may stand anywhere before ``remark``.
 * **remark** – reason, who, when (shown with every applied correction).
 
-Files of the predecessor tool with German headers (``Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Bemerkung``)
+Files with German headers (``Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Sensor;Messbereich;Pole;Bemerkung``)
 and German values (``ignorieren``, ``ja``, ``i_pen_v``) are read as well. New files are written with the
 headers of the campaign layout ([`groundfault.layout`][groundfault.layout]).
 """
@@ -42,7 +51,7 @@ from __future__ import annotations
 import fnmatch
 import os
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
@@ -54,14 +63,16 @@ from .layout import ENGLISH, GERMAN, CampaignLayout, detect_layout, get_layout
 __all__ = ["CorrectionRule", "Corrections", "load", "open_corrected", "path_for", "write_template", "template",
            "parse_factor", "is_rms_channel", "COLUMNS", "HEADERS", "TEMPLATE", "NOTES_FOLDER", "FILENAME"]
 
-COLUMNS = ("file", "channel", "factor", "role", "main_channel", "distance_m", "remark")
+COLUMNS = ("file", "channel", "factor", "role", "main_channel", "distance_m", "sensor", "range", "poles", "remark")
 """Column names (English layout); the German layout uses [`HEADERS`][groundfault.corrections.HEADERS] ``["de"]``."""
 HEADERS = {"en": COLUMNS,
-           "de": ("Datei", "Kanal", "Faktor", "Rolle", "Hauptkanal", "Abstand_m", "Bemerkung")}
+           "de": ("Datei", "Kanal", "Faktor", "Rolle", "Hauptkanal", "Abstand_m", "Sensor", "Messbereich", "Pole",
+                  "Bemerkung")}
 """Header line per layout language."""
 #: accepted spellings of the header names (lower case) → column
 _HEADER_NAMES = {name.lower(): col for lang in HEADERS for name, col in zip(HEADERS[lang], COLUMNS)}
-_HEADER_NAMES.update({"main channel": "main_channel", "distance": "distance_m", "comment": "remark"})
+_HEADER_NAMES.update({"main channel": "main_channel", "distance": "distance_m", "comment": "remark",
+                      "type": "sensor", "sensortyp": "sensor", "bereich": "range"})
 NOTES_FOLDER = GERMAN.notes
 """Deprecated alias: the notes folder of the German layout (``0_Notizen``); use
 [`path_for`][groundfault.corrections.path_for]."""
@@ -73,27 +84,30 @@ _YES = {"yes", "y", "ja", "j", "x", "1", "true", "wahr"}
 
 _TEMPLATES = {
     "en": (
-        "file;channel;factor;role;main_channel;distance_m;remark\n"
+        "file;channel;factor;role;main_channel;distance_m;sensor;range;poles;remark\n"
         "# Corrections for this measurement campaign – applied automatically whenever a recording is read.\n"
         "# file: file name or pattern (* ?), channel: short name (e.g. ISp21) or pattern,\n"
         "# factor: multiplier (10 | 0.1 | 1/3 | -1 = polarity), role: e.g. i_res, i_coil, u_l1e or ignore,\n"
         "# main_channel: yes = main channel of its role, distance_m: probe distance in m if not in the channel name\n"
-        "# (e.g. UEr, UE), remark: reason, who, when.\n"
+        "# (e.g. UEr, UE), sensor: rogowski | core | hall | divider | probe, range: largest instantaneous value\n"
+        "# (peak) in the unit of the channel, poles: poles of a Rogowski integrator in 1/s, remark: reason, who, when.\n"
         "# Examples (remove the # to activate):\n"
-        "# SUB_7_5_*;ISp22;10;;;;CT ratio of the coil current set wrongly (reads a tenth)\n"
-        "# SUB_*;IF2;;;yes;;main fault-current channel\n"
-        "# Station*;UE;;;;40;probe at 40 m\n"),
+        "# SUB_7_5_*;ISp22;10;;;;;;;CT ratio of the coil current set wrongly (reads a tenth)\n"
+        "# SUB_*;IF2;;;yes;;core;1400;;main fault-current channel, clamp 1 kA RMS\n"
+        "# Station*;UE;;;;40;;;;probe at 40 m\n"),
     "de": (
-        "Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Bemerkung\n"
+        "Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Sensor;Messbereich;Pole;Bemerkung\n"
         "# Korrekturen für die Auswertung dieser Messkampagne – werden beim Einlesen automatisch angewendet.\n"
         "# Datei: Dateiname oder Muster (* ?), Kanal: Kurzname (z. B. ISp21) oder Muster,\n"
         "# Faktor: Multiplikator (10 | 0,1 | 1/3 | -1 = Polarität), Rolle: z. B. i_res, i_coil, u_l1e oder ignorieren,\n"
         "# Hauptkanal: ja = Hauptkanal seiner Rolle, Abstand_m: Sondenabstand in m, falls nicht im Kanalnamen\n"
-        "# (z. B. UEr, UE), Bemerkung: Begründung, wer, wann.\n"
+        "# (z. B. UEr, UE), Sensor: Rogowski | Wandler | Hall | Teiler | Tastkopf, Messbereich: größter Augenblickswert\n"
+        "# (Scheitelwert) in der Einheit des Kanals, Pole: Pole eines Rogowski-Integrators in 1/s,\n"
+        "# Bemerkung: Begründung, wer, wann.\n"
         "# Beispiele (zum Aktivieren das # entfernen):\n"
-        "# UW_7_5_*;ISp22;10;;;;Wandlerübersetzung des Spulenstroms falsch eingestellt (misst ein Zehntel)\n"
-        "# UW_*;IF2;;;ja;;Hauptkanal Fehlerstrom\n"
-        "# Station*;UE;;;;40;Sonde in 40 m\n"),
+        "# UW_7_5_*;ISp22;10;;;;;;;Wandlerübersetzung des Spulenstroms falsch eingestellt (misst ein Zehntel)\n"
+        "# UW_*;IF2;;;ja;;Wandler;1400;;Hauptkanal Fehlerstrom, Zange 1 kA effektiv\n"
+        "# Station*;UE;;;;40;;;;Sonde in 40 m\n"),
 }
 TEMPLATE = _TEMPLATES["en"]
 """Template of the English layout (see [`template`][groundfault.corrections.template])."""
@@ -142,6 +156,17 @@ i18n.register({
     "corrections.source": {
         "en": "{path}, line {line}",
         "de": "{path}, Zeile {line}"},
+    "corrections.sensor": {
+        "en": "{file}, line {line}: {problem}",
+        "de": "{file}, Zeile {line}: {problem}"},
+    "corrections.range": {
+        "en": "{file}, line {line}: {column} {value!r} is not a range (a positive number, e.g. 600 or 1,4e3)",
+        "de": "{file}, Zeile {line}: {column} {value!r} ist kein Messbereich (eine positive Zahl, z. B. 600 oder 1,4e3)"},
+    "corrections.poles": {
+        "en": "{file}, line {line}: {column} {value!r} are no poles (complex numbers in 1/s separated by spaces, "
+              "e.g. -2.2+5.5j -2.2-5.5j)",
+        "de": "{file}, Zeile {line}: {column} {value!r} sind keine Pole (komplexe Zahlen in 1/s, durch Leerzeichen "
+              "getrennt, z. B. -2.2+5.5j -2.2-5.5j)"},
 })
 
 
@@ -182,6 +207,44 @@ def _recording_name(rec) -> str:
     return getattr(rec, "source", None) or rec.cfg_path
 
 
+def _sensor_columns(d: Dict[str, str], name: str, number: int, written: Dict[str, str], separator: str):
+    """Type, range and poles of a line of the corrections file (checked)."""
+    from .saturation import sensor_model
+    kind = d.get("sensor", "").strip()
+    range_txt = d.get("range", "").strip()
+    poles_txt = d.get("poles", "").strip()
+    range_ = None
+    if range_txt:
+        try:
+            range_ = parse_factor(range_txt)
+        except ValueError:
+            range_ = -1.0
+        if not range_ > 0:
+            raise ValueError(tr("corrections.range", file=name, line=number, value=d.get("range"),
+                                column=written.get("range", "range")))
+    poles: Tuple[complex, ...] = ()
+    if poles_txt:
+        text = poles_txt.replace("|", " ")
+        if separator != ",":
+            text = text.replace(",", ".")
+        try:
+            poles = tuple(complex(p.replace("i", "j")) for p in text.split())
+        except ValueError:
+            raise ValueError(tr("corrections.poles", file=name, line=number, value=poles_txt,
+                                column=written.get("poles", "poles")))
+    if kind or range_ is not None:
+        try:
+            sensor_model(kind or "divider", range_, poles=poles)
+        except ValueError as e:
+            raise ValueError(tr("corrections.sensor", file=name, line=number, problem=str(e)))
+    return kind, range_, poles
+
+
+def _poles_text(poles: Sequence[complex]) -> str:
+    """Poles as in the corrections file."""
+    return " ".join(("%g%+gj" % (p.real, p.imag)) if p.imag else "%g" % p.real for p in poles)
+
+
 @dataclass
 class CorrectionRule:
     """One line of the corrections file.
@@ -197,6 +260,17 @@ class CorrectionRule:
     remark: str = ""
     line: int = 0
     distance_m: Optional[float] = None    # probe distance (earth potential) if not in the channel name
+    sensor: str = ""                      # type of the sensor (saturation.SENSOR_KINDS), "" = not given
+    range: Optional[float] = None         # largest instantaneous value in the unit of the channel
+    poles: Tuple[complex, ...] = ()       # poles of a Rogowski integrator in 1/s
+
+    def sensor_model(self):
+        """Sensor model of the columns ``sensor``, ``range``, ``poles`` (None without type and range; a range without
+        type is the input range of the recorder)."""
+        from .saturation import sensor_model
+        if not self.sensor and self.range is None:
+            return None
+        return sensor_model(self.sensor or "divider", self.range, poles=self.poles)
 
     def matches_file(self, filename: str) -> bool:
         """True if the rule applies to the recording ``filename`` (pattern with or without extension)."""
@@ -313,9 +387,11 @@ class Corrections:
                 if not (distance > 0):
                     raise ValueError(tr("corrections.distance", file=name, line=number, value=d.get("distance_m"),
                                         column=written.get("distance_m", "distance_m")))
+            sensor, range_, poles = _sensor_columns(d, name, number, written, separator)
             rules.append(CorrectionRule(file=d.get("file", "") or "*", channel=d.get("channel", ""), factor=factor,
                                         role=role, main_channel=d.get("main_channel", "").strip().lower() in _YES,
-                                        remark=d.get("remark", ""), line=number, distance_m=distance))
+                                        remark=d.get("remark", ""), line=number, distance_m=distance, sensor=sensor,
+                                        range=range_, poles=poles))
         return cls(rules, path)
 
     # ------------------------------------------------------------------ queries
@@ -325,13 +401,14 @@ class Corrections:
 
     def table(self) -> pd.DataFrame:
         """All rules as a table (columns ``line``, ``file``, ``channel``, ``factor``, ``role``, ``main_channel``,
-        ``distance_m``, ``remark``)."""
+        ``distance_m``, ``sensor``, ``range``, ``poles``, ``remark``)."""
         return pd.DataFrame([dict(line=r.line, file=r.file, channel=r.channel, factor=r.factor,
                                   role=("ignore" if r.role is None else r.role),
                                   main_channel="yes" if r.main_channel else "", distance_m=r.distance_m,
-                                  remark=r.remark)
+                                  sensor=r.sensor, range=r.range, poles=_poles_text(r.poles), remark=r.remark)
                              for r in self.rules], columns=["line", "file", "channel", "factor", "role",
-                                                             "main_channel", "distance_m", "remark"])
+                                                             "main_channel", "distance_m", "sensor", "range", "poles",
+                                                             "remark"])
 
     def _file_label(self) -> str:
         """``notes/corrections.csv`` – the file relative to its campaign folder (for messages)."""
@@ -389,20 +466,41 @@ class Corrections:
                 rec.set_correction(j, f, r.remark, tr("corrections.source", path=self._file_label(), line=r.line))
         self.hints = list(dict.fromkeys(hints))
         rec._corrections_applied = (self.path, len(self.rules))
+        rec.sensors, rec.sensor_info = self.sensors(rec), self.sensor_info(rec)
         return self.log(rec)
 
     def log(self, rec) -> pd.DataFrame:
         """Corrections of ``rec``: ``channel``, ``factor`` (this rule), ``factor_total`` (all rules and earlier
-        corrections), ``role``, ``main_channel``, ``distance_m``, ``line``, ``remark``."""
+        corrections), ``role``, ``main_channel``, ``distance_m``, ``sensor``, ``range``, ``poles``, ``line``,
+        ``remark``."""
         rows = []
         for r, j in self._pairs(rec):
             rows.append(dict(channel=short_name(rec.channel_names[j])[0], factor=r.factor,
                              factor_total=float(rec._cf[j]),
                              role=("ignore" if r.role is None else r.role),
-                             main_channel="yes" if r.main_channel else "", distance_m=r.distance_m, line=r.line,
-                             remark=r.remark))
+                             main_channel="yes" if r.main_channel else "", distance_m=r.distance_m, sensor=r.sensor,
+                             range=r.range, poles=_poles_text(r.poles), line=r.line, remark=r.remark))
         return pd.DataFrame(rows, columns=["channel", "factor", "factor_total", "role", "main_channel", "distance_m",
-                                           "line", "remark"])
+                                           "sensor", "range", "poles", "line", "remark"])
+
+    def sensors(self, rec) -> Dict[str, object]:
+        """``{channel name: sensor model}`` of the columns ``sensor``, ``range``, ``poles`` (the last rule of a
+        channel that gives them), with the range in the unit of the corrected channel."""
+        out = {}
+        for r, j in self._pairs(rec):
+            model = r.sensor_model()
+            if model is not None:
+                out[rec.channel_names[j]] = model
+        return out
+
+    def sensor_info(self, rec) -> Dict[str, Dict[str, object]]:
+        """``{channel name: {sensor, kind, range, poles}}`` of the columns ``sensor``, ``range``, ``poles`` as written
+        (``kind`` one of [`SENSOR_KINDS`][groundfault.saturation.SENSOR_KINDS]; a range without type is the input range
+        of the recorder, ``"divider"``) – for the result file and the report."""
+        from .saturation import sensor_kind
+        return {rec.channel_names[j]: dict(sensor=r.sensor, kind=sensor_kind(r.sensor or "divider"), range=r.range,
+                                           poles=[[p.real, p.imag] for p in r.poles])
+                for r, j in self._pairs(rec) if r.sensor or r.range is not None}
 
     def role_overrides(self, rec) -> Dict[str, Optional[str]]:
         """``{channel name: role}`` for [`groundfault.detect_roles`][groundfault.channels.detect_roles] (``None`` =

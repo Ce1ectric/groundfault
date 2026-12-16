@@ -34,6 +34,49 @@ not change.
   name, rows of the key results and sentences of the summary.
 - `demo.make_evolving_fault_recording` – a double earth fault with saturated sensors and known solution; documentation
   page "Evolving faults and saturated sensors".
+- **Saturated sensors of every kind** (`groundfault.saturation`, decision of 2026-12-16): one interface – record,
+  invert, valid samples – for every sensor. `SensorModel` describes a high-pass with the memory of an integrator
+  (Rogowski coil) or, with `poles=()`, clipping without memory (input range of the recorder, divider, probe, Hall
+  clamp); `CoreSensor` an iron-core clamp or current transformer, whose core saturates once its flux reaches the knee,
+  so that the samples up to the knee in every half period stay valid (`fit_core`); `sensor_model` builds one from the
+  type and the range (`SENSOR_KINDS`). `reconstruct` takes any of them; without a reference (`reference=None`) it fits
+  a model of the current – harmonics and a DC component that decays from the start of each stage (`breaks`) – to the
+  free segments, and `max_gap_ms` leaves longer gaps unfilled, with a hint. `scan` lists the saturated ranges and
+  artefacts of every channel over the whole recording (`SCAN_COLUMNS`): plateaus at a limit, also on one side only
+  where a DC component drives the sensor there; the offset after a plateau that decays with the time constants of the
+  sensor; a DC component that the redundant channels do not show; the signs of a saturating core; jumps of a probe.
+  `evidence` sets the same current from several methods side by side per stage, the best evidence first, with the
+  basis of each (`measured`, `reference`, `model`) and the share of reconstructed samples.
+- **Type, range and poles of every sensor** in the corrections file (optional columns `sensor`, `range`, `poles`,
+  German `Sensor`, `Messbereich`, `Pole`) – the range as the largest instantaneous value; the minimum and maximum of a
+  COMTRADE channel describe the scaling of the export, not the range of the sensor. The scan and the reconstruction use
+  them, and the Word report lists them.
+- **Saturation in every evaluation**: `evaluate` scans the whole recording (table `saturation`, also in the result
+  file and in the Word report with what was done with each range). Windows of the steady-state interval with saturated
+  samples of the fault current are left out of the reference (`Settings.exclude_saturation`, default True), with a
+  hint; another hint says when the DC component of a channel has not decayed in the steady-state interval.
+  `disturbances.scan` lets the proposed interval begin after a saturation of the fault current and the offset that
+  follows it.
+- **Short stages in `evaluate`**: `Settings(f1_source="pre_fault")` takes the network frequency of the interval before
+  the fault – a few periods do not determine it well enough –, and `Settings.for_stage(duration_s)` gives window, hop,
+  DC removal and f1 source for a stage of a given length.
+- **Stages found automatically** (`stages.scan_stages`): the steps of the half-period RMS values of the line-to-earth
+  voltages and of further signals such as the earth potential rise divide the recording into ranges – a range begins
+  after the last steady state before its step, also where a decaying DC component delays the step –, each with the
+  type of the fault from the fundamental of the three voltages (`single_phase`, `two_phase_earth`, `three_phase`,
+  `two_phase`, `displacement`, `undisturbed`, `de_energized`) and the faulted phases. The stages of the fault go
+  straight to `evaluate_stages`.
+- **Hint on a current through the earthing system at the fundamental** (`station.frequency_selective`): where the
+  angle of U/I_F at 50 Hz differs by more than `TRANSIT_ANGLE_DEG` (30°) from the value that the harmonics give for it
+  (U/I_F linear in the order, extrapolated to the order 1), a hint names the likely causes – the capacitive earth-fault
+  current of the cables behind the station, which returns through their shields, or a reduction factor that changes
+  strongly with the frequency – and the shield currents that tell them apart; the groundmeas export passes it on.
+  `demo.make_station_recording(…, transit=…)` adds such a current.
+- **Voltage before the fault at the fault location** (`NetworkModel.forecast(…, voltage_at="fault")`): behind a line
+  the source of the loop is the voltage at the fault location, and a long line with the network behind it changes the
+  harmonic voltages along the feeder; with the busbar voltage – the default – and a line a hint says so.
+  `line_from_fault(…, U_pre_location=…)` removes the difference of the voltages before the fault along the line from
+  the measurement of the line (phasors on the reference of the busbar recording).
 - **Margin from comparisons with measured earth faults** (`forecast.tolerance_factor`): the one-sided tolerance limit
   of the ratios q = forecast/measurement, s_Z = exp(k_N·s − m) with m and s the mean and the standard deviation of
   ln q and k_N the factor of the one-sided tolerance limit of a normal distribution (non-central t,
@@ -128,6 +171,9 @@ not change.
   task only, so that two users of one process (two tabs of the GUI, a job in the background) work in different
   languages; `set_language` sets the default of everything else as before.
 
+- **Windows with saturated samples of the fault current** are no longer the reference of the steady-state interval
+  (`Settings.exclude_saturation=False` keeps them, as before); results of such recordings change.
+
 ### Deprecated
 
 - **The estimates from network data alone (V0 to V2)** – the forecast concentrates on the transformer node (V3) and
@@ -146,6 +192,8 @@ not change.
   step (an active residual current increase, a network change). So far, depending on the noise, the window was
   sometimes labelled as the reference while it was left out of it.
 - Deprecated pandas calls (`dayofweek`, enlarging a frame with `.at`) replaced; pandas 3 warned about them.
+- The network frequency of a short clean section (a few periods) no longer counts as implausible for a weak 50-Hz
+  peak: the reference band of the prominence (`dsp.f1_spectral`) is now wider than the main lobe of the window.
 
 ## [3.7.0] - 2026-11-20
 
