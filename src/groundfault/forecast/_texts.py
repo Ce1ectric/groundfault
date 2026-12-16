@@ -30,6 +30,11 @@ i18n.register({
     "forecast.factor_invalid": {
         "en": "factor must be a positive number (or one per order), not {value!r}.",
         "de": "factor muss eine positive Zahl sein (oder eine je Ordnung), nicht {value!r}."},
+    "forecast.zero_sequence_orders": {
+        "en": "zero_sequence_A and fundamental_A: {orders} – only orders of the zero sequence (3, 9, 15 …) without an "
+              "estimate of their own, and currents ≥ 0 in A.",
+        "de": "zero_sequence_A und fundamental_A: {orders} – nur Ordnungen des Nullsystems (3, 9, 15 …) ohne eigene "
+              "Schätzung und Ströme ≥ 0 in A."},
     "forecast.T_missing": {
         "en": "The earth potential rise needs the transfer impedance T per order – give T to forecast().",
         "de": "Die Erdungsspannung braucht die Übertragungsimpedanz T je Ordnung – T an forecast() übergeben."},

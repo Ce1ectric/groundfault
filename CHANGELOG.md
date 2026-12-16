@@ -58,6 +58,11 @@ not change.
   upstream impedance and that of the HV network, the check of the values from S″_k and the nameplate; they may be
   given as `Z_up` and `Z_hv` to `mv_network_series`. Which recordings or sections are driven from the MV side
   (`hv_share`) is the user's choice.
+- **Orders of the zero sequence and the fundamental without an earth fault** (`estimates_without_fault(…,
+  zero_sequence_A=…, fundamental_A=…)`): the orders 3, 9, 15 … have no estimate without an earth fault (their source
+  arises in the fault); a current per such order given by the user – from a staged test or an assumption, no
+  default – stands in its own row (`given`) and enters I_H, and with the fundamental the table ends with `I_1` and
+  `I_RES` (with `T` also their earth potential rise).
 - `forecast.impedance_at_order(R1, X1, m, resistance=…)` – the impedance at the orders from R and X at the
   fundamental as the short-circuit calculation delivers them (c = 1.1), with the rule for the resistance chosen by the
   user (`"constant"` or `"proportional"`, no default).

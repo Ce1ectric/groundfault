@@ -3,6 +3,7 @@
 potential rise per order U_E,n = |I_F,n|·|T_n| and the weighting τ_n = |T_n|/T_1 of the assessment."""
 import math
 
+import numpy as np
 import pytest
 
 from groundfault import equivalent_source, i18n
@@ -124,3 +125,32 @@ def test_equivalent_source_with_the_earthing_impedance_per_order(demo_results):
     assert per["IH"] == pytest.approx(math.sqrt(sum(v ** 2 for v in per["parts"].values()) + per["IH_rest"] ** 2))
     with pytest.raises(ValueError):
         equivalent_source.ires_at_impedance(series, {orders[0]: 1.0})
+
+
+def test_zero_sequence_currents_and_the_fundamental_without_an_earth_fault():
+    """The orders of the zero sequence have no estimate without an earth fault – their source arises in the fault. A
+    current per such order, given by the user, enters I_H; with the fundamental the table ends with I_1 and I_RES, and
+    with T the earth potential rise covers all of them."""
+    T0 = {**T, 3: complex(1.1, 0.9), 9: complex(0.8, 2.6)}
+    t = fc.estimates_without_fault(U, I_C, U_LE, Z_UP, I_L=I_L, Z_mv=Z_MV, v0_to_v2=False,
+                                   zero_sequence_A={3: 12.0, 9: 2.0}, fundamental_A=25.0, T=T0)
+    assert list(t.order) == [3, 5, 7, 9, "I_H", "I_1", "I_RES"]
+    rows = t.set_index("order")
+    assert list(rows.given) == [True, False, False, True, False, True, False]
+    assert rows.loc[3, "V3_A"] == 12.0 and np.isnan(rows.loc[3, "U_V"])
+    est = fc.estimates_without_fault(U, I_C, U_LE, Z_UP, I_L=I_L, Z_mv=Z_MV, v0_to_v2=False).set_index("order")
+    IH = math.sqrt(est.loc[5, "V3_A"] ** 2 + est.loc[7, "V3_A"] ** 2 + 12.0 ** 2 + 2.0 ** 2)
+    assert rows.loc["I_H", "V3_A"] == pytest.approx(IH)
+    assert rows.loc["I_1", "V3_A"] == 25.0 and rows.loc["I_RES", "V3_A"] == pytest.approx(math.hypot(25.0, IH))
+    assert rows.loc[9, "U_E_V"] == pytest.approx(2.0 * abs(T0[9]))
+    UH = math.sqrt(sum((rows.loc[m, "V3_A"] * abs(T0[m])) ** 2 for m in (3, 5, 7, 9)))
+    assert rows.loc["I_H", "U_E_V"] == pytest.approx(UH)
+    assert rows.loc["I_1", "U_E_V"] == pytest.approx(25.0 * abs(T0[1]))
+    assert rows.loc["I_RES", "U_E_V"] == pytest.approx(math.hypot(25.0 * abs(T0[1]), UH))
+    with i18n.language("en"):
+        with pytest.raises(ValueError, match="zero sequence"):
+            fc.estimates_without_fault(U, I_C, U_LE, Z_UP, I_L=I_L, Z_mv=Z_MV, v0_to_v2=False,
+                                       zero_sequence_A={5: 1.0})
+        with pytest.raises(ValueError, match="9"):
+            fc.estimates_without_fault(U, I_C, U_LE, Z_UP, I_L=I_L, Z_mv=Z_MV, v0_to_v2=False,
+                                       zero_sequence_A={3: 12.0, 9: 2.0}, T={**T, 3: 1.0})
