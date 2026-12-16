@@ -283,3 +283,18 @@ def test_main_channel_and_overrides_with_former_and_unknown_roles():
     with i18n.language("en"), pytest.raises(ValueError, match="^overrides='strom' is not allowed – allowed: 'u_l1e'"):
         detect_roles(names, ["A"] * 3, overrides={"IF1": "strom"})
     assert not detect_roles(names, ["A"] * 3, overrides={"IF1": None}).has("i_res")
+
+
+def test_mv_voltages_with_the_suffix_ms():
+    """Some recorder exports name the busbar voltages of both levels by a suffix: ``UL1E HS`` (HV) and ``UL1E MS``
+    (MV). The MV suffix gives the MV roles, also in a recording with both levels."""
+    assert detect_role("UL1E MS", "V") == ("u_l1e", None)
+    assert detect_role("UL3E MS", "kV") == ("u_l3e", None)
+    assert detect_role("U2MS", "V") == ("u_l2e", None)
+    assert detect_role("UL12 MS", "V") == ("u_l12", None)
+    assert detect_role("UL1E HS", "V") == ("u_hv_l1e", None)
+    assert detect_role("U30m", "V") == ("u_e", 30.0)                   # a probe distance stays a probe distance
+    names = ["UL1E HS", "UL2E HS", "UL3E HS", "UL1E MS", "UL2E MS", "UL3E MS", "IL1", "IL2", "IL3"]
+    roles = detect_roles(names, ["V"] * 6 + ["A"] * 3)
+    assert [roles.index("u_l%de" % k) for k in (1, 2, 3)] == [3, 4, 5]
+    assert [roles.index("u_hv_l%de" % k) for k in (1, 2, 3)] == [0, 1, 2]

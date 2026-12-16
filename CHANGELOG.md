@@ -53,6 +53,9 @@ not change.
   recording if they cover less than half of it, and the waveforms of a test with `dc="fit"` are drawn without the
   decaying DC component (`report.instantaneous(…, remove_dc="fit")`, also in `report.all_figures`).
 
+- **Voltages of the MV level with the suffix `MS`** (`UL1E MS`, `U2MS`, `UL12 MS`) get the MV roles `u_l1e` … and
+  `u_l12` …, like those with `HS` the HV roles; so far they were left without a role (`u_gen`).
+
 - **Output language per thread and task**: a `with i18n.language(…)` block now holds for its own thread or asyncio
   task only, so that two users of one process (two tabs of the GUI, a job in the background) work in different
   languages; `set_language` sets the default of everything else as before.

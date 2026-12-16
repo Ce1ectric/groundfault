@@ -401,11 +401,12 @@ def detect_role(name: str, unit: str = "", mv_levels_kv: Optional[Iterable[float
     short, group, _ = short_name(name)
     k = short.upper().replace(" ", "")
     # --- voltages
-    hv = k.endswith("HS") or "HS" in group.upper()
-    m = re.match(r"^(?:V|UL?|U_L)([123])E?(HS)?$", k)
+    # the levels by a suffix: "UL1E HS" (HV), "UL1E MS" (MV) – also as the name of the group
+    hv = k.endswith("HS") or ("HS" in group.upper() and not k.endswith("MS"))
+    m = re.match(r"^(?:V|UL?|U_L)([123])E?(HS|MS)?$", k)
     if m and not re.match(r"^U\d+M$", k):
-        return ("u_hv_l%se" if (m.group(2) or hv) else "u_l%se") % m.group(1), None
-    m = re.match(r"^(?:V|UL?|U_L)([123])([123])$", k)
+        return ("u_hv_l%se" if (m.group(2) == "HS" or hv) else "u_l%se") % m.group(1), None
+    m = re.match(r"^(?:V|UL?|U_L)([123])([123])(?:MS)?$", k)
     if m and m.group(1) != m.group(2):
         par = {"12": "12", "21": "12", "23": "23", "32": "23", "31": "31", "13": "31"}[m.group(1) + m.group(2)]
         return "u_l" + par, None

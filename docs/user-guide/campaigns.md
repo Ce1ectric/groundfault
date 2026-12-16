@@ -212,9 +212,9 @@ Recognised short names (case does not matter):
 
 | Role | Short names |
 |---|---|
-| `u_l1e`, `u_l2e`, `u_l3e` (MV) | `V1`, `U1`, `UL1`, `U_L1`, `U1E` … |
+| `u_l1e`, `u_l2e`, `u_l3e` (MV) | `V1`, `U1`, `UL1`, `U_L1`, `U1E` …, also with `MS` at the end: `UL1E MS`, `U2MS` |
 | `u_hv_l1e`, `u_hv_l2e`, `u_hv_l3e` (HV) | as above with `HS` at the end: `U1HS`, `V2HS` |
-| `u_l12`, `u_l23`, `u_l31` | `V12`, `U23`, `UL31`, also in reverse order (`U21`) |
+| `u_l12`, `u_l23`, `u_l31` | `V12`, `U23`, `UL31`, also in reverse order (`U21`) and with `MS` at the end (`UL12 MS`) |
 | `u_ne` | `UNE`, `UVE`, `U0`, `UNULL`, `UVerl…` |
 | `u_t` | `UT`, `UT1`, `UT_…`, `UB…` |
 | `u_e` | `UE`, `UEr`, `UEl` and probes with a distance: `UE_70m`, `UE70`, `UE100`, `U70m`, `U1m`, `UE1`, `UE_2,5m` |
