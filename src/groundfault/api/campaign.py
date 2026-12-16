@@ -51,8 +51,9 @@ i18n.register({
     "api.campaign.title_equivalent_source": {
         "en": "Equivalent-source method (active two-terminal equivalent per harmonic)",
         "de": "Ersatzquellenverfahren (aktiver Zweipol je Harmonische)"},
-    "api.campaign.title_checks": {"en": "Checks: pairwise solution, forecast per measurement, jackknife, Monte Carlo",
-                                  "de": "Kontrollen: Lösung je Versuchspaar, Prognose je Messung, Jackknife, Monte Carlo"},
+    "api.campaign.title_checks": {
+        "en": "Checks: pairwise solution, forecast per measurement, jackknife, Monte Carlo",
+        "de": "Kontrollen: Lösung je Versuchspaar, Prognose je Messung, Jackknife, Monte Carlo"},
     "api.campaign.title_pq": {"en": "Power-quality measurement of the busbar (PQ)",
                               "de": "Netzqualitätsmessung der Sammelschiene (PQ)"},
     "api.campaign.title_residual_current": {
@@ -194,7 +195,8 @@ i18n.register({
               "(ohne eigenen Wert), wie gemessen (Nullsystem, gerade Ordnungen)"},
     "api.campaign.comparison": {"en": "comparison {source}: I_H(Z_E) = {ih:.2f} A | I_RES(Z_E) = {ires:.2f} A",
                                 "de": "Vergleich {source}: I_H(Z_E) = {ih:.2f} A | I_RES(Z_E) = {ires:.2f} A"},
-    "api.campaign.comparison_scaled": {"en": " | scaled: I_RES = {ires:.2f} A", "de": " | skaliert: I_RES = {ires:.2f} A"},
+    "api.campaign.comparison_scaled": {"en": " | scaled: I_RES = {ires:.2f} A",
+                                       "de": " | skaliert: I_RES = {ires:.2f} A"},
     "api.campaign.no_limits": {
         "en": "No limit lines in the figures I_RES(Z_E) – the limits are not set (limits).",
         "de": "Keine Grenzwertlinien in den Diagrammen I_RES(Z_E) – die Grenzwerte sind nicht gesetzt (limits)."},

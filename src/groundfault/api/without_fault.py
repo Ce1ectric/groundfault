@@ -95,8 +95,9 @@ i18n.register({
         "de": "Vorgelagerte Impedanz Z_up und Hochspannungsnetz Z_HV aus der Schwankung, gegen die Netzdaten"},
     "api.without_fault.ct_table": {"en": "Angle error of the current transformers against the reference clamp",
                                    "de": "Winkelfehler der Stromwandler gegen die Referenzzange"},
-    "api.without_fault.per_recording": {"en": "Per recording ({sequence} sequence; polarity of the currents: {sign:+g})",
-                                        "de": "Je Aufzeichnung ({sequence} System; Polarität der Ströme: {sign:+g})"},
+    "api.without_fault.per_recording": {
+        "en": "Per recording ({sequence} sequence; polarity of the currents: {sign:+g})",
+        "de": "Je Aufzeichnung ({sequence} System; Polarität der Ströme: {sign:+g})"},
     "api.without_fault.natural": {"en": "natural", "de": "natürliches"},
     "api.without_fault.other": {"en": "the other", "de": "das andere"},
     "api.without_fault.pooled": {"en": "Pooled estimate of the reliable recordings",
@@ -247,8 +248,9 @@ class WithoutFaultSettings:
         work folder), network data of the demo substation (invented values) – a start for your own."""
         from ..layout import get_layout
         folder = _demo_folder(layout)
-        values = dict(network="Demo substation" if get_layout(layout).language == "en" else "Demo-UW", demo=True, u_n=20e3, u_le=20e3 / 3 ** 0.5, i_c=700.0, i_l=735.0, d=0.03, r_hv=0.03,
-                      x_hv=0.12, resistance="constant", u_k=0.18, s_rt=40e6, recordings=folder + "/TRU_*.cfg",
+        values = dict(network="Demo substation" if get_layout(layout).language == "en" else "Demo-UW", demo=True,
+                      u_n=20e3, u_le=20e3 / 3 ** 0.5, i_c=700.0, i_l=735.0, d=0.03, r_hv=0.03, x_hv=0.12,
+                      resistance="constant", u_k=0.18, s_rt=40e6, recordings=folder + "/TRU_*.cfg",
                       reference=dict(recording=folder + "/TRU_02h_10_000kHz.cfg", channel="I1", reference="IRef"),
                       voltages={5: 250.0, 7: 130.0}, z_f=(0.0, 2.5, 5.0))
         values.update(changes)
