@@ -14,7 +14,8 @@ X_C0 = 3·U_LE/I_C and X_L0 = 3·U_LE/I_L:
 * [`network_estimate`][groundfault.forecast.bounds.network_estimate] (V3) – with the impedance of the MV network
   measured in undisturbed operation ([`mv_network_impedance`][groundfault.transformer.mv_network_impedance]) and the
   upstream impedance: the fault loop of the forecast model with every quantity taken from undisturbed operation and
-  network data.
+  network data; [`network_estimate_series`][groundfault.forecast.bounds.network_estimate_series] – V3 per recording
+  or section of a measuring day and its quantile.
 
 V0 to V2 are deprecated since 3.8.0 and will be removed in 4.0.0 (decision to concentrate the forecast on the
 transformer node and on measured earth faults); each call warns. `estimates_without_fault(…, v0_to_v2=False)` gives V3
@@ -41,7 +42,7 @@ from ..legacy import deprecated
 from .network_data import mv_network_from_data
 
 __all__ = ["classical_bound", "resonance_bound", "network_data_estimate", "network_data_envelope", "network_estimate",
-           "estimates_without_fault"]
+           "estimates_without_fault", "network_estimate_series"]
 
 
 def _ohm(z) -> float:
@@ -422,3 +423,81 @@ def estimates_without_fault(voltages: Mapping[int, float], I_C: float, U_LE: flo
         ["Z_F_Ohm", "U_V"] + (["given"] if given else [])
     rest = [c for c in df.columns if c not in first]
     return df[first + rest]
+
+
+def network_estimate_series(series: pd.DataFrame, voltages: Mapping[int, float], I_C: float, U_LE: float,
+                            Z_up: Mapping[int, complex], *, quantile: float, Z_F: Any = 0.0,
+                            I_L: Optional[float] = None, d: float = 0.0, f1: float = 50.0, damping: str = "series",
+                            zero_sequence_A: Optional[Mapping[int, float]] = None,
+                            fundamental_A: Optional[float] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """V3 per recording or section of a measuring day, and its quantile over them.
+
+    The state of the network changes over the day and the year, and the forecast needs its unfavourable quantile, not
+    the estimate of the pooled recordings. Every reliable entry of
+    [`mv_network_series`][groundfault.transformer.mv_network_series] gives its own MV network and with it its own V3
+    ([`estimates_without_fault`][groundfault.forecast.bounds.estimates_without_fault], V3 alone); the quantile over
+    the entries is taken per order and of I_H and I_RES themselves. With the quantile of the voltage (e.g. the 95 %
+    quantile of a power-quality measurement) the quantile of the current is the forecast with the corresponding
+    quantile of the loop impedance (e.g. its 5 % quantile). The quantile of I_H is smaller than √Σ of the quantiles of
+    the orders (``attrs["IH_of_quantiles_A"]``) when the orders do not reach their high values at the same time.
+
+    Parameters
+    ----------
+    series : pandas.DataFrame
+        The first table of [`mv_network_series`][groundfault.transformer.mv_network_series] (``entry`` or
+        ``recording``, ``order``, ``R_Ohm``, ``X_Ohm``, ``reliable``); only its reliable rows are used.
+    voltages, I_C, U_LE, Z_up, I_L, d, f1, damping, zero_sequence_A, fundamental_A
+        As in [`estimates_without_fault`][groundfault.forecast.bounds.estimates_without_fault].
+    quantile : float
+        The quantile over the entries, 0 … 1 (e.g. 0.95) – yours, no default.
+    Z_F : float, complex or mapping, optional
+        Fault impedance in Ω, one value or ``{order: Z_F,m}``.
+
+    Returns
+    -------
+    (pandas.DataFrame, pandas.DataFrame)
+        Per entry the table of ``estimates_without_fault`` (V3) with ``entry``, ``recording``, ``section``,
+        ``start`` and ``Z_MV_Ohm`` – NaN for an order that is not reliable in the entry, and then also for its
+        ``I_H`` and ``I_RES``; and per order (and ``I_H``, ``I_1``, ``I_RES``) ``entries`` (with a value),
+        ``quantile_A``, ``median_A``, ``min_A`` and ``max_A``. The second table's ``attrs`` hold ``quantile``,
+        ``IH_of_quantiles_A`` and ``hints``.
+
+    Raises
+    ------
+    ValueError
+        For a quantile outside 0 … 1, several variants of ``Z_F`` or a series without a reliable entry.
+    """
+    q = float(quantile)
+    if not 0.0 <= q <= 1.0 or isinstance(Z_F, (list, tuple)):
+        raise ValueError(tr("forecast.series_inputs", quantile=quantile))
+    key = "entry" if "entry" in series.columns else "recording"
+    info = [c for c in ("entry", "recording", "section", "start") if c in series.columns]
+    ok = series[series.reliable.astype(bool) & series.order.isin([int(m) for m in voltages])]
+    parts = []
+    for _, g in ok.groupby(key, sort=True):
+        z_mv = {int(r.order): complex(r.R_Ohm, r.X_Ohm) for r in g.itertuples()}
+        t = estimates_without_fault(voltages, I_C, U_LE, Z_up, Z_F=Z_F, I_L=I_L, d=d, Z_mv=z_mv, f1=f1,
+                                    damping=damping, v0_to_v2=False, zero_sequence_A=zero_sequence_A,
+                                    fundamental_A=fundamental_A)
+        if "V3_A" not in t.columns:
+            continue
+        t.insert(t.columns.get_loc("V3_A"), "Z_MV_Ohm", [abs(z_mv[o]) if o in z_mv else float("nan")
+                                                         for o in t.order])
+        for j, c in enumerate(info):
+            t.insert(j, c, g[c].iloc[0])
+        parts.append(t)
+    if not parts:
+        raise ValueError(tr("forecast.series_empty"))
+    per = pd.concat(parts, ignore_index=True)
+    rows = []
+    for o in parts[0].order:
+        v = pd.to_numeric(per.loc[per.order == o, "V3_A"], errors="coerce").dropna().to_numpy()
+        rows.append(dict(order=o, entries=int(v.size), quantile_A=float(np.quantile(v, q)) if v.size else np.nan,
+                         median_A=float(np.median(v)) if v.size else np.nan,
+                         min_A=float(v.min()) if v.size else np.nan, max_A=float(v.max()) if v.size else np.nan))
+    summary = pd.DataFrame(rows)
+    numeric = summary[[not isinstance(o, str) for o in summary.order]]
+    lacking = int(per.loc[per.order == "I_H", "V3_A"].isna().sum())
+    summary.attrs.update(quantile=q, IH_of_quantiles_A=float(np.sqrt(np.nansum(numeric.quantile_A ** 2))),
+                         hints=[tr("forecast.series_incomplete", n=lacking, total=len(parts))] if lacking else [])
+    return per, summary

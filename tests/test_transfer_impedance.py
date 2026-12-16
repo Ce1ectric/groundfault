@@ -4,6 +4,7 @@ potential rise per order U_E,n = |I_F,n|·|T_n| and the weighting τ_n = |T_n|/T
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from groundfault import equivalent_source, i18n
@@ -154,3 +155,42 @@ def test_zero_sequence_currents_and_the_fundamental_without_an_earth_fault():
         with pytest.raises(ValueError, match="9"):
             fc.estimates_without_fault(U, I_C, U_LE, Z_UP, I_L=I_L, Z_mv=Z_MV, v0_to_v2=False,
                                        zero_sequence_A={3: 12.0, 9: 2.0}, T={**T, 3: 1.0})
+
+
+def _series():
+    """A measuring day in brief: the MV network of four reliable entries of mv_network_series (one order of the
+    last entry not reliable)."""
+    rows = []
+    for k, scale in enumerate((1.0, 0.8, 1.2, 0.9)):
+        for m in (5, 7):
+            z = Z_MV[m] * scale
+            rows.append(dict(entry=k, recording="R%d" % k, section="", start=None, order=m, R_Ohm=z.real,
+                             X_Ohm=z.imag, reliable=not (k == 3 and m == 7)))
+    return pd.DataFrame(rows)
+
+
+def test_v3_per_recording_and_its_quantile():
+    """The state of the network changes over the day: V3 per reliable entry of the series and the quantile over the
+    entries – of every order and of I_H itself (smaller than √Σ of the quantiles of the orders when their high values
+    do not coincide)."""
+    per, summary = fc.network_estimate_series(_series(), U, I_C, U_LE, Z_UP, quantile=0.9, I_L=I_L,
+                                              zero_sequence_A={3: 4.0}, fundamental_A=20.0)
+    est = {(k, m): fc.network_estimate(U[m], m, Z_MV[m] * s, Z_UP[m], I_C, U_LE, I_L=I_L)
+           for k, s in enumerate((1.0, 0.8, 1.2, 0.9)) for m in (5, 7)}
+    rows = per.set_index(["entry", "order"])
+    assert rows.loc[(0, 5), "V3_A"] == pytest.approx(est[(0, 5)])
+    assert np.isnan(rows.loc[(3, 7), "V3_A"]) and np.isnan(rows.loc[(3, "I_H"), "V3_A"])
+    ih = [math.sqrt(est[(k, 5)] ** 2 + est[(k, 7)] ** 2 + 4.0 ** 2) for k in range(3)]
+    assert [rows.loc[(k, "I_H"), "V3_A"] for k in range(3)] == pytest.approx(ih)
+    s = summary.set_index("order")
+    assert s.loc[5, "entries"] == 4 and s.loc[7, "entries"] == 3 and s.loc["I_H", "entries"] == 3
+    assert s.loc[5, "quantile_A"] == pytest.approx(np.quantile([est[(k, 5)] for k in range(4)], 0.9))
+    assert s.loc["I_H", "quantile_A"] == pytest.approx(np.quantile(ih, 0.9))
+    assert s.loc["I_RES", "quantile_A"] == pytest.approx(np.quantile([math.hypot(20.0, x) for x in ih], 0.9))
+    assert s.loc[3, "quantile_A"] == 4.0
+    assert summary.attrs["quantile"] == 0.9
+    assert summary.attrs["IH_of_quantiles_A"] >= s.loc["I_H", "quantile_A"] - 1e-9
+    with pytest.raises(TypeError):
+        fc.network_estimate_series(_series(), U, I_C, U_LE, Z_UP, I_L=I_L)       # the quantile is yours
+    with pytest.raises(ValueError):
+        fc.network_estimate_series(_series(), U, I_C, U_LE, Z_UP, quantile=1.5, I_L=I_L)

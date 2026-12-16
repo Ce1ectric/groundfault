@@ -58,6 +58,10 @@ not change.
   upstream impedance and that of the HV network, the check of the values from S″_k and the nameplate; they may be
   given as `Z_up` and `Z_hv` to `mv_network_series`. Which recordings or sections are driven from the MV side
   (`hv_share`) is the user's choice.
+- **V3 per recording and its quantile** (`forecast.network_estimate_series`): every reliable entry of
+  `mv_network_series` gives its own MV network and V3; the quantile over the entries – chosen by the user – is taken
+  per order and of I_H and I_RES themselves, so the forecast follows the unfavourable state of the network instead of
+  the pooled estimate.
 - **Orders of the zero sequence and the fundamental without an earth fault** (`estimates_without_fault(…,
   zero_sequence_A=…, fundamental_A=…)`): the orders 3, 9, 15 … have no estimate without an earth fault (their source
   arises in the fault); a current per such order given by the user – from a staged test or an assumption, no

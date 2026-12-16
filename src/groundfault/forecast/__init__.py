@@ -25,8 +25,10 @@ package, and ``import groundfault`` does not load it. It builds on their result 
   [`network_estimate`][groundfault.forecast.bounds.network_estimate] (V3) – estimates without an earth fault, the last
   with the MV network measured in undisturbed operation
   ([`mv_network_series`][groundfault.transformer.mv_network_series]); side by side with
-  [`estimates_without_fault`][groundfault.forecast.bounds.estimates_without_fault]; the impedances from network data
-  with [`groundfault.forecast.network_data`][groundfault.forecast.network_data].
+  [`estimates_without_fault`][groundfault.forecast.bounds.estimates_without_fault], per recording and as a quantile
+  with [`network_estimate_series`][groundfault.forecast.bounds.network_estimate_series]; the impedances from network
+  data with [`groundfault.forecast.network_data`][groundfault.forecast.network_data]. V0 to V2 are deprecated since
+  3.8.0 and will be removed in 4.0.0.
 
 The package contains no margins, limits or network data; you define them. Two notebooks run the sequences:
 ``forecast_without_fault`` (German ``Prognose_ohne_Erdschluss``) the estimates without an earth fault (V0 to V3) and
@@ -43,7 +45,7 @@ from __future__ import annotations
 
 from . import _texts  # noqa: F401  (messages, German labels, report titles)
 from .bounds import (classical_bound, estimates_without_fault, network_data_envelope, network_data_estimate,
-                     network_estimate, resonance_bound)
+                     network_estimate, network_estimate_series, resonance_bound)
 from .campaigns import (ENTRY_KEYS, FOLDERS, add_entries, build_model, campaign_tests, check_data, forecast_folder,
                         result_path)
 from .data import (FaultData, fault_current_from_result, fault_data_from_measurement, fault_data_from_values,
@@ -59,7 +61,7 @@ __all__ = ["NetworkModel", "Calibration", "OrderEstimate", "SourceTerm", "Foreca
            "fault_current_from_result", "upstream_from_result", "measurement_name", "Line", "LineSegment",
            "campaign_tests", "result_path", "forecast_folder", "add_entries", "build_model", "check_data", "FOLDERS",
            "ENTRY_KEYS", "classical_bound", "resonance_bound", "network_data_estimate", "network_data_envelope",
-           "network_estimate", "estimates_without_fault", "transformer_reactance", "hv_network_reactance", "at_order",
+           "network_estimate", "network_estimate_series", "estimates_without_fault", "transformer_reactance", "hv_network_reactance", "at_order",
            "impedance_at_order", "earth_capacitance",
            "mv_network_from_data", "resonance_order", "ToleranceFactor", "tolerance_k", "tolerance_factor",
            "anonymous_comparisons"]

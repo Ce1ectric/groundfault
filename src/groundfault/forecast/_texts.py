@@ -35,6 +35,19 @@ i18n.register({
               "estimate of their own, and currents ≥ 0 in A.",
         "de": "zero_sequence_A und fundamental_A: {orders} – nur Ordnungen des Nullsystems (3, 9, 15 …) ohne eigene "
               "Schätzung und Ströme ≥ 0 in A."},
+    "forecast.series_inputs": {
+        "en": "network_estimate_series needs a quantile between 0 and 1 (not {quantile!r}) and one fault impedance "
+              "(a value or one per order).",
+        "de": "network_estimate_series braucht ein Quantil zwischen 0 und 1 (nicht {quantile!r}) und eine "
+              "Fehlerimpedanz (ein Wert oder einer je Ordnung)."},
+    "forecast.series_empty": {
+        "en": "No reliable entry of the series for the orders of the voltages – nothing to forecast.",
+        "de": "Kein verlässlicher Eintrag der Reihe für die Ordnungen der Spannungen – nichts zu prognostizieren."},
+    "forecast.series_incomplete": {
+        "en": "{n} of {total} entries lack a reliable value of an order – their I_H and I_RES are left out of the "
+              "quantile.",
+        "de": "{n} von {total} Einträgen fehlt ein verlässlicher Wert einer Ordnung – ihr I_H und I_RES bleiben "
+              "beim Quantil außen vor."},
     "forecast.T_missing": {
         "en": "The earth potential rise needs the transfer impedance T per order – give T to forecast().",
         "de": "Die Erdungsspannung braucht die Übertragungsimpedanz T je Ordnung – T an forecast() übergeben."},
