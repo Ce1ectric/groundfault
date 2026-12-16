@@ -11,6 +11,7 @@ formatted in the browser with the decimal separator of that language
 values of the frame unchanged -- the tests compare them with the library.
 """
 
+import base64
 import datetime as _dt
 import math
 from typing import Any, Dict, List, Optional
@@ -24,8 +25,8 @@ from groundfault.api import Figure, Message, Step, Table, Text
 
 from .formatting import header_min_width, number_formatter
 
-__all__ = ["LEVEL_STYLE", "column_defs", "grid", "grid_options", "header_text", "message", "rows",
-           "step_view"]
+__all__ = ["LEVEL_STYLE", "column_defs", "figure", "grid", "grid_options", "header_text", "message", "rows",
+           "step_view", "svg_source"]
 
 #: Icon and colours of a hint per level.
 LEVEL_STYLE = {
@@ -224,6 +225,54 @@ def message(item: Message, marker: Optional[str] = None) -> ui.row:
     return line.mark(marker) if marker else line
 
 
+def svg_source(text: str) -> str:
+    """
+    An SVG image as the source of an image element (a data URL).
+
+    An image keeps the SVG of a Matplotlib figure apart from the page: its
+    ids, styles and fonts cannot clash with those of other figures.
+
+    Parameters
+    ----------
+    text : str
+        The SVG text.
+
+    Returns
+    -------
+    str
+        ``data:image/svg+xml;base64,…``
+
+    Examples
+    --------
+    >>> svg_source("<svg/>")
+    'data:image/svg+xml;base64,PHN2Zy8+'
+    """
+    return "data:image/svg+xml;base64," + base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def figure(item: Figure, marker: str) -> Optional[ui.element]:
+    """
+    A figure of a step: a Plotly figure, or the A4 figure of a report as an image.
+
+    Parameters
+    ----------
+    item : Figure
+        The figure (its ``figure`` is None where Plotly is missing).
+    marker : str
+        Marker of the element.
+
+    Returns
+    -------
+    ui.element or None
+        The element; None without a figure.
+    """
+    if item.figure is None:
+        return None
+    if item.kind == "svg":
+        return ui.image(svg_source(item.figure)).classes("gf-figure w-full").mark(marker)
+    return ui.plotly(item.figure).classes("gf-plot").mark(marker)
+
+
 def step_view(step: Step, language: str, marker: str, no_rows: str = "–") -> None:
     """
     Show a step: its texts, hints, tables and figures in the order of the notebook.
@@ -260,4 +309,4 @@ def step_view(step: Step, language: str, marker: str, no_rows: str = "–") -> N
         elif isinstance(item, Figure):
             if item.caption:
                 ui.label(item.caption).classes("text-sm font-medium text-gray-800 mt-2")
-            ui.plotly(item.figure).classes("gf-plot").mark(f"{marker}-figure-{item.name}")
+            figure(item, f"{marker}-figure-{item.name}")

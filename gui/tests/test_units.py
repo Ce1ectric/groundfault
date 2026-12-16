@@ -20,7 +20,8 @@ from groundfault_gui.i18n import STRINGS, missing_keys, text
 from groundfault_gui.widgets import column_defs, rows
 
 
-@pytest.mark.parametrize("module", ["groundfault_gui.formatting", "groundfault_gui.files", "groundfault_gui.i18n",
+@pytest.mark.parametrize("module", ["groundfault_gui.formatting", "groundfault_gui.files", "groundfault_gui.forms",
+                                    "groundfault_gui.i18n",
                                     "groundfault_gui.widgets"])
 def test_the_examples_of_the_docstrings(module):
     result = doctest.testmod(importlib.import_module(module))

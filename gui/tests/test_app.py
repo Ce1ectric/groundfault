@@ -114,7 +114,7 @@ async def test_the_language_switch_translates_the_page_and_the_tables(user: User
     await user.should_see(marker="recordings", retries=JOB_RETRIES)
     user.find(marker="lang").click()                 # the toggle's options are DE and EN
     pages[-1]._set_language("en")
-    await user.should_see("Measurements")
+    await user.should_see("Recordings")
     grid = _element(user, "recordings")
     shown = [c["field"] for c in grid.options["columnDefs"]]
     assert [c["headerName"].replace("\u200b", "") for c in grid.options["columnDefs"]] == \

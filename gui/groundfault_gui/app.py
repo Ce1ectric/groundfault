@@ -31,6 +31,7 @@ from .files import FileDialog, start_directory
 from .i18n import LANGUAGES, text
 from .theme import ACCENT, DARK_CSS, PAGE_CSS, PAGE_JS, THEME_ICONS, THEMES
 from .widgets import grid
+from .workflows import FLOWS, FlowView
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,8 @@ class Page:
         self.campaign: Optional[str] = None
         self.recordings: Any = None
         self.tab = "recordings"
+        #: The tab of every workflow (filled when a work folder opens).
+        self.views: Dict[str, FlowView] = {}
         self.start_error: Optional[str] = None
         #: Running jobs of this tab: handle → (on success, on failure).
         self.watched: Dict[str, Any] = {}
@@ -319,9 +322,14 @@ class Page:
                 "dense inline-label align=left").classes("gf-tabs w-full bg-white text-gray-700").mark(
                 "tabs") as self.tabs:
             ui.tab("recordings", label=self.t("tab_recordings"), icon="table_view").mark("tab-recordings")
+            for flow in FLOWS:
+                ui.tab(flow.key, label=self.t(f"tab_{flow.key}"), icon=flow.icon).mark(f"tab-{flow.key}")
         with ui.tab_panels(self.tabs, value=self.tab).classes("gf-panels w-full bg-transparent"):
             with ui.tab_panel("recordings").classes("gap-2"):
                 self._recordings_panel()
+            for flow in FLOWS:
+                with ui.tab_panel(flow.key).classes("gap-2"):
+                    self.views[flow.key].panel()
 
     def _recordings_panel(self) -> None:
         """Campaign and its recordings."""
@@ -357,6 +365,7 @@ class Page:
         campaigns = workspace.campaigns()
         self.campaign = campaigns[-1] if campaigns else None
         self.recordings = None
+        self.views = {flow.key: FlowView(self, flow) for flow in FLOWS}
 
     def open_folder(self, path: str) -> bool:
         """
@@ -402,7 +411,6 @@ class Page:
         language = self.language
 
         def create() -> str:
-            folder.mkdir(parents=True, exist_ok=True)
             return str(Workspace.demo(folder, layout=language).folder)
 
         self.submit(create, label=self.t("demo_title"), on_done=self.open_folder)
@@ -433,5 +441,7 @@ class Page:
         """Switch the language: the page is drawn anew, the tables with it."""
         if language == self.language:
             return
+        for view in self.views.values():
+            view.keep()
         self.language = language
         self.root.refresh()

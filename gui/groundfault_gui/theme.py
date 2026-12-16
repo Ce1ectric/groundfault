@@ -43,6 +43,9 @@ body { background: #f6f6f4; }
             white-space: pre-wrap; }
 .gf-step-title { font-weight: 600; }
 .gf-plot { width: 100%; }
+.gf-figure { max-width: 60rem; background: #ffffff; border-radius: 4px; }
+.gf-literal input, .gf-literal textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                                          font-size: 13px; }
 """
 
 #: Colours of the dark appearance: for the classes the page uses (as in groundinsight-gui).
@@ -101,11 +104,24 @@ PAGE_JS = """
       window.Plotly.relayout(element, update);
     }
   }
+  // A figure in a tab that is not shown has no size: NiceGUI resizes it all the same, and Plotly reports
+  // that as an error. Such a figure is left alone; it is resized when its tab is shown again.
+  function guard() {
+    const P = window.Plotly;
+    if (!P || P.Plots.gfGuarded) return;
+    const resize = P.Plots.resize;
+    P.Plots.resize = (gd) => {
+      const element = typeof gd === "string" ? document.getElementById(gd) : gd;
+      if (element && element.offsetParent === null) return Promise.resolve(element);
+      return resize(gd);
+    };
+    P.Plots.gfGuarded = true;
+  }
   let waiting = false;
   function schedule() {
     if (waiting) return;
     waiting = true;
-    requestAnimationFrame(() => { waiting = false; plots(); });
+    requestAnimationFrame(() => { waiting = false; guard(); plots(); });
   }
   window.addEventListener("DOMContentLoaded", () => {
     // A figure is drawn anew when its tab is shown or its step runs again.
