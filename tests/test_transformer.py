@@ -559,9 +559,10 @@ def test_mv_network_impedance_weak_instrument_and_errors(tmp_path):
     with i18n.language("en"):
         df = transformer.mv_network_impedance(path, orders=(5,), intervals=[(0.5, 10.0), (10.0, 19.5)], n_boot=10)
         # only MV-driven variation: the HV voltage follows the current through the HV network, the estimate is the
-        # upstream impedance (inductive) – not reliable
-        assert not df.reliable.any()
-        assert (df.Z_angle_deg > 45).all()
+        # upstream impedance with the sign of an MV-driven variation, −Z_up – not reliable; Kirchhoff's voltage law
+        # across the transformer keeps the polarity (the passivity would have turned it, and the estimate into +Z_up)
+        assert not df.reliable.any() and df.attrs["sign"] == 1.0
+        assert (df.R_Ohm < 0).all() and (df.Z_angle_deg < -90).all()
         assert any("upstream impedance" in h for h in df.attrs["hints"])
         with pytest.raises(ValueError, match="interval lists"):
             transformer.mv_network_impedance([path, path], intervals=[[(0.5, 5.0)]])
@@ -825,3 +826,42 @@ def test_transformer_impedance_and_the_angle_error_of_the_current_transformers(t
             assert b.Z_T_Ohm == pytest.approx(a.Z_T_Ohm, rel=1e-9)     # a rotation only
     with pytest.raises(ValueError):
         transformer.transformer_impedance(path, (1, 5), ct_angle_deg={5: 2.0})      # no angle for the fundamental
+
+
+# ---------------------------------------------------------------------- 3.8: polarity from the transformer
+def test_polarity_from_the_transformer_where_the_mv_side_drives(tmp_path):
+    """Only the MV sources vary and no HV network couples them into the HV voltage: no order has a strong instrument.
+    Kirchhoff's voltage law across the transformer still decides the polarity – also of currents recorded in the
+    generator reference arrow system (so far taken as measured there, and every estimate turned inductive)."""
+    for generator, sign in ((False, 1.0), (True, -1.0)):
+        p = str(tmp_path / ("TRK%d_10_000kHz.cfg" % generator))
+        w = demo.make_undisturbed_transformer_recording(p, hv_fluctuation=0.0, Z_hv=0j, duration=20.0,
+                                                         generator_reference=generator, seed=4)
+        with i18n.language("en"):
+            df = transformer.mv_network_impedance(p, (5, 7), n_boot=5)
+            kvl = transformer.transformer_impedance(p, (5, 7))
+        assert (df[df.natural_sequence].corr_I_hv < transformer.IV_MIN_CORRELATION).all()   # the instrument is weak
+        assert df.attrs["sign"] == sign and kvl.attrs["sign"] == sign
+        hints = " ".join(df.attrs["hints"])
+        assert ("reversed" in hints and "Kirchhoff" in hints) == generator
+        assert "not determinable" not in hints
+        for _, r in df[df.natural_sequence].iterrows():              # the MV side drives: the estimate is −Z_up
+            z_up = _complex(w["Z_up"][r.order])
+            assert abs(complex(r.R_Ohm, r.X_Ohm) + z_up) < 0.1 * abs(z_up) and not r.reliable
+
+
+def test_polarity_from_the_transformer_overrules_the_passivity(tmp_path):
+    """The MV side drives and the HV voltage follows the current through the HV network: the instrument is strong,
+    but the estimate is −Z_up – its passivity would turn the currents. Kirchhoff's voltage law across the transformer
+    keeps them, and a hint names the conflict; an explicit sign stays as given."""
+    p = str(tmp_path / "TRC_10_000kHz.cfg")
+    w = demo.make_undisturbed_transformer_recording(p, hv_fluctuation=0.0005, duration=20.0, seed=6)
+    with i18n.language("en"):
+        df = transformer.mv_network_impedance(p, (5, 7), n_boot=5)
+    assert df.attrs["sign"] == 1.0
+    assert any("Kirchhoff" in h and "MV side" in h for h in df.attrs["hints"])
+    for _, r in df[df.natural_sequence].iterrows():
+        z_up = _complex(w["Z_up"][r.order])
+        assert r.corr_I_hv > 0.5 and abs(complex(r.R_Ohm, r.X_Ohm) + z_up) < 0.1 * abs(z_up) and not r.reliable
+    given = transformer.mv_network_impedance(p, (5,), n_boot=5, sign=-1.0)
+    assert given.attrs["sign"] == -1.0

@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -239,10 +239,24 @@ i18n.register({
         "de": "Trafoströme umgekehrt (Erzeugerzählpfeilsystem): Die Impedanz des MS-Netzes aus dem HS-Instrument hatte "
               "einen negativen Wirkanteil."},
     "transformer.iv_sign_unknown": {
-        "en": "Polarity of the transformer currents not determinable (no order with a strong instrument) – currents "
-              "taken as measured; give sign= from the evaluation of an earth fault of the same recorder.",
-        "de": "Polarität der Trafoströme nicht bestimmbar (keine Ordnung mit starkem Instrument) – Ströme wie gemessen; "
-              "sign= aus der Auswertung eines Erdschlusses desselben Geräts angeben."},
+        "en": "Polarity of the transformer currents not determinable (neither Kirchhoff's voltage law across the "
+              "transformer nor an order with a strong instrument decides) – currents taken as measured; give sign= "
+              "from the evaluation of an earth fault of the same recorder.",
+        "de": "Polarität der Trafoströme nicht bestimmbar (weder die Maschenregel über den Trafo noch eine Ordnung mit "
+              "starkem Instrument entscheidet) – Ströme wie gemessen; sign= aus der Auswertung eines Erdschlusses "
+              "desselben Geräts angeben."},
+    "transformer.iv_reversed_kvl": {
+        "en": "Transformer currents reversed (generator reference arrow system): by Kirchhoff's voltage law across the "
+              "transformer the transformer is inductive only with the currents reversed.",
+        "de": "Trafoströme umgekehrt (Erzeugerzählpfeilsystem): Nach der Maschenregel über den Trafo ist der Trafo nur "
+              "mit umgekehrten Strömen induktiv."},
+    "transformer.iv_sign_conflict": {
+        "en": "The polarity of the currents comes from Kirchhoff's voltage law across the transformer; the passivity of "
+              "the estimate pointed the other way – the variation was driven mainly from the MV side, and the estimate "
+              "shows the upstream impedance (−Z_up) rather than the MV network.",
+        "de": "Die Polarität der Ströme folgt aus der Maschenregel über den Trafo; die Passivität der Schätzung wies in "
+              "die andere Richtung – die Schwankung kam überwiegend aus dem MS-Netz, und die Schätzung zeigt die "
+              "Vorimpedanz (−Z_up) statt des MS-Netzes."},
     "transformer.iv_inductive": {
         "en": "Orders {orders}: the estimate is inductive (above {angle:g}°) – the variation was driven from the MV side "
               "and the result is the upstream impedance, not the MV network; not reliable.",
@@ -1075,7 +1089,10 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
         channel names of each recording.
     sign : float, optional
         Factor of the currents to the consumer reference arrow system of the MV network (+1 as measured, −1
-        reversed). None: from the passivity of the result – Z_MV has a positive real part; the hints say so.
+        reversed). None: from Kirchhoff's voltage law across the transformer – the transformer is inductive (as in
+        [`transformer_impedance`][groundfault.transformer.transformer_impedance], with the fundamental and the natural
+        sequences whose reactance is significant, [`KVL_SIGNIFICANCE`][groundfault.transformer.KVL_SIGNIFICANCE]) –,
+        where it does not decide from the passivity of the result (Z_MV has a positive real part); the hints say so.
     Z_hv : complex or dict, optional
         Impedance of the HV network referred to the MV side: a value at the fundamental (Z(m) = R + j·m·X) or
         ``{order: Z in Ω}``. None: the HV voltage itself is the instrument.
@@ -1122,8 +1139,9 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     -----
     The estimate needs variations driven from the HV side. If the MV side drives nearly all of them, the HV voltage
     only follows the current through the HV network, the correlation stays high and the estimate becomes the upstream
-    impedance −Z_up: inductive instead of capacitive – such rows are not reliable (``max_angle_deg``), and the
-    polarity is best taken from the evaluation of an earth fault of the same recorder (``sign``). Between these
+    impedance with the sign of an MV-driven variation, −Z_up: a negative real part – such rows are not reliable. The
+    passivity of such a result would turn the currents (and the estimate into +Z_up, inductive); Kirchhoff's voltage
+    law across the transformer gives the polarity whoever drives, and a hint names the conflict. Between these
     limits the correlation and the angle do not show a dominant MV side; ``hv_share`` does. The precision grows with
     the duration: roughly (MV-driven/HV-driven variation)/√(number of independent fluctuations); minutes of
     undisturbed operation give about ±10 % at the dominant order, seconds are not enough – the bootstrap range shows
@@ -1131,20 +1149,6 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     Systematic limits: an MV source whose emission follows the HV voltage is treated as part of the MV network, and
     without ``Z_hv`` the HV share of Z_up couples the MV variations weakly into the instrument.
     """
-    from .comtrade import open_recording
-    from .evaluation import Settings
-
-    e = settings or Settings()
-    recs = list(recordings) if isinstance(recordings, (list, tuple)) else [recordings]
-    if intervals is None:
-        ivs = [None] * len(recs)
-    elif len(recs) == 1 and len(intervals) and np.ndim(intervals[0]) == 1 and not isinstance(intervals[0][0],
-                                                                                              (list, tuple)):
-        ivs = [list(intervals)]
-    else:
-        ivs = list(intervals)
-    if len(ivs) != len(recs):
-        raise ValueError(tr("transformer.iv_intervals", n=len(recs), k=len(ivs)))
     orders = [int(m) for m in orders]
     if min_hv_share is not None and (Z_up is None or Z_hv is None):
         raise ValueError(tr("transformer.iv_share_needs_z"))
@@ -1152,39 +1156,15 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     z_up = _impedance_per_order(Z_up, orders, "Z_up") if Z_up is not None else None
     z_hv = _impedance_per_order(Z_hv, orders, "Z_hv") if Z_hv is not None else None
     rot = np.exp(-1j * np.radians(ct_angles))[None, None, :]
-    parts = {"U": [], "I": [], "H": []}
-    t_ratio = []
-    per_rec = _roles_per_recording(roles, len(recs))
-    used_roles, rec_hints = [], []
-    for r, iv, ro in zip(recs, ivs, per_rec):
-        rec = open_recording(r, emit_warnings=False) if isinstance(r, (str, os.PathLike)) else r
-        ro = _roles_of(rec, ro)
-        used_roles.append(ro)
-        rec_hints += _recording_hints(rec, settings)
-        if ro.line_currents_completed is None or ro.line_to_earth is None or ro.line_to_earth_hv is None:
-            raise ValueError(tr("transformer.iv_roles", name=os.path.basename(rec.cfg_path)))
-        ranges, hint = _signal_ranges(rec, iv, ro, e.T_win)
-        rec_hints += [hint] if hint else []
-        for t0, t1 in ranges:
-            chunks = {"U": [], "I": [], "H": []}
-            for b in _analyses(rec, ro, t0, t1, e, orders):          # long ranges piece by piece: little RAM
-                mv = sequence_windows(b, ro, orders, "mv")
-                hv = sequence_windows(b, ro, orders, "hv")
-                if mv is None or hv is None:
-                    continue
-                chunks["U"].append(mv["U"]); chunks["I"].append(mv["I"]); chunks["H"].append(hv["U"])
-                f = voltage_windows(b, ro, [1])
-                if f is not None:
-                    t_ratio.append(complex(np.mean(f["hv"][:, 1, 0] / f["mv"][:, 1, 0])))
-            if not chunks["U"] or sum(x.shape[0] for x in chunks["U"]) < 2:
-                continue
-            Uc, Ic, Hc = (np.concatenate(chunks[k]) for k in ("U", "I", "H"))
-            parts["U"].append(Uc - Uc.mean(axis=0))                 # deviations from the mean of the interval
-            parts["I"].append((Ic - Ic.mean(axis=0)) * rot)
-            parts["H"].append(Hc - Hc.mean(axis=0))
-    if not parts["U"]:
+    with_1 = [1] + [m for m in orders if m != 1]          # the fundamental: ratio, vector group and polarity
+    data, used_roles, rec_hints = _windows_of(recordings, with_1, intervals, settings, roles)
+    ix = [with_1.index(m) for m in orders]
+    t_ratio = [complex(np.mean(h[:, 1, 0] / u[:, 1, 0])) for u, _, h in data]
+    dev = [(u[:, :, ix] - u[:, :, ix].mean(axis=0), (i[:, :, ix] - i[:, :, ix].mean(axis=0)) * rot,
+            h[:, :, ix] - h[:, :, ix].mean(axis=0)) for u, i, h in data if u.shape[0] >= 2]   # from the range mean
+    if not dev:
         raise ValueError(tr("transformer.iv_no_windows"))
-    U, I, H = (np.concatenate(parts[k]) for k in ("U", "I", "H"))
+    U, I, H = (np.concatenate([d[j] for d in dev]) for j in range(3))
     zero_sum = sorted({"L%d" % (j + 1) for ro in used_roles for j, k in enumerate(ro.line_currents_completed)
                        if k is None})
     n = U.shape[0]
@@ -1201,15 +1181,21 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
 
     Z = _iv_estimate(U, I, H)
     c_ih, c_uh = correlations(H)
-    hints = list(dict.fromkeys(rec_hints)) + [tr("transformer.current_zero_sum", phase=ph) for ph in zero_sum]
-    if sign is None:
+    hints = list(rec_hints) + [tr("transformer.current_zero_sum", phase=ph) for ph in zero_sum]
+    if sign is None:                    # Kirchhoff's voltage law across the transformer, else the passivity of Z_MV
         use = [(s, j) for s in (1, 2) for j, m in enumerate(orders)
                if m % 3 and np.isfinite(Z[s, j]) and c_ih[s, j] >= min_correlation]
+        passive = None
         if use:
             c = sum(c_ih[s, j] * math.cos(np.angle(Z[s, j])) for s, j in use) / sum(c_ih[s, j] for s, j in use)
-            sign = -1.0 if c < 0 else 1.0
-            if sign < 0:
-                hints.append(tr("transformer.iv_reversed"))
+            passive = -1.0 if c < 0 else 1.0
+        sign = _kvl_polarity(data, with_1)
+        if sign is not None:
+            hints += [tr("transformer.iv_reversed_kvl")] if sign < 0 else []
+            hints += [tr("transformer.iv_sign_conflict")] if passive not in (None, sign) else []
+        elif passive is not None:
+            sign = passive
+            hints += [tr("transformer.iv_reversed")] if sign < 0 else []
         else:
             sign = 1.0
             hints.append(tr("transformer.iv_sign_unknown"))
@@ -1397,6 +1383,10 @@ def _channel_index(rec, channel) -> int:
 KVL_MAX_DEVIATION_PCT = 10.0
 """Largest deviation in % between the two estimates of [`transformer_impedance`][groundfault.transformer.transformer_impedance]
 of a reliable value."""
+KVL_SIGNIFICANCE = 3.0
+"""Standard errors by which the transformer reactance of a natural sequence must differ from zero to count in the
+polarity from Kirchhoff's voltage law ([`transformer_impedance`][groundfault.transformer.transformer_impedance],
+[`mv_network_impedance`][groundfault.transformer.mv_network_impedance])."""
 KVL_TAP_SPREAD_PCT = 0.5
 """Spread in % of the voltage ratio of the fundamental between the ranges from which
 [`transformer_impedance`][groundfault.transformer.transformer_impedance] names different tap positions – below the
@@ -1443,6 +1433,56 @@ def _windows_of(recordings, orders, intervals, settings, roles):
     if not out:
         raise ValueError(tr("transformer.iv_no_windows"))
     return out, used_roles, list(dict.fromkeys(rec_hints))
+
+
+def _kvl_fit(y, h, i, groups=None, n_groups: int = 1):
+    """Least squares y = a·h + b·i over the windows (Kirchhoff's voltage law across the transformer, U_MV = a·U_HV −
+    Z_T·I) – with ``groups`` one a per range (the tap position may differ) → the a of the ranges (NaN for a range
+    without windows), b, the relative residual and the standard error of b."""
+    ok = np.isfinite(h) & np.isfinite(i) & np.isfinite(y)
+    g = np.zeros(len(y), int) if groups is None else groups
+    present = np.unique(g[ok])
+    a = np.full(n_groups, complex("nan"))
+    n, p = int(ok.sum()), len(present) + 1
+    if n < p + 1:
+        return a, complex("nan"), float("nan"), float("inf")
+    A = np.zeros((n, p), complex)
+    for c, r in enumerate(present):
+        A[:, c] = np.where(g[ok] == r, h[ok], 0.0)
+    A[:, -1] = i[ok]
+    c = np.linalg.lstsq(A, y[ok], rcond=None)[0]
+    res = y[ok] - A @ c
+    a[present] = c[:-1]
+    s2 = float(np.sum(np.abs(res) ** 2)) / max(n - p, 1)
+    try:
+        se = float(np.sqrt(s2 * max(float(np.real(np.linalg.inv(A.conj().T @ A)[-1, -1])), 0.0)))
+    except np.linalg.LinAlgError:
+        se = float("inf")
+    return a, complex(c[-1]), float(np.sqrt(np.mean(np.abs(res) ** 2) / np.mean(np.abs(y[ok]) ** 2))), se
+
+
+def _kvl_vote(fits: Mapping[Tuple[int, str], Tuple[complex, float]]) -> Optional[float]:
+    """Polarity of the transformer currents from Kirchhoff's voltage law: the transformer is inductive, so Z_T =
+    −sign·b has X_T > 0. ``fits`` = ``{(order, sequence): (b, standard error of b)}``; the natural sequences whose b
+    has an imaginary part of more than [`KVL_SIGNIFICANCE`][groundfault.transformer.KVL_SIGNIFICANCE] standard errors
+    vote – the sign if they agree, else None."""
+    votes = {float(np.sign(-b.imag)) for (m, seq), (b, se) in fits.items()
+             if is_natural(m, seq) and np.isfinite(b) and abs(b.imag) > KVL_SIGNIFICANCE * se}
+    return votes.pop() if len(votes) == 1 else None
+
+
+def _kvl_polarity(data, orders: Sequence[int]) -> Optional[float]:
+    """Polarity from Kirchhoff's voltage law across the transformer ([`_kvl_vote`]) – ``data``: the absolute phasors
+    (U, I, H) per range of [`_windows_of`] (windows × sequences × ``orders``), one a per range."""
+    index = np.repeat(np.arange(len(data)), [d[0].shape[0] for d in data])
+    U, I, H = (np.concatenate([d[k] for d in data]) for k in range(3))
+    fits = {}
+    for j, m in enumerate(orders):
+        for s, seq in ((1, "pos"), (2, "neg")):
+            if is_natural(m, seq):
+                _, b, _, se = _kvl_fit(U[:, s, j], H[:, s, j], I[:, s, j], index, len(data))
+                fits[(m, seq)] = (b, se)
+    return _kvl_vote(fits)
 
 
 def transformer_impedance(recordings, orders: Sequence[int] = (1, 5, 7), intervals=None, settings=None, roles=None,
@@ -1543,41 +1583,24 @@ def transformer_impedance(recordings, orders: Sequence[int] = (1, 5, 7), interva
     dU = np.concatenate([d[0] for d in dev]); dI = np.concatenate([d[1] for d in dev])
     dH = np.concatenate([d[2] for d in dev])
 
-    def fit(y, h, i, groups=None):
-        """Least squares y = a·h + b·i – with ``groups`` one a per range (the tap position may differ) → the a of the
-        ranges (NaN for a range without windows), b and the relative residual."""
-        n_g = 1 if groups is None else len(data)
-        ok = np.isfinite(h) & np.isfinite(i) & np.isfinite(y)
-        g = np.zeros(len(y), int) if groups is None else groups
-        present = np.unique(g[ok])
-        a = np.full(n_g, complex("nan"))
-        if ok.sum() < len(present) + 2:
-            return a, complex("nan"), float("nan")
-        A = np.zeros((int(ok.sum()), len(present) + 1), complex)
-        for c, r in enumerate(present):
-            A[:, c] = np.where(g[ok] == r, h[ok], 0.0)
-        A[:, -1] = i[ok]
-        c = np.linalg.lstsq(A, y[ok], rcond=None)[0]
-        res = y[ok] - A @ c
-        a[present] = c[:-1]
-        return a, complex(c[-1]), float(np.sqrt(np.mean(np.abs(res) ** 2) / np.mean(np.abs(y[ok]) ** 2)))
-
     raw = {}
     for j, m in enumerate(orders):
         for s, seq in ((1, "pos"), (2, "neg")):
-            a, b, res = fit(U[:, s, j], H[:, s, j], I[:, s, j], index)
-            _, b2, _ = fit(dU[:, s, j], dH[:, s, j], dI[:, s, j])
-            raw[(m, seq)] = (a, b, b2, res)
+            a, b, res, se = _kvl_fit(U[:, s, j], H[:, s, j], I[:, s, j], index, len(data))
+            _, b2, _, _ = _kvl_fit(dU[:, s, j], dH[:, s, j], dI[:, s, j])
+            raw[(m, seq)] = (a, b, b2, res, se)
     if sign is None:                                  # the transformer is inductive: Z_T = −sign·b has X > 0
-        votes = [np.sign(-raw[(m, s)][1].imag) for m in orders for s in ("pos", "neg")
-                 if is_natural(m, s) and np.isfinite(raw[(m, s)][1])]
-        sign = 1.0 if sum(votes) >= 0 else -1.0
+        sign = _kvl_vote({k: (v[1], v[4]) for k, v in raw.items()})
+        if sign is None:                              # no significant agreement: the majority of the natural sequences
+            votes = [np.sign(-raw[(m, s)][1].imag) for m in orders for s in ("pos", "neg")
+                     if is_natural(m, s) and np.isfinite(raw[(m, s)][1])]
+            sign = 1.0 if sum(votes) >= 0 else -1.0
         if sign < 0:
             hints.append(tr("transformer.kvl_reversed"))
     rows, unsure = [], []
     for m in orders:
         for seq in ("pos", "neg"):
-            a, b, b2, res = raw[(m, seq)]
+            a, b, b2, res, _ = raw[(m, seq)]
             z, z2 = -sign * b, -sign * b2
             deviation = 100.0 * abs(z2 - z) / abs(z) if np.isfinite(z) and abs(z) > 0 else float("nan")
             ok = bool(np.isfinite(deviation) and deviation <= KVL_MAX_DEVIATION_PCT and z.imag > 0)

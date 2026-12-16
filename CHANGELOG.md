@@ -78,6 +78,13 @@ not change.
   where the start ended; in a file of 3.7 the empty windows are found from their RMS values) and of the pre-fault
   interval of `evaluate`, with a hint. Taken as part of a range, the jump to the signal level spoilt V3; results of
   recordings with such a start change.
+- **Polarity of the transformer currents from the transformer** (`mv_network_impedance`, `mv_network_series` without
+  `sign`): Kirchhoff's voltage law across the transformer decides – the transformer is inductive, counted with the
+  fundamental and the natural sequences whose reactance differs significantly from zero (`KVL_SIGNIFICANCE`
+  standard errors), as `transformer_impedance` does. The passivity of the estimate decides only where these do not
+  agree. Where the MV side drives the variation, the passivity turned the currents (and the estimate into +Z_up), or
+  nothing decided and currents in the generator reference arrow system were taken as measured; the polarity now
+  holds, the estimate of such a recording is −Z_up (not reliable, as before), and a hint names the conflict.
 - **Voltages of the MV level with the suffix `MS`** (`UL1E MS`, `U2MS`, `UL12 MS`) get the MV roles `u_l1e` … and
   `u_l12` …, like those with `HS` the HV roles; so far they were left without a role (`u_gen`).
 
