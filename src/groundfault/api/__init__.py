@@ -14,10 +14,12 @@ and the texts around the tables. This package holds that orchestration once, fre
 The package is optional and not loaded by ``import groundfault`` (``from groundfault import api``).
 """
 from .core import LEVELS, Figure, Message, Step, Table, Text, capture, show, svg
+from .campaign import CAMPAIGN_STEPS, Campaign, CampaignSettings, demo_measurements, measurements_from_results
 from .measurement import MEASUREMENT_STEPS, Measurement, MeasurementSettings
 from .jobs import JobCancelled, JobContext, JobFailed, JobHandle, JobRunner, JobStatus, Progress
 from .workspace import DEMO_CAMPAIGN, Workspace
 
 __all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "capture", "show", "svg",
            "JobCancelled", "JobFailed", "Progress", "JobStatus", "JobContext", "JobHandle", "JobRunner",
-           "Workspace", "DEMO_CAMPAIGN", "MeasurementSettings", "Measurement", "MEASUREMENT_STEPS"]
+           "Workspace", "DEMO_CAMPAIGN", "MeasurementSettings", "Measurement", "MEASUREMENT_STEPS",
+           "CampaignSettings", "Campaign", "CAMPAIGN_STEPS", "demo_measurements", "measurements_from_results"]
