@@ -53,6 +53,9 @@ not change.
   `ires_over_time`, `ires_over_line`, `monte_carlo`, `expansion_curve`, `jackknife_table`) may be given per order,
   `estimates_without_fault` also takes several variants of Z_F. There is no default for a missing order; left out of
   the fault loop, T_n keeps the current on the safe side.
+- **Sections of one recording** (`mv_network_series(…, sections_s=…)`): every undisturbed range is cut into
+  sections of about that length, each evaluated on its own, and the reliable ones are pooled – for a long recording
+  in which the HV side drives only at times. The table has the new columns `entry` and `section`.
 - **Service layer** (`groundfault.api`, optional, not loaded by `import groundfault`): the orchestration of the
   notebooks once, for the notebooks and the GUI alike. A `Workspace` is the work folder with its campaigns, their
   recordings and result files (`Workspace.demo` creates the demo campaign); every step of a workflow returns a `Step`
@@ -85,6 +88,8 @@ not change.
   agree. Where the MV side drives the variation, the passivity turned the currents (and the estimate into +Z_up), or
   nothing decided and currents in the generator reference arrow system were taken as measured; the polarity now
   holds, the estimate of such a recording is −Z_up (not reliable, as before), and a hint names the conflict.
+- `mv_network_series` pools the reliable entries by their position, no longer by the name of the file: the same
+  file passed several times with different ranges was pooled completely, reliable or not.
 - **Voltages of the MV level with the suffix `MS`** (`UL1E MS`, `U2MS`, `UL12 MS`) get the MV roles `u_l1e` … and
   `u_l12` …, like those with `HS` the HV roles; so far they were left without a role (`u_gen`).
 

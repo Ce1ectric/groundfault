@@ -865,3 +865,43 @@ def test_polarity_from_the_transformer_overrules_the_passivity(tmp_path):
         assert r.corr_I_hv > 0.5 and abs(complex(r.R_Ohm, r.X_Ohm) + z_up) < 0.1 * abs(z_up) and not r.reliable
     given = transformer.mv_network_impedance(p, (5,), n_boot=5, sign=-1.0)
     assert given.attrs["sign"] == -1.0
+
+
+def test_sections_of_one_recording(tmp_path):
+    """A recording whose first half is driven from the HV side and whose second half from the MV side: cut into
+    sections, the HV-driven ones are pooled; the same file passed twice with two ranges is pooled by position – the
+    reliable range only (so far by name: both)."""
+    from groundfault import write_comtrade
+    halves, truths = [], []
+    for k, (hf, mf) in enumerate(((0.10, 0.03), (0.005, 0.14))):
+        p = str(tmp_path / ("P%d_10_000kHz.cfg" % k))
+        truths.append(demo.make_undisturbed_transformer_recording(p, hv_fluctuation=hf, mv_fluctuation=mf,
+                                                                   duration=20.0, seed=30 + k))
+        halves.append(open_recording(p))
+    rec = halves[0]
+    x = np.concatenate([r.read(0, r.n) for r in halves])
+    path = str(tmp_path / "TRS_10_000kHz.cfg")
+    write_comtrade(path, {nm: (u, x[:, j]) for j, (nm, u) in enumerate(zip(rec.channel_names, rec.units))}, rec.fs,
+                   file_format="FLOAT32")
+    z_up = {m: _complex(z) for m, z in truths[0]["Z_up"].items()}
+    kw = dict(Z_hv=complex(0.03, 0.12), Z_up=z_up, min_hv_share=0.25, n_boot=10)
+    with i18n.language("en"):
+        table, pooled = transformer.mv_network_series([path], (5, 7), sections_s=5.0, **kw)
+        twice, pooled_twice = transformer.mv_network_series([path, path], (5, 7),
+                                                            intervals=[[(0.0, 20.0)], [(20.0, 40.0)]], **kw)
+    assert list(table.section.unique()) == ["%d–%d s" % (a, a + 5) for a in range(0, 40, 5)]
+    assert list(table.entry.unique()) == list(range(8)) and (table.recording == "TRS_10_000kHz").all()
+    assert set(table[table.reliable].entry) and (table[table.reliable].entry < 4).all()      # the HV-driven half
+    for _, r in pooled.iterrows():
+        z = _z_true(truths[0], r.order)
+        assert r.reliable and 1 <= r.recordings <= 4 and r.names.startswith("TRS_10_000kHz [")
+        assert r.Z_Ohm == pytest.approx(abs(z), rel=0.08)
+    assert set(twice[twice.reliable].entry) == {0} and (twice.section == "").all()
+    assert (pooled_twice.recordings == 1).all() and pooled_twice.reliable.all()
+    alone = transformer.mv_network_impedance(path, (5, 7), intervals=[(0.0, 20.0)], sign=twice.attrs["sign"],
+                                             **{k: v for k, v in kw.items()})
+    for _, r in pooled_twice.iterrows():
+        same = alone[(alone.order == r.order) & (alone.sequence == r.sequence)].iloc[0]
+        assert r.Z_Ohm == pytest.approx(same.Z_Ohm, rel=1e-9)
+    with pytest.raises(ValueError):
+        transformer.mv_network_series([path], (5,), sections_s=0.0)

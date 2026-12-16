@@ -59,6 +59,7 @@ loads, generators and a parallel transformer take part of the negative-sequence 
 """
 from __future__ import annotations
 
+import datetime as _dt
 import math
 import os
 from typing import List, Mapping, Optional, Sequence, Tuple
@@ -215,6 +216,9 @@ i18n.register({
     "transformer.hv_comment": {
         "en": "from the fundamental of the positive sequence; the HV voltages are referred to the MV side with it",
         "de": "aus der Grundschwingung des Mitsystems; damit werden die HS-Spannungen auf die MS-Seite bezogen"},
+    "transformer.sections_invalid": {
+        "en": "sections_s must be a positive length in s, not {value!r}.",
+        "de": "sections_s muss eine positive Länge in s sein, nicht {value!r}."},
     "transformer.iv_intervals": {
         "en": "{n} recordings but {k} interval lists – give one list of undisturbed ranges per recording.",
         "de": "{n} Aufzeichnungen, aber {k} Bereichslisten – je Aufzeichnung eine Liste ungestörter Bereiche angeben."},
@@ -1281,8 +1285,8 @@ def mv_network_series(recordings, orders: Sequence[int] = (5, 7), intervals=None
                       sign: Optional[float] = None, Z_hv=None, Z_up=None, ct_angle_deg=None, n_boot: int = 200,
                       block_windows: int = 10, seed: int = 0, min_correlation: float = IV_MIN_CORRELATION,
                       max_angle_deg: float = IV_MAX_ANGLE_DEG,
-                      min_hv_share: Optional[float] = None,
-                      sequence: str = "natural") -> Tuple[pd.DataFrame, pd.DataFrame]:
+                      min_hv_share: Optional[float] = None, sequence: str = "natural",
+                      sections_s: Optional[float] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """A series of undisturbed recordings of the same transformer node – e.g. one every hour of a measuring day –
     each evaluated on its own, and the pooled estimate of the reliable ones.
 
@@ -1293,6 +1297,10 @@ def mv_network_series(recordings, orders: Sequence[int] = (5, 7), intervals=None
     pooled (the sums of all their windows, like one long recording) – the estimate for the forecast. Without ``sign``
     the polarity of the currents is taken once from all recordings together, so a recording driven from the MV side
     cannot turn it.
+
+    The entries are told apart by their position, so the same file may be passed several times with different
+    ranges. With ``sections_s`` every recording is cut into sections of about that length, each an entry of its own –
+    for a long recording in which the HV side drives only at times: its reliable sections are pooled.
 
     Parameters
     ----------
@@ -1309,25 +1317,32 @@ max_angle_deg, min_hv_share
         sources and the larger values) or the other one. Where the sources of the MV network drive the variation of
         the natural sequence (``hv_share`` small), the other sequence may still be driven from the HV side; a
         symmetrical MV network has the same impedance in both sequences. Compare the ``hv_share`` of both.
+    sections_s : float, optional
+        Length in s of the sections into which every undisturbed range is cut (equal sections of about this length;
+        the empty start of a recording is left out first). None: every recording is one entry.
 
     Returns
     -------
     (pandas.DataFrame, pandas.DataFrame)
-        Per recording and order (the chosen sequence): ``recording``, ``start`` (time of the recording if known) and the
-        columns of [`mv_network_impedance`][groundfault.transformer.mv_network_impedance]; and per order the pooled
-        estimate of the reliable recordings with ``recordings`` (their number) and ``names`` – NaN where no recording
-        of the order is reliable. The first table's ``attrs`` hold ``sign`` and the ``hints`` per recording.
+        Per entry and order (the chosen sequence): ``entry`` (position in the series), ``recording`` (name),
+        ``section`` (``"t0–t1 s"``, empty without ``sections_s``), ``start`` (time of the recording or section if
+        known) and the columns of [`mv_network_impedance`][groundfault.transformer.mv_network_impedance]; and per order
+        the pooled estimate of the reliable entries with ``recordings`` (their number) and ``names`` – NaN where no
+        entry of the order is reliable. The first table's ``attrs`` hold ``sign`` and the ``hints`` per recording.
 
     Raises
     ------
     ValueError
         As [`mv_network_impedance`][groundfault.transformer.mv_network_impedance]; also if ``intervals`` does not
-        have one entry per recording.
+        have one entry per recording or ``sections_s`` is not positive.
     """
     from .comtrade import open_recording
+    from .evaluation import Settings
     from .legacy import check_option
 
     check_option("sequence", sequence, ("natural", "other"))
+    if sections_s is not None and not float(sections_s) > 0:
+        raise ValueError(tr("transformer.sections_invalid", value=sections_s))
     natural = sequence == "natural"
     recs = [open_recording(r, emit_warnings=False) if isinstance(r, (str, os.PathLike)) else r for r in recordings]
     ivs = [None] * len(recs) if intervals is None else list(intervals)
@@ -1340,30 +1355,43 @@ max_angle_deg, min_hv_share
                   max_angle_deg=max_angle_deg, min_hv_share=min_hv_share)
     if sign is None:
         sign = mv_network_impedance(recs, orders, intervals=ivs, n_boot=1, roles=per_rec, **common).attrs["sign"]
-    rows, hints = [], {}
+    entries = []                                     # (recording, ranges, roles, name, section, start)
+    T_win = (settings or Settings()).T_win
     for rec, iv, ro in zip(recs, ivs, per_rec):
         name = os.path.splitext(os.path.basename(rec.cfg_path))[0]
+        t_start = getattr(rec, "t_start", None)
+        when = lambda t: (t_start + _dt.timedelta(seconds=t)).isoformat(sep=" ") if t_start else None
+        if sections_s is None:
+            entries.append((rec, iv, ro, name, "", when(0.0)))
+            continue
+        for a, b in _signal_ranges(rec, iv, _roles_of(rec, ro), T_win)[0]:
+            edges = np.linspace(a, b, max(1, int(round((b - a) / float(sections_s)))) + 1)
+            for t0, t1 in zip(edges[:-1], edges[1:]):
+                entries.append((rec, [(float(t0), float(t1))], ro, name, "%g–%g s" % (round(t0, 2), round(t1, 2)),
+                                when(float(t0))))
+    rows, hints = [], {}
+    for k, (rec, iv, ro, name, section, start) in enumerate(entries):
         df = mv_network_impedance(rec, orders, intervals=iv, sign=sign, n_boot=n_boot, roles=ro, **common)
-        hints[name] = df.attrs["hints"]
-        start = rec.t_start.isoformat(sep=" ") if getattr(rec, "t_start", None) else None
+        hints.setdefault(name, [])
+        hints[name] += [h for h in df.attrs["hints"] if h not in hints[name]]
         for _, r in df[df.natural_sequence == natural].sort_values("order").iterrows():
-            rows.append(dict(recording=name, start=start, **r.to_dict()))
+            rows.append(dict(entry=k, recording=name, section=section, start=start, **r.to_dict()))
     table = pd.DataFrame(rows)
+    label = lambda e: e[3] + (" [%s]" % e[4] if e[4] else "")
     pooled = []
     for m in orders:
-        ok = table[(table.order == m) & table.reliable] if len(table) else table
-        use = [rec for rec in recs if os.path.splitext(os.path.basename(rec.cfg_path))[0] in set(ok.recording)]
+        ok = sorted(set(table[(table.order == m) & table.reliable].entry)) if len(table) else []
+        use = [entries[k] for k in ok]
         if use:
-            sel = [iv for rec, iv in zip(recs, ivs) if rec in use]
-            sel_roles = [ro for rec, ro in zip(recs, per_rec) if rec in use]
-            df = mv_network_impedance(use, [m], intervals=sel, sign=sign, n_boot=n_boot, roles=sel_roles, **common)
+            df = mv_network_impedance([e[0] for e in use], [m], intervals=[e[1] for e in use], sign=sign,
+                                      n_boot=n_boot, roles=[e[2] for e in use], **common)
             row = df[df.natural_sequence == natural].iloc[0].to_dict()
         else:
             row = {c: float("nan") for c in _IV_COLUMNS}
             row.update(order=m, sequence="pos" if is_natural(m, "pos") == natural else "neg",
                        natural_sequence=natural, windows=0,
                        instrument="", reliable=False)
-        row.update(recordings=len(use), names=", ".join(os.path.splitext(os.path.basename(r.cfg_path))[0] for r in use))
+        row.update(recordings=len(use), names=", ".join(label(e) for e in use))
         pooled.append(row)
     pooled = pd.DataFrame(pooled)
     table.attrs["sign"] = float(sign)
