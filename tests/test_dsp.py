@@ -207,3 +207,51 @@ def test_highpass_removes_offset_and_drift_keeps_the_harmonics():
         with pytest.raises(ValueError):
             dsp.highpass(x, fs, bad)
     assert "highpass" in dsp.DC_FILTERS and "highpass" not in dsp.DC_METHODS
+
+
+def test_least_squares_phasors_of_a_range_shorter_than_one_period():
+    """The fit separates harmonics, a constant and decaying DC components in a range of one or two periods; over whole
+    periods of a stationary signal it agrees with the DFT; NaN samples are left out; the error estimate covers the
+    noise."""
+    fs, rng = 10000.0, np.random.default_rng(3)
+    t = np.arange(0, 0.017, 1 / fs)
+    want = {1: 1600.0 * np.exp(-1.0j), 5: 40.0 * np.exp(0.7j)}
+    x = sum(math.sqrt(2) * np.real(X * np.exp(2j * np.pi * 50.0 * m * t)) for m, X in want.items()) + 12.0
+    x = x + 900.0 * np.exp(-t / 0.002)
+    r = dsp.ls_phasors(x, fs, 50.0, orders=(1, 5), decay_s=(0.002,))
+    for m, X in want.items():
+        assert r.phasors[m] == pytest.approx(X, rel=1e-6)
+    assert r.drift == pytest.approx(12.0 + 900.0 * np.exp(-t / 0.002), rel=1e-6) and r.residual < 1e-6
+    without = dsp.ls_phasors(x, fs, 50.0, orders=(1, 5))
+    assert abs(without.phasors[1] - want[1]) > 20.0 and without.residual > 10.0       # the DC disturbs the phasor
+    y = x + rng.normal(0, 20.0, len(t))
+    y[40:50] = np.nan
+    n = dsp.ls_phasors(y, fs, 50.0, orders=(1, 5), decay_s=(0.002,))
+    assert 0 < abs(n.phasors[1] - want[1]) < 5 * n.errors[1] and n.residual == pytest.approx(20.0, rel=0.2)
+    s = _sine(fs, 0.04, 50.0, 25.0, 0.3, 5.0)
+    X, _ = dsp.window_phasors(s, fs, [50.0], "rectangular", "mean")
+    assert dsp.ls_phasors(s, fs, 50.0, orders=(1,)).phasors[1] == pytest.approx(X[0], rel=1e-9)
+    with pytest.raises(ValueError):
+        dsp.ls_phasors(x[:5], fs, 50.0, orders=(1, 3, 5))
+
+
+def test_remove_drift_of_a_short_range():
+    """A decaying DC component of a range of eight periods goes with the polynomial, the harmonics stay; several
+    channels at once, NaN stays NaN; a range with fewer samples than unknowns loses its mean only."""
+    fs = 10000.0
+    t = np.arange(0, 0.16, 1 / fs)
+    ac = 27.0 * math.sqrt(2) * np.cos(2 * np.pi * 50 * t) + 10.0 * math.sqrt(2) * np.cos(2 * np.pi * 250 * t + 1.0)
+    x = np.column_stack([ac - 120.0 * np.exp(-t / 0.055), ac + 400.0])
+    x[300:310, 1] = np.nan
+    y = dsp.remove_drift(x, fs)
+    assert y.shape == x.shape and np.isnan(y[300:310, 1]).all() and np.isfinite(y[:, 0]).all()
+    ok = np.isfinite(y[:, 1])
+    assert np.sqrt(np.mean((y[:, 0] - ac) ** 2)) < 0.6 and np.max(np.abs(y[:, 0] - ac)) < 2.0        # of 120 A
+    assert np.max(np.abs(y[ok, 1] - ac[ok])) < 1e-6
+    assert np.max(np.abs(dsp.remove_drift(x[:, 0], fs) - y[:, 0])) < 1e-9
+    assert np.max(np.abs(dsp.remove_drift(x[:, :1].T, fs, axis=1)[0] - y[:, 0])) < 1e-9
+    high = dsp.highpass(x[:, 0], fs, 5.0)
+    assert np.sqrt(np.mean((high - ac) ** 2)) > 5 * np.sqrt(np.mean((y[:, 0] - ac) ** 2))      # too short for it
+    few = dsp.remove_drift(np.array([1.0, 2.0, 3.0]), fs)
+    assert few == pytest.approx([-1.0, 0.0, 1.0])
+    assert "fit" in dsp.DC_FILTERS and "fit" not in dsp.DC_METHODS and dsp.window_dc("fit") == "mean"

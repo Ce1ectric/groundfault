@@ -173,7 +173,7 @@ pytest -q
 ```text
 …
 SKIPPED [1] tests/test_units.py:63: could not import 'groundmeas.core.units': No module named 'groundmeas'
-830 passed, 1 skipped
+862 passed, 1 skipped
 ```
 
 It takes a few minutes. `pytest -k station` runs a subset. The skipped test compares the unit handling directly with

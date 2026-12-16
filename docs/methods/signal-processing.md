@@ -90,6 +90,7 @@ window, the high-pass with the mean is exact. The harmonics are the same with ev
 | `"highpass_median"` | zero-phase high-pass | median | the high-pass of groundfault 3.4 |
 | `"median"` | – | median | the default up to groundfault 3.4: robust against single spikes, too high with even harmonics |
 | `"mean"` | – | mean | a constant offset |
+| `"fit"` | polynomial fitted together with the harmonic orders, up to 0.5 s; above that the high-pass | mean | an interval of a few periods, e.g. the [single-phase stage of an evolving fault](evolving-faults.md) |
 | `"none"` | – | – | signals without a DC component |
 
 A drift that is faster than the high-pass – a clamp that saturates and recovers within a fraction of a second – and,
@@ -103,6 +104,13 @@ average over one cycle, which keeps only the components below about f1/2, and co
 \]
 
 the check warns and gives I_RES without this component; start the steady-state interval later.
+
+Where the interval cannot start later because the fault changes after some tenths of a second, the high-pass has no
+room: its time constants are of the order of 1/f_c = 0.2 s. `Settings.dc = "fit"` then fits a polynomial – one degree
+per 50 ms – together with the harmonic orders to the whole interval and subtracts the polynomial
+([`dsp.remove_drift`](../reference/dsp.md)); fitted together, the polynomial does not follow the fundamental. The
+phasors of a range shorter than a window come from [`dsp.ls_phasors`](../reference/dsp.md), a least-squares fit of the
+orders, a constant and decaying exponentials ([Evolving faults](evolving-faults.md)).
 
 ## Phasors at the harmonic frequencies
 

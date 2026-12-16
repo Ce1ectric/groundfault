@@ -273,6 +273,13 @@ i18n.register({
         "de": "Drift schneller als der Hochpass ({fc:g} Hz) im Max-Fenster – gehört nicht zum stationären "
               "Fehlerstrom (Zange in Sättigung oder im Abklingen?); stationären Bereich später beginnen (ohne diesen "
               "Anteil: I_RES ≈ {without:.2f} A)"},
+    "evaluation.low_frequency_comment_fit": {
+        "en": "drift in the max window that the polynomial of the fit does not follow – not part of the fault current "
+              "(a clamp that saturates or recovers?); shorten the interval (without this component: "
+              "I_RES ≈ {without:.2f} A)",
+        "de": "Drift im Max-Fenster, der das Polynom der Ausgleichsrechnung nicht folgt – gehört nicht zum "
+              "Fehlerstrom (Zange in Sättigung oder im Abklingen?); Bereich verkürzen (ohne diesen Anteil: "
+              "I_RES ≈ {without:.2f} A)"},
     "evaluation.low_frequency_ok": {"en": "no significant DC component/drift",
                                     "de": "kein nennenswerter Gleichanteil/Drift"},
     "evaluation.low_frequency_hint": {
@@ -289,6 +296,13 @@ i18n.register({
         "de": "Niederfrequenter Anteil (Drift schneller als der Hochpass mit {fc:g} Hz) von {lf:.2f} A im Max-Fenster "
               "bei {t:.2f} s erhöht I_RES um {share:.1f} % (ohne ihn ≈ {without:.2f} A) – stationären Bereich später "
               "beginnen."},
+    "evaluation.low_frequency_hint_fit": {
+        "en": "Low-frequency component (drift that the polynomial of the fit does not follow) of {lf:.2f} A in the max "
+              "window at {t:.2f} s increases I_RES by {share:.1f} % (without it ≈ {without:.2f} A) – shorten the "
+              "interval.",
+        "de": "Niederfrequenter Anteil (Drift, der das Polynom der Ausgleichsrechnung nicht folgt) von {lf:.2f} A im "
+              "Max-Fenster bei {t:.2f} s erhöht I_RES um {share:.1f} % (ohne ihn ≈ {without:.2f} A) – Bereich "
+              "verkürzen."},
     "evaluation.check_polarity": {"en": "Polarity of the fault current", "de": "Polarität Fehlerstrom"},
     "evaluation.value_margin": {"en": " (margin {margin:.1f}° to the ±90° limit)",
                                 "de": " (Reserve {margin:.1f}° zur ±90°-Grenze)"},
@@ -424,7 +438,11 @@ class Settings:
         ([`groundfault.dsp.highpass`][groundfault.dsp.highpass]) on every interval before the windows (it removes also
         the DC component that decays after the fault inception and a slowly drifting offset of a current clamp), then
         the mean per window; ``"highpass_median"`` – the high-pass, then the median per window (``"highpass"`` of
-        groundfault 3.4); or per window only ``"median"``, ``"mean"`` or ``"none"``. The harmonics are the same with
+        groundfault 3.4); ``"fit"`` – for a fault stage of some periods, shorter than the high-pass needs: harmonics
+        and a polynomial are fitted to the interval and the polynomial is subtracted
+        ([`groundfault.dsp.remove_drift`][groundfault.dsp.remove_drift]; on intervals longer than 0.5 s the
+        high-pass), then the mean per window; or per window only ``"median"``, ``"mean"`` or ``"none"``. The harmonics
+        are the same with
         every method; they differ only in the low-frequency part and with it in the true RMS value. The median of a
         waveform that is not symmetric (even harmonics) lies beside its mean, and the RMS value counts the shift – the
         reason for the mean after the high-pass ([`groundfault.dsp.window_dc`][groundfault.dsp.window_dc]).
@@ -731,16 +749,25 @@ def load_blocks(rec: Recording, intervals: Dict[str, Optional[Interval]],
     return out
 
 
+_FIT_MAX_S = 0.5            # longest interval of the fit with Settings(dc="fit"); longer ones take the high-pass
+
+
 def condition_blocks(blocks: Dict[str, Tuple[int, np.ndarray]], rec: Recording,
                      settings: "Settings") -> Dict[str, Tuple[int, np.ndarray]]:
     """The intervals of [`load_blocks`][groundfault.evaluation.load_blocks] as the windows see them: with
     ``settings.dc`` in [`HIGHPASS_FILTERS`][groundfault.dsp.HIGHPASS_FILTERS] (``"highpass"``, the default, or
     ``"highpass_median"``) every interval passes the zero-phase high-pass
-    [`groundfault.dsp.highpass`][groundfault.dsp.highpass] (cut-off ``settings.dc_cutoff_hz``, mirror padding); with a
-    DC removal per window only, the intervals are returned unchanged. The evaluation, the scan for disturbed states
-    and the suggestion of the steady-state interval use the same signals."""
-    if settings.dc not in dsp.HIGHPASS_FILTERS:
+    [`groundfault.dsp.highpass`][groundfault.dsp.highpass] (cut-off ``settings.dc_cutoff_hz``, mirror padding); with
+    ``"fit"`` harmonics and a polynomial are fitted to every interval and the polynomial is subtracted
+    ([`groundfault.dsp.remove_drift`][groundfault.dsp.remove_drift], on intervals longer than 0.5 s the high-pass);
+    with a DC removal per window only, the intervals are returned unchanged. The evaluation, the scan for disturbed
+    states and the suggestion of the steady-state interval use the same signals."""
+    if settings.dc not in dsp.INTERVAL_FILTERS:
         return blocks
+    if settings.dc == "fit":
+        f1 = float(settings.f_nominal)
+        return {k: (i0, dsp.remove_drift(x, rec.fs, f1, axis=0) if x.shape[0] <= _FIT_MAX_S * rec.fs
+                    else dsp.highpass(x, rec.fs, settings.dc_cutoff_hz, axis=0)) for k, (i0, x) in blocks.items()}
     return {k: (i0, dsp.highpass(x, rec.fs, settings.dc_cutoff_hz, axis=0)) for k, (i0, x) in blocks.items()}
 
 
@@ -1855,7 +1882,8 @@ def _plausibility(res: Result, rec: Recording, bl) -> None:
         irms = float(st.rms[wi, ires_k.index])
         i0b, blk = bl["steady_state"]
         x = None
-        hp = e.dc in dsp.HIGHPASS_FILTERS
+        hp = e.dc in dsp.INTERVAL_FILTERS
+        low = "_fit" if e.dc == "fit" else "_hp" if hp else ""
         if hp and 0 <= i0 - i0b and i0 - i0b + nwin <= blk.shape[0]:
             x = np.asarray(blk[i0 - i0b:i0 - i0b + nwin, ires_k.index], dtype=np.float64)
         elif 0 <= i0 and i0 + nwin <= rec.n:
@@ -1873,11 +1901,10 @@ def _plausibility(res: Result, rec: Recording, bl) -> None:
                 fc = float(e.dc_cutoff_hz)
                 p(tr("evaluation.check_low_frequency"), "OK" if share < 0.01 else "WARNING",
                   tr("evaluation.value_low_frequency", lf=lf_rms, share=100 * share),
-                  (tr("evaluation.low_frequency_comment_hp", without=without, fc=fc) if hp
-                   else tr("evaluation.low_frequency_comment", without=without))
+                  tr("evaluation.low_frequency_comment" + low, without=without, fc=fc)
                   if share >= 0.01 else tr("evaluation.low_frequency_ok"))
                 if share >= 0.01:
-                    res.hints.append(tr("evaluation.low_frequency_hint_hp" if hp else "evaluation.low_frequency_hint",
+                    res.hints.append(tr("evaluation.low_frequency_hint" + low,
                                         lf=lf_rms, t=float(st.t_mid[wi]), share=100 * share, without=without, fc=fc))
     margin = res.values.get("polarity_margin_deg", np.nan)
     extra_ = tr("evaluation.value_margin", margin=margin) if np.isfinite(margin) else ""

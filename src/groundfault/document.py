@@ -51,11 +51,18 @@ from . import __version__, i18n, report
 from . import formulas as fml
 from .i18n import tr
 
-__all__ = ["ReportInfo", "PHOTO_SLOTS", "campaign_report", "touch_voltage_cases", "make_template",
+__all__ = ["ReportInfo", "PHOTO_SLOTS", "SECTION_CHAPTERS", "campaign_report", "touch_voltage_cases", "make_template",
            "to_pdf", "docx_available", "omml", "nbsp", "REFERENCE_TOLERANCE_HZ"]
 
 #: photo slots of the report and the section they belong to (``photos={slot: path}``; None = placeholder)
 PHOTO_SLOTS = ("setup_impedance", "recorder", "station")
+
+#: places of your own sections in [`campaign_report`][groundfault.document.campaign_report] (``sections=``): at the end
+#: of the setup or of the results, in the assessment before the uncertainties, or a chapter of its own after the results
+SECTION_CHAPTERS = ("setup", "results", "own", "assessment")
+
+#: kinds of content blocks of an own section
+_SECTION_BLOCKS = ("text", "bullets", "numbered", "formula", "heading", "table", "figure", "photo")
 
 i18n.register({
     # ------------------------------------------------------------------ general
@@ -69,6 +76,24 @@ i18n.register({
     "document.photo_unknown": {
         "en": "unknown photo slot {slot!r} (known: {known}; further photos: \"extra\" with a list)",
         "de": "unbekannter Fotoplatz {slot!r} (bekannt: {known}; weitere Fotos: „extra“ mit einer Liste)"},
+    "document.section_chapter": {
+        "en": "section {title!r}: unknown chapter {chapter!r} (known: {known})",
+        "de": "Abschnitt {title!r}: unbekanntes Kapitel {chapter!r} (bekannt: {known})"},
+    "document.section_block": {
+        "en": "section {title!r}: a content block needs one of {known}, not {keys}",
+        "de": "Abschnitt {title!r}: ein Inhaltsblock braucht eines von {known}, nicht {keys}"},
+    "document.section_align": {
+        "en": "section {title!r}: unknown alignment {align!r} of a table column (known: left, right, center)",
+        "de": "Abschnitt {title!r}: unbekannte Ausrichtung {align!r} einer Tabellenspalte (bekannt: left, right, "
+              "center)"},
+    "document.section_figure": {
+        "en": "section {title!r}: figure not found: {path}",
+        "de": "Abschnitt {title!r}: Abbildung nicht gefunden: {path}"},
+    "document.section_reference": {
+        "en": "section {title!r}: the reference {ref} has no figure or table – name it with \"key\" in the same or an "
+              "earlier section",
+        "de": "Abschnitt {title!r}: Zum Verweis {ref} gibt es keine Abbildung oder Tabelle – mit „key“ im selben oder "
+              "einem früheren Abschnitt benennen"},
     "document.photo_missing": {
         "en": "photo not found: {path} – placeholder used",
         "de": "Foto nicht gefunden: {path} – Platzhalter verwendet"},
@@ -208,6 +233,12 @@ i18n.register({
               "listed in the following table.",
         "de": "Aufgezeichnet wurde mit {instrument} bei einer Abtastrate von {fs} kHz. Die Messgrößen zeigt die "
               "folgende Tabelle."},
+    "document.recorder_rate": {"en": "{fs} kHz ({places})", "de": "{fs} kHz ({places})"},
+    "document.recorder_rates_text": {
+        "en": "The tests were recorded with {instrument} at sampling rates of {rates}. The measured quantities are "
+              "listed in the following table.",
+        "de": "Aufgezeichnet wurde mit {instrument} bei Abtastraten von {rates}. Die Messgrößen zeigt die folgende "
+              "Tabelle."},
     "document.instrument_default": {"en": "a transient recorder", "de": "einem Transientenrekorder"},
     "document.tab_quantities": {"en": "Measured quantities", "de": "Messgrößen der Erdschlussmessung"},
     "document.col_quantity": {"en": "Quantity", "de": "Netzgröße"},
@@ -272,6 +303,11 @@ i18n.register({
               "order ({f} Hz) with a large margin{df}.",
         "de": "Die Abtastrate von {fs} kHz (Nyquist-Frequenz {ny} kHz) erfasst die Harmonischen bis zur {order}. "
               "Ordnung ({f} Hz) mit großem Abstand{df}."},
+    "document.sampling_text_lowest": {
+        "en": "Even the lowest sampling rate of {fs} kHz (Nyquist frequency {ny} kHz) covers the harmonics up to the "
+              "{order}th order ({f} Hz) with a large margin{df}.",
+        "de": "Auch die kleinste Abtastrate von {fs} kHz (Nyquist-Frequenz {ny} kHz) erfasst die Harmonischen bis zur "
+              "{order}. Ordnung ({f} Hz) mit großem Abstand{df}."},
     "document.sampling_df": {
         "en": "; the frequency resolution of {df} Hz follows from the window length",
         "de": "; die Frequenzauflösung von {df} Hz folgt aus der Fensterlänge"},
@@ -304,6 +340,10 @@ i18n.register({
     "document.proc_dft": {
         "en": "harmonics with a DFT in windows of {T} ms ({n} periods, {window} window) up to the {order}th order",
         "de": "Harmonische mit einer DFT in Fenstern von {T} ms ({n} Perioden, {window}-Fenster) bis zur {order}. Ordnung"},
+    "document.proc_other": {
+        "en": "Different settings for {names}: {changes}.", "de": "Abweichende Einstellungen für {names}: {changes}."},
+    "document.proc_other_window": {"en": "windows of {T} ms ({n} periods)", "de": "Fenster von {T} ms ({n} Perioden)"},
+    "document.proc_other_f1": {"en": "fundamental frequency fixed at {f1} Hz", "de": "Grundfrequenz fest {f1} Hz"},
     "document.proc_intervals": {
         "en": "intervals before, during and after the fault set per recording{fig}; in the steady state the "
               "window with the largest residual current is assessed",
@@ -328,6 +368,7 @@ i18n.register({
         "en": "The waveforms are shown without the DC component, as in the evaluation{items}.",
         "de": "Die Verläufe sind ohne Gleichanteil dargestellt, wie in der Auswertung{items}."},
     "document.waveforms_dc_items": {"en": "; removed in the excerpt: {items}", "de": "; im Ausschnitt entfernt: {items}"},
+    "document.waveforms_dc_drift": {"en": "{name} {dc} A with its decay", "de": "{name} {dc} A mit dem Abklingen"},
     "document.waveforms_missing": {
         "en": "The raw recordings were not available for this report; the waveforms are missing.",
         "de": "Die Rohdaten lagen für diesen Bericht nicht vor; die Kurvenverläufe fehlen."},
@@ -465,10 +506,12 @@ i18n.register({
         "en": "Earth-fault test and earthing measurement – {station}", "de": "Gegenüberstellung Erdschlussmessung und Erdungsmessung – {station}"},
     "document.reduction_text": {
         "en": "Effective reduction factor (RMS value over the orders, r_[eff] = √Σ|ΔU_[E,m]|² / √Σ(Z_[E,m]·I_[F,m])²) "
-              "r = {r} (at 50 Hz {r50}{classification}); share of the shield current in the fault current {shield} %.",
+              "r = {r} (at 50 Hz {r50}{classification}){shield}.",
         "de": "Wirksamer Reduktionsfaktor (Effektivwert über die Ordnungen, r_[eff] = √Σ|ΔU_[E,m]|² / "
-              "√Σ(Z_[E,m]·I_[F,m])²) r = {r} (bei 50 Hz {r50}{classification}); Anteil des Schirmstroms am Fehlerstrom "
-              "{shield} %."},
+              "√Σ(Z_[E,m]·I_[F,m])²) r = {r} (bei 50 Hz {r50}{classification}){shield}."},
+    "document.reduction_shield": {
+        "en": "; share of the shield current in the fault current {share} %",
+        "de": "; Anteil des Schirmstroms am Fehlerstrom {share} %"},
     "document.reduction_class": {"en": ", {text}", "de": ", {text}"},
     "document.reduction_range": {"en": " {low} … {high}", "de": " {low} … {high}"},
     "document.earthing_hints": {"en": "Notes on the earthing:", "de": "Hinweise zur Erdung:"},
@@ -1335,6 +1378,12 @@ i18n.register({
               "the mean per window",
         "de": "Entfernen des Gleichanteils mit einem Hochpass (Butterworth, {fc} Hz, phasenfrei) je Auswertebereich, "
               "danach je Fenster der Mittelwert"},
+    "document.proc_dc_fit": {
+        "en": "removal of the DC component and the slow drift by least squares together with the orders – for an "
+              "interval of a few periods, which is too short for a high-pass – then the mean per window",
+        "de": "Entfernen des Gleichanteils und der langsamen Drift durch Ausgleichsrechnung gemeinsam mit den "
+              "Ordnungen – für einen Bereich aus wenigen Perioden, der für einen Hochpass zu kurz ist –, danach je "
+              "Fenster der Mittelwert"},
     "document.proc_dc_highpass_median": {
         "en": "removal of the DC component with a high-pass (Butterworth, {fc} Hz, zero-phase) on every interval, then "
               "the median per window",
@@ -3859,6 +3908,18 @@ def _stored_settings(e) -> dict:
     return {}
 
 
+def _shown_range(res, rec) -> Optional[Tuple[float, float]]:
+    """Time range of the RMS trend: the whole recording, or the analysis intervals with a margin if they cover less
+    than half of a long one (their names would overlap)."""
+    b = [q for q in (res.intervals.pre_fault, res.intervals.steady_state, res.intervals.post_fault) if q]
+    lo, hi = min(q[0] for q in b), max(q[1] for q in b)
+    end = float(getattr(rec, "duration_s", 0.0) or 0.0)
+    if not 0.0 < hi - lo < 0.5 * end:
+        return None
+    pad = 0.1 * (hi - lo)
+    return max(0.0, lo - pad), min(end, hi + pad)
+
+
 def _measurement(e) -> dict:
     meas = getattr(e, "measurement", None)
     if isinstance(meas, dict):
@@ -4685,7 +4746,7 @@ class _Writer:
     """Writes the sections of the report."""
 
     def __init__(self, doc: _Doc, ctx: _Campaign, figures_folder: str, photos: Mapping[str, Any],
-                 media_folder: Optional[str]):
+                 media_folder: Optional[str], sections: Sequence[dict] = ()):
         self.d, self.c = doc, ctx
         self.fig_dir = figures_folder
         self.photos = dict(photos or {})
@@ -4696,6 +4757,8 @@ class _Writer:
         self.sections: Dict[str, str] = {}                 # key → number of its heading (key results)
         self.tables: Dict[str, int] = {}                   # key → number of a table referred to in the text
         self.kr_cells: List[Tuple[Any, str]] = []          # cells of the key results still to get their section
+        self.own: List[dict] = list(sections)              # own sections of the report
+        self.refs: Dict[str, str] = {}                     # key of their figures and tables → "Figure 3"
 
     # ------------------------------------------------------------------ helpers
     def fig(self, make, name: str, caption: str, width_cm: Optional[float] = None) -> int:
@@ -4746,6 +4809,78 @@ class _Writer:
             path = None
         if not self.d.photo(path, cap):
             self.placeholders.append(plain(cap))
+
+    def own_sections(self, chapter: str):
+        """The own sections of a chapter (``sections=`` of the report) in their order."""
+        for sec in self.own:
+            if sec["chapter"] == chapter:
+                self.own_section(sec)
+
+    def own_section(self, sec: dict):
+        """One own section: heading, then its content blocks; the figures and tables with a ``key`` can be referred to
+        as ``{key}`` in its texts, also before they appear."""
+        d = self.d
+        top = 1 if sec["chapter"] == "own" else 2
+        self.heading(sec["title"], top, key="own:%d" % sec["index"])
+        counts = dict(d.counters)
+        for block in sec["content"]:                           # numbers of the figures and tables to come
+            kind = next((k for k in ("figure", "photo", "table") if isinstance(block, dict) and k in block), None)
+            if kind:
+                c = "table" if kind == "table" else "figure"
+                if c == "figure" or block.get("caption"):
+                    counts[c] += 1
+                if block.get("key"):
+                    self.refs[str(block["key"])] = tr("document.table" if c == "table" else "document.figure") \
+                        + NBSP + str(counts[c])
+
+        def text(x) -> str:
+            def put(m):
+                if m.group(1) not in self.refs:
+                    self.c.hints.append(tr("document.section_reference", title=sec["title"], ref=m.group(0)))
+                    return "–"
+                return self.refs[m.group(1)]
+            return re.sub(r"\{([A-Za-z][\w:.-]*)\}", put, str(x))
+
+        for k, block in enumerate(sec["content"]):
+            if isinstance(block, str):
+                d.para(text(block))
+            elif callable(block):
+                block(self)
+            elif "text" in block:
+                d.para(text(block["text"]))
+            elif "bullets" in block or "numbered" in block:
+                d.bullets([text(x) for x in block.get("bullets") or block.get("numbered")],
+                          numbered="numbered" in block)
+            elif "formula" in block:
+                d.formula(str(block["formula"]))
+            elif "heading" in block:
+                d.heading(text(block["heading"]), min(3, top + int(block.get("level", 1))))
+            elif "table" in block:
+                t = block["table"]
+                opts = {x: block[x] for x in ("widths_cm", "align", "font_size") if block.get(x) is not None}
+                cap = text(block["caption"]) if block.get("caption") else None
+                if isinstance(t, pd.DataFrame):
+                    d.frame(list(block.get("header") or [i18n.column_label(x) for x in t.columns]), t, cap,
+                            digits=block.get("digits", 3), **opts)
+                else:
+                    header, rows = t
+                    d.table(list(header), [[v if isinstance(v, str) or v is None else _n(v, block.get("digits", 3))
+                                            for v in row] for row in rows], caption=cap, **opts)
+            elif "photo" in block:
+                path = block["photo"]
+                if path and not os.path.isabs(str(path)) and self.media:
+                    path = os.path.join(self.media, str(path))
+                if not d.photo(path, text(block.get("caption", ""))):
+                    self.placeholders.append(plain(block.get("caption", "")))
+            else:
+                f = block["figure"]
+                name = block.get("name") or "section%d_%d" % (sec["index"] + 1, k + 1)
+                cap = text(block.get("caption", ""))
+                if isinstance(f, (str, os.PathLike)):
+                    d.figure(str(f), cap, block.get("width_cm"))
+                    self.figure_files.append(str(f))
+                else:
+                    self.fig(f if callable(f) else (lambda f=f: f), name, cap, block.get("width_cm"))
 
     def extra_photos(self, section: str):
         for item in self.photos.get("extra") or []:
@@ -5258,6 +5393,9 @@ class _Writer:
                         k=_n(c.pq.factor)))
             add((tr("document.kr_pq"), value, "–", tr("document.valid") if c.pq.valid else tr("document.not_valid")),
                 "pq")
+        for sec in self.own:
+            for row in sec["key_results"]:
+                add(tuple(str(x) for x in row) + ("–",) * (4 - len(row)), "own:%d" % sec["index"])
         tab = d.table([tr("document.kr_quantity"), tr("document.kr_value"), tr("document.kr_reference"),
                        tr("document.kr_result"), tr("document.kr_section")], [r + ("",) for r in rows],
                       widths_cm=[6.2, 3.4, 2.2, 2.4, 2.0], align=["left", "right", "right", "center", "center"])
@@ -5300,9 +5438,18 @@ class _Writer:
                                   station=tr("document.purpose_station") if c.stations else ""))
         if any(_finite(c.Z.get(n)) and float(c.Z.get(n)) > 0 for n in c.names):
             self.photo("setup_impedance", tr("document.photo_setup_impedance"))
-        fs = [c.tests[n]["fs"] for n in c.names if _finite(c.tests[n]["fs"])]
-        d.para(tr("document.recorder_text", instrument=info.instrument or tr("document.instrument_default"),
-                  fs=_n(max(fs) / 1000.0, 3) if fs else "–"))
+        rates: Dict[float, List[str]] = {}
+        for n in c.names:                              # sampling rate → measuring points
+            if _finite(c.tests[n]["fs"]):
+                at = rates.setdefault(float(c.tests[n]["fs"]), [])
+                at += [p for p in [c.place(n)] if p not in at]
+        instrument = info.instrument or tr("document.instrument_default")
+        if len(rates) > 1:
+            d.para(tr("document.recorder_rates_text", instrument=instrument, rates=self.join(
+                [tr("document.recorder_rate", fs=_n(f / 1000.0, 3), places=self.join(p)) for f, p in rates.items()])))
+        else:
+            d.para(tr("document.recorder_text", instrument=instrument,
+                      fs=_n(max(rates) / 1000.0, 3) if rates else "–"))
         self.quantities_table()
         self.photo("recorder", tr("document.photo_recorder"))
         self.extra_photos("1.1")
@@ -5323,6 +5470,7 @@ class _Writer:
         d.bullets(steps, numbered=True)
         for note in info.notes or ():
             d.para(note)
+        self.own_sections("setup")
 
     def quantities_table(self):
         c, d = self.c, self.d
@@ -5415,29 +5563,52 @@ class _Writer:
         T = t["T_win"] * 1000 if _finite(t["T_win"]) else float("nan")
         if fs:
             df = tr("document.sampling_df", df=_g(1000.0 / T)) if _finite(T) and T > 0 else ""
-            d.para(tr("document.sampling_text", fs=_n(min(fs) / 1000.0, 3), ny=_n(min(fs) / 2000.0, 3), order=top,
+            d.para(tr("document.sampling_text_lowest" if max(fs) > min(fs) else "document.sampling_text",
+                      fs=_n(min(fs) / 1000.0, 3), ny=_n(min(fs) / 2000.0, 3), order=top,
                       f=_n(top * self._f_nominal(), 4), df=df))
         d.heading(tr("document.sec_processing"), 3)
         d.para(tr("document.processing_intro", version=__version__, url=_HOMEPAGE))
         has_corr = any(c.tests[n]["corrections"] for n in c.names)
-        f1s = [c.tests[n]["f1"] for n in c.names if _finite(c.tests[n]["f1"])]
+        fixed_f1 = {n for n in c.names if _stored_settings(c.results[n]).get("estimate_frequency") is False}
+        if len(fixed_f1) == len(c.names):
+            fixed_f1 = set()
+        f1s = [c.tests[n]["f1"] for n in c.names if _finite(c.tests[n]["f1"]) and n not in fixed_f1]
         f1_text = (tr("document.proc_f1_range", lo=_n(min(f1s), 5), hi=_n(max(f1s), 5))
                    if len(f1s) > 1 and max(f1s) - min(f1s) > 1e-3 else tr("document.proc_f1", f1=_n(t["f1"], 5)))
         res = c.full.get(c.basis)
         fig_ref = tr("document.proc_intervals_fig", name=c.basis) if res is not None else ""
+
+        def dc_text(test):
+            """The DC removal of a test in words."""
+            return (tr("document.proc_dc_" + test["dc"], fc=_g(st.get("dc_cutoff_hz") or 5.0))
+                    if test["dc"] in ("highpass", "highpass_median", "fit")
+                    else tr("document.proc_dc", method=self.word("dc", test["dc"])))
+
         steps = [tr("document.proc_read", corr=tr("document.proc_read_corr") if has_corr else ""),
-                 (tr("document.proc_dc_" + t["dc"], fc=_g(st.get("dc_cutoff_hz") or 5.0))
-                  if t["dc"] in ("highpass", "highpass_median")
-                  else tr("document.proc_dc", method=self.word("dc", t["dc"]))),
-                 f1_text,
+                 dc_text(t), f1_text,
                  tr("document.proc_dft", T=_n(T), n=_n(T / 1000.0 * self._f_nominal(), 2) if _finite(T) else "–",
                     window=self.word("window", t["window"]), order=top),
                  tr("document.proc_intervals", fig=fig_ref), tr("document.proc_phasors")]
         d.bullets(steps, numbered=True)
+        other: Dict[Tuple[str, ...], List[str]] = {}   # tests evaluated with other settings than the basis
+        for n in c.names:
+            q, changes = c.tests[n], []
+            if q["dc"] != t["dc"]:
+                changes.append(dc_text(q))
+            if _finite(q["T_win"]) and _finite(T) and abs(1000 * q["T_win"] - T) > 1e-6:
+                changes.append(tr("document.proc_other_window", T=_n(1000 * q["T_win"]),
+                                  n=_n(q["T_win"] * self._f_nominal(), 2)))
+            if n in fixed_f1 and c.basis not in fixed_f1 and _finite(q["f1"]):
+                changes.append(tr("document.proc_other_f1", f1=_n(q["f1"], 4)))
+            if changes:
+                other.setdefault(tuple(changes), []).append(n)
+        for changes_, names_ in other.items():
+            d.para(tr("document.proc_other", names=self.join(names_), changes="; ".join(changes_)))
         if res is not None:
             rec = c.recordings.get(c.basis)
             chans = [r for r in ("i_res", "i_coil") if res.roles.has(r)]
-            self.fig(lambda: report.rms_trend(res, rec, channels=chans), "rms_trend_" + report.slug(c.basis),
+            self.fig(lambda: report.rms_trend(res, rec, channels=chans, t_range=_shown_range(res, rec)),
+                     "rms_trend_" + report.slug(c.basis),
                      tr("document.fig_rms_trend", name=c.basis))
         # ---- fault current
         d.heading(tr("document.sec_fault_current"), 2)
@@ -5455,15 +5626,18 @@ class _Writer:
                     _, x = rec.read_time(t0, t0 + 0.1)
                     y = np.asarray(x[:, k.index], float)
                     med = float(np.median(y))
-                    if abs(med) >= max(1.0, 0.05 * float(np.max(np.abs(y - med)))):
+                    if c.tests[n]["dc"] == "fit":
+                        dc.append(tr("document.waveforms_dc_drift", name=n, dc=_signed(med, 2)))
+                    elif abs(med) >= max(1.0, 0.05 * float(np.max(np.abs(y - med)))):
                         dc.append("%s %s A" % (n, _signed(med, 2)))
                 except Exception:
                     pass
             d.para(tr("document.waveforms_intro") + " " + tr(
                 "document.waveforms_dc_free", items=tr("document.waveforms_dc_items", items=", ".join(dc)) if dc else ""))
             for n, res, rec, k, t0 in shown:
-                self.fig(lambda res=res, rec=rec, k=k, t0=t0: report.instantaneous(rec, res.roles, t0, 0.1,
-                                                                                   channels=[k.index], remove_dc=True),
+                how = "fit" if c.tests[n]["dc"] == "fit" else True
+                self.fig(lambda res=res, rec=rec, k=k, t0=t0, how=how: report.instantaneous(
+                    rec, res.roles, t0, 0.1, channels=[k.index], remove_dc=how),
                          "waveform_" + report.slug(n), tr("document.fig_waveform", name=n))
         else:
             d.para(tr("document.waveforms_missing"))
@@ -5533,6 +5707,7 @@ class _Writer:
         for n in c.stations:
             self.station_results(n)
         self.voltages()
+        self.own_sections("results")
 
     @staticmethod
     def word(kind: str, value) -> str:
@@ -5578,7 +5753,8 @@ class _Writer:
                                               for j, g in enumerate(groups))
                 except Exception:
                     panels = ""
-                self.fig(lambda: report.instantaneous(rec, res.roles, t0, 0.1, channels=idx, remove_dc=True),
+                how = "fit" if c.tests[n]["dc"] == "fit" else True
+                self.fig(lambda: report.instantaneous(rec, res.roles, t0, 0.1, channels=idx, remove_dc=how),
                          "station_waveform_" + report.slug(n),
                          tr("document.fig_station_waveform", station=place, panels=panels))
         d.heading(tr("document.sec_station_frequency"), 3)
@@ -5655,9 +5831,11 @@ class _Writer:
             if text and text != "–" and cls in ("below", "typical", "above") and _finite(row.get("r_typical_min")) \
                     and _finite(row.get("r_typical_max")):
                 text += tr("document.reduction_range", low=_g(row["r_typical_min"]), high=_g(row["r_typical_max"]))
+            share = row.get("share_shield_eff", np.nan)              # without a shield current: no statement on it
+            shield = tr("document.reduction_shield", share=_n(100 * float(share), 2)) if _finite(share) else ""
             d.para(tr("document.reduction_text", r=_n(row.get("r_eff"), 3), r50=_n(row.get("r_50Hz"), 3),
                       classification=tr("document.reduction_class", text=text) if text and text != "–" else "",
-                      shield=_n(100 * float(row.get("share_shield_eff", np.nan)), 2)))
+                      shield=shield))
             rf = red.get("reduction_factor")
             if rf is not None and len(rf):
                 self.fig(lambda: report.reduction_factor(rf, eff), "reduction_factor_" + report.slug(n),
@@ -5884,6 +6062,7 @@ class _Writer:
             self.expansion()
         for n in c.stations:
             self.station_assessment(n)
+        self.own_sections("assessment")
         self.uncertainties()
         self.summary()
 
@@ -6600,6 +6779,9 @@ class _Writer:
                 text += tr("document.sum_ze_below" if za < z_perm else "document.sum_ze_above", ze=_n(za),
                            z=_n(z_perm), basis=basis)
             d.para(text)
+        for sec in self.own:
+            for text in sec["summary"]:
+                d.para(text)
         d.para("**%s**" % tr("document.recommendation"), keep_next=True)
         if c.info.recommendation:
             for part in str(c.info.recommendation).split("\n\n"):
@@ -6868,6 +7050,38 @@ class _Writer:
 
 
 # =================================================================================================== public API
+def _own_sections(sections: Optional[Sequence[Mapping[str, Any]]]) -> List[dict]:
+    """The own sections of the report, checked and completed."""
+    out = []
+    for i, s in enumerate(sections or ()):
+        sec = dict(s)
+        title = str(sec.get("title", ""))
+        chapter = sec.get("chapter", "results")
+        if chapter not in SECTION_CHAPTERS:
+            raise ValueError(tr("document.section_chapter", title=title, chapter=chapter,
+                                known=", ".join(SECTION_CHAPTERS)))
+        content = sec.get("content") or []
+        content = [content] if isinstance(content, (str, Mapping)) or callable(content) else list(content)
+        for b in content:
+            if not isinstance(b, str) and not callable(b) and not (
+                    isinstance(b, Mapping) and sum(k in b for k in _SECTION_BLOCKS) == 1):
+                raise ValueError(tr("document.section_block", title=title, known=", ".join(_SECTION_BLOCKS),
+                                    keys=", ".join(map(str, b)) if isinstance(b, Mapping) else type(b).__name__))
+            if not isinstance(b, Mapping):                     # the rest would only fail while the report is written
+                continue
+            for a in b.get("align") or ():
+                if a not in ("left", "right", "center"):
+                    raise ValueError(tr("document.section_align", title=title, align=a))
+            f = b.get("figure")
+            if isinstance(f, (str, os.PathLike)) and not os.path.isfile(f):
+                raise ValueError(tr("document.section_figure", title=title, path=f))
+        summary = sec.get("summary") or []
+        out.append(dict(index=i, title=title, chapter=chapter, content=content,
+                        key_results=list(sec.get("key_results") or []),
+                        summary=[summary] if isinstance(summary, str) else list(summary)))
+    return out
+
+
 def campaign_report(results: Mapping[str, Any], path: Optional[str] = None, *,
                     info: Union[None, ReportInfo, Mapping[str, Any]] = None,
                     measurements: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -6881,7 +7095,8 @@ def campaign_report(results: Mapping[str, Any], path: Optional[str] = None, *,
                     pq_comparison: Optional[pd.DataFrame] = None, pq_scaling: Optional[pd.DataFrame] = None,
                     earthing: Optional[Mapping[str, Tuple[pd.DataFrame, pd.DataFrame]]] = None,
                     reduction: Optional[Mapping[str, Mapping[str, pd.DataFrame]]] = None,
-                    photos: Optional[Mapping[str, Any]] = None, template: Optional[str] = None,
+                    photos: Optional[Mapping[str, Any]] = None,
+                    sections: Optional[Sequence[Mapping[str, Any]]] = None, template: Optional[str] = None,
                     styles: Optional[Mapping[str, str]] = None, language: Optional[str] = None,
                     figures_folder: Optional[str] = None, raw: bool = True, pdf: bool = False,
                     bootstrap: int = 200) -> Dict[str, Any]:
@@ -6945,6 +7160,16 @@ def campaign_report(results: Mapping[str, Any], path: Optional[str] = None, *,
         station; a dict ``{"path": …, "caption": …}`` sets the caption; False leaves the photo out; None: placeholder)
         and ``"extra"``: a list of ``{"path", "caption", "section"}`` (section ``"1.1"``). Relative paths are taken in
         the media folder of the campaign.
+    sections : sequence of mapping, optional
+        Your own sections, e.g. for a special fault that the standard sections do not cover. Keys: ``title``;
+        ``chapter`` – one of ``SECTION_CHAPTERS`` (default ``"results"``, ``"own"``: a chapter of its own between the
+        results and the assessment); ``content`` – a list of texts and blocks: ``{"text": …}``, ``{"bullets": […]}``,
+        ``{"numbered": […]}``, ``{"formula": …}``, ``{"heading": …}``, ``{"table": DataFrame or (header, rows)}``,
+        ``{"figure": path, figure or function}``, ``{"photo": path}``. Tables, figures and photos take a ``caption``
+        and a ``key``: ``{key}`` in a text of the section becomes "Figure 3" or "Table 2". Further options:
+        ``header``, ``digits``, ``widths_cm``, ``align`` ("left", "right", "center" per column), ``font_size``
+        (table), ``name``, ``width_cm`` (figure). ``key_results`` – rows ``(quantity, value, reference, result)``
+        for the key results; ``summary`` – sentences for the summary.
     template : str, optional
         Word file whose styles, headers, footers and logo the report uses (its content is replaced) – e.g. made with
         [`make_template`][groundfault.document.make_template].
@@ -6979,11 +7204,12 @@ def campaign_report(results: Mapping[str, Any], path: Optional[str] = None, *,
     ImportError
         If python-docx is not installed.
     ValueError
-        Without results or with unknown entries of ``info`` or ``photos``.
+        Without results or with unknown entries of ``info``, ``photos`` or ``sections``.
     """
     if not docx_available():
         raise ImportError(tr("document.no_docx"))
     info_ = ReportInfo.from_value(info)
+    own = _own_sections(sections)
     for key in (photos or {}):
         if key not in PHOTO_SLOTS and key != "extra" and not str(key).startswith("station:"):
             raise ValueError(tr("document.photo_unknown", slot=key, known=", ".join(PHOTO_SLOTS)))
@@ -7010,7 +7236,7 @@ def campaign_report(results: Mapping[str, Any], path: Optional[str] = None, *,
                         campaign_folder=campaign_folder, raw=raw, bootstrap=bootstrap)
         doc = _Doc(template, styles, language=lang)
         doc.equations = bool(info_.equations)
-        w = _Writer(doc, ctx, figures_folder, photos or {}, media)
+        w = _Writer(doc, ctx, figures_folder, photos or {}, media, own)
         header = title + (" – " + plain(info_.network) if info_.network else "")
         doc.header_footer(header)
         doc.properties(title, list(info_.authors), info_.network)
@@ -7021,6 +7247,7 @@ def campaign_report(results: Mapping[str, Any], path: Optional[str] = None, *,
         doc.page_break()
         w.chapter_setup()
         w.chapter_results()
+        w.own_sections("own")
         w.chapter_assessment()
         if info_.appendix:
             w.appendices()

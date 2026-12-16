@@ -40,8 +40,8 @@ section 8 (`REPORT`, [Notebooks](notebooks.md)).
 |---|---|
 | Title page | title, network area, places and date of the tests (from the recordings), date, authors, version, the software version |
 | Key results | the characteristic values against your limits: I_CE, damping and detuning, the residual current measured and with the margin, scaled to the PQ measurement, at Z_E with the equivalent sources (the decisive value marked), the network expansion (the residual current at the planned I_CE, the I_CE at which every limit is reached), the touch voltage at every station (largest approach), the validity of the PQ measurement |
-| 1 Set-up and procedure | 1.1 object and measurement set-up: tests with place, additional impedance, fault inception and duration; photo of the additional impedance; recorder and table of measured quantities (channels, measuring points, transducers); photo of the recording; corrections of the measuring chain. 1.2 procedure |
-| 2 Results | 2.1 measurement uncertainty (accuracy of the measuring chain, margins) and processing of the recordings (RMS trend with the intervals of the evaluation); 2.2 fault current – waveforms and the spectrum of every test with all orders above `threshold_A`, grouped by sequence, the split of the fundamental into active and reactive current, coil currents; 2.3 earth potential rise per station – photo of the set-up, waveforms, values per frequency, comparison with the earthing measurement, reduction factor, LV network; 2.4 network voltages – 2.4.1 the power-quality measurement, 2.4.2 the voltages before and after every test |
+| 1 Set-up and procedure | 1.1 object and measurement set-up: tests with place, additional impedance, fault inception and duration; photo of the additional impedance; recorder (several sampling rates with their places) and table of measured quantities (channels, measuring points, transducers); photo of the recording; corrections of the measuring chain. 1.2 procedure |
+| 2 Results | 2.1 measurement uncertainty (accuracy of the measuring chain, margins) and processing of the recordings (RMS trend with the intervals of the evaluation; tests evaluated with another DC removal, window or a fixed fundamental frequency are named with their settings); 2.2 fault current – waveforms and the spectrum of every test with all orders above `threshold_A`, grouped by sequence, the split of the fundamental into active and reactive current, coil currents; 2.3 earth potential rise per station – photo of the set-up, waveforms, values per frequency, comparison with the earthing measurement, reduction factor, LV network; 2.4 network voltages – 2.4.1 the power-quality measurement, 2.4.2 the voltages before and after every test |
 | 3 Assessment | 3.1 processing of the residual current in three steps (margin, scaling per order, residual current with the scaled harmonic content); 3.2 equivalent-source method and forecast; 3.3 network expansion – can further cables be connected at the substation? (the residual current over I_CE with the coils retuned, the I_CE at which every limit is reached); 3.4 assessment of the earthing per station (touch voltage, approaches 1 to 4); 3.5 uncertainties; 3.6 summary with the recommendation |
 | Appendices | A data of the recordings (file, start, sampling rate, fundamental frequency, intervals, window, corrections, reproduction from the raw data); B plausibility checks (findings of the single evaluations, consistency between the tests, checks of the report); C symbols |
 
@@ -124,6 +124,38 @@ its distribution), `earthing` and `reduction` (the comparison with the earthing 
 per station), `limits`, `u_tp`, `f_factor`, `uncertainty_I` and `uncertainty_U`. The result names the file, the PDF
 (or None), the figures, the placeholders, hints, the test the assessment is based on (`basis`) and `kept` – the earlier
 report under its new name if it had been edited (otherwise None).
+
+### Own sections
+
+A campaign sometimes holds something the standard sections do not cover – a test that turned into a double earth fault,
+a comparison with an earlier year. `sections` adds your own sections in the layout of the report, with numbered
+headings, figures and tables:
+
+```python
+sections = [dict(
+    title="Double earth fault at the station", chapter="own",
+    content=["{waveforms} shows the stages of the fault, {values} their currents.",
+             {"figure": figure, "caption": "Waveforms with the stages", "key": "waveforms"},
+             {"table": table, "header": ["Stage", "I_[F] in A", "U_[E] in V"], "caption": "Values per stage",
+              "key": "values"},
+             {"heading": "Linearity"},
+             {"bullets": ["first finding", "second finding"]}],
+    key_results=[("Current of the double earth fault", "1.6 kA")],
+    summary="The earth potential rise follows the current linearly.")]
+out = document.campaign_report(results, campaign_folder=campaign, measurements=measurements, sections=sections)
+```
+
+| Key | Meaning |
+|---|---|
+| `title` | heading |
+| `chapter` | place: `"setup"`, `"results"` (default) – at the end of the chapter –, `"assessment"` – before the uncertainties –, or `"own"`: a chapter of its own between the results and the assessment |
+| `content` | texts and blocks in their order: `{"text": …}` (or just the text), `{"bullets": […]}`, `{"numbered": […]}`, `{"formula": …}`, `{"heading": …}`, `{"table": DataFrame or (header, rows)}`, `{"figure": file, matplotlib figure or function that draws it}`, `{"photo": file}` (a missing photo is a placeholder) or a function that gets the writer of the report |
+| options of a block | `caption` and `key` of a table, figure or photo; `header`, `digits`, `widths_cm`, `align` (`"left"`, `"right"` or `"center"` per column), `font_size` of a table; `name` (file name) and `width_cm` of a figure |
+| `key_results` | rows `(quantity, value, reference, result)` for the key results; the last two may be missing |
+| `summary` | sentences for the summary, in front of the recommendation |
+
+`{key}` in a text becomes "Figure 3" or "Table 2", also before the figure appears in the section; the texts take the
+mark-up of the report (`**bold**`, `I_[RES]`).
 
 ### Title page and texts: `ReportInfo`
 

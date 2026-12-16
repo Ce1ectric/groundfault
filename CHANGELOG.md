@@ -4,6 +4,51 @@ All notable changes to groundfault are documented in this file. The format is ba
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and groundfault adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Planned changes are listed in the roadmap (`ROADMAP.md`).
 
+## [Unreleased]
+
+For a staged earth fault that turns into another fault: an earth fault in a station that becomes a double earth fault
+after some tenths of a second leaves short stages and saturated current sensors. The numbers of earlier evaluations do
+not change.
+
+### Added
+
+- **Saturated current sensors** (`groundfault.saturation`): the current of a fault far beyond the range of a Rogowski
+  coil with integrator, reconstructed from its unsaturated flanks. `fit_sensor` takes the high-pass of the sensor from
+  its free response after the clearance, `SensorModel.invert` removes it, `find_limits` and `saturated` mark the clipped
+  samples (also behind a high-pass at the input of the recorder, `coupling`), and `reconstruct` determines the lost
+  offset of every free segment together with a first-order transfer function to a reference that does not saturate –
+  the earth potential rise or the voltage of the faulted phase at the busbar – and fills the gaps with it. The
+  `Reconstruction` marks measured and filled samples and lists the segments, the gaps and the residual; `spread` gives
+  the jackknife standard error of anything computed from the current. On a synthetic double earth fault of 1.8 kA,
+  recorded with sensors that clip at 0.6 kA, the RMS values come back within 0.1 %.
+- **Evolving faults** (`groundfault.stages`): `evaluate_stages` gives phasors, peaks and RMS values per `Stage`, also for
+  stages of about one period (least squares with a decaying DC component), and `StageResult.ratio` compares two signals
+  over all stages – the linearity check of the earth potential rise against the fault current from some hundred amperes
+  to the double earth fault.
+- `Settings(dc="fit")` – DC removal in an interval of a few periods, e.g. the short stage before an earth fault turns
+  into a double earth fault: a polynomial fitted together with the harmonic orders (`dsp.remove_drift`); above 0.5 s the
+  high-pass as before. `dsp.ls_phasors`: phasors of a range shorter than a window.
+- Figures `report.stage_waveforms`, `report.reconstructed_current` and `report.stage_ratio`.
+- **Own sections in the Word report**: `document.campaign_report(…, sections=[…])` adds texts, lists, formulas, tables,
+  figures and photos at the end of a chapter or as a chapter of their own, with references to figures and tables by
+  name, rows of the key results and sentences of the summary.
+- `demo.make_evolving_fault_recording` – a double earth fault with saturated sensors and known solution; documentation
+  page "Evolving faults and saturated sensors".
+
+### Changed
+
+- **Word report of a campaign with different recordings**: recorders with different sampling rates are named with their
+  places (so far the highest rate stood for all), and tests evaluated with another DC removal, another window or a fixed
+  fundamental frequency are named with these settings below the processing steps; the range of the fundamental frequency
+  comes from the tests that estimate it. The RMS trend shows the analysis intervals with a margin instead of the whole
+  recording if they cover less than half of it, and the waveforms of a test with `dc="fit"` are drawn without the
+  decaying DC component (`report.instantaneous(…, remove_dc="fit")`, also in `report.all_figures`).
+
+### Fixed
+
+- The Word report no longer gives "share of the shield current in the fault current – %" if no shield current was
+  measured.
+
 ## [3.7.0] - 2026-11-20
 
 A minor version for recordings of other recorders: MAT files are read directly, and the forecast without an earth

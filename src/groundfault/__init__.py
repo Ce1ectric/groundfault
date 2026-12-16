@@ -26,6 +26,8 @@ disturbances       disturbed states during the fault (active residual current in
                    the reference of the assessment
 station            station per frequency: earth potential rise and touch voltage, direct and fault-related
                    (superposition), PEN and shield currents, current into the LV network and Z_E of the LV network
+stages             evolving faults: phasors, peaks and ratios per stage, also for stages of one period
+saturation         saturated current sensors: sensor model, reconstruction of the current with a reference channel
 transformer        transformer node: power, apparent and upstream impedance (transformer + HV network) per order and
                    sequence before, during and after the fault
 earthing           groundmeas: read earthing measurements, compare them with the staged fault test (reduction

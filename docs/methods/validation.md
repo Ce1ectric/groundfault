@@ -17,6 +17,7 @@ contain what makes real recordings difficult:
 | station (`make_station_recording`) | earth potential rise U_E = r·Z_E·I_F per order with Z_E,m = R_E + j·m·X_E1 and a reduction factor per order; probes measuring a share of the earth potential; touch voltage U_E/F; shield current (1 − r)·I_F; a background per order – constant, fluctuating, or changing at the clearance; a linearly drifting network frequency; with or without line-to-earth voltages; optionally an LV network in parallel to the station earth electrode, measured at two PEN points with a (fluctuating) load unbalance, a reversed or wrongly scaled clamp or a single measuring point |
 | undisturbed transformer node (`make_undisturbed_transformer_recording`) | no earth fault: per order and sequence an HV source behind the upstream impedance and an MV network impedance parallel to its own harmonic source, both sources fluctuating independently; the HV voltage through the transformer (ratio, vector group 5); optionally an angle error of the current transformers, a reference clamp, currents in the generator reference arrow system, a load whose active and reactive power vary (the fundamental), another ratio (tap position) |
 | transformer (`make_transformer_recording`) | line currents of the transformer, MV and HV voltages with given powers per order, an upstream impedance (transformer + HV network) through which the fault draws positive- and negative-sequence currents of every order, the zero-sequence current of the coil; optionally reversed currents (generator reference arrow system) and an active residual current increase |
+| evolving fault (`make_evolving_fault_recording`) | an earth fault with a decaying DC component that turns into a double earth fault in three stages; two Rogowski coils with different cut-off frequencies and limits, which clip and lose their state, one with a high-pass behind the limiter; earth potential rise and touch voltage through a first-order transfer function, with capacitive currents of the network through the station earth in the single-phase stage; line-to-earth voltages and the voltage of the faulted phase at the busbar |
 | RMS export (`rms_file_from_instantaneous`) | RMS values of 100-ms windows of an instantaneous-value recording, as recorders export them |
 | groundmeas database (`make_groundmeas_db`) | an earthing measurement (current injection) matching the station model, per order and probe; a factor makes it deliberately too high |
 | campaign (`make_campaign`) | all of the above as a complete campaign in the English or German folder layout |
@@ -106,7 +107,7 @@ pytest -q
 ```text
 …
 SKIPPED [1] tests/test_units.py:63: could not import 'groundmeas.core.units': No module named 'groundmeas'
-830 passed, 1 skipped
+862 passed, 1 skipped
 ```
 
 They use synthetic recordings only and take a few minutes. The skipped test compares the unit handling directly

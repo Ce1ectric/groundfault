@@ -296,6 +296,145 @@ def test_sections_without_data_are_left_out(campaign, tmp_path):
         document.ReportInfo.from_value(dict(titel="x"))
 
 
+def test_own_sections(campaign, tmp_path):
+    """Own sections at the end of a chapter or as a chapter of their own, with texts, lists, tables, figures and
+    references to them by name, rows of the key results and sentences of the summary; unknown entries raise."""
+    import matplotlib.pyplot as plt
+    ns = campaign
+    subs = {m["name"]: ns["RESULTS"][m["name"]] for m in ns["MEASUREMENTS"] if m["Z"] is not None}
+
+    def figure():
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [0, 1])
+        return fig
+    saved = tmp_path / "saved.png"
+    figure().savefig(str(saved))
+    plt.close("all")
+    sections = [
+        dict(title="Ablauf des Fehlers", chapter="own", key_results=[("Doppelerdschlussstrom", "1,6 kA")],
+             summary="Der Doppelerdschluss ist ausgewertet.",
+             content=["Den Verlauf zeigt {verlauf}, die Werte stehen in {werte}.",
+                      {"heading": "Stufen"}, {"bullets": ["Stufe A", "Stufe B, siehe {werte}"]},
+                      {"table": pd.DataFrame(dict(stage=["A", "B"], I=[27.51, 1600.4])), "header": ["Stufe", "I in A"],
+                       "caption": "Ströme der Stufen", "key": "werte"},
+                      {"figure": figure, "name": "verlauf", "caption": "Verlauf des Stroms", "key": "verlauf"},
+                      {"formula": "U = Z·I"}, {"numbered": ["erster Schritt"]}]),
+        dict(title="Vergleich", chapter="assessment",
+             content=[{"text": "Siehe {verlauf} und {fehlt}."}, {"figure": str(saved), "caption": "Gespeichertes Bild"},
+                      {"table": (["Größe", "Wert"], [["a", 0.12345], ["b", "x"]]), "caption": "Kleine Tabelle"},
+                      lambda w: w.d.para("Text aus einer Funktion")]),
+        dict(title="Messaufbau Station", chapter="setup", content="Ein Absatz.")]
+    path = tmp_path / "own.docx"
+    kw = dict(measurements=ns["MEASUREMENTS"], raw=False, bootstrap=0)
+    res = document.campaign_report(subs, str(path), sections=sections, **kw)
+    h = _headings(path)
+    order = [h.index(x) for x in ("Messaufbau Station", "Ergebnisse", "Ablauf des Fehlers", "Bewertung", "Vergleich",
+                                  "Unsicherheiten", "Zusammenfassung")]
+    assert order == sorted(order)
+    assert h.index("Stufen") == h.index("Ablauf des Fehlers") + 1
+    text = _text(path)
+    fig = re.search(r"Den Verlauf zeigt (Abbildung \d+), die Werte stehen in (Tabelle \d+)\.", text)
+    assert fig and fig.group(1) + ": Verlauf des Stroms" in text and fig.group(2) + ": Ströme der Stufen" in text
+    assert "Siehe %s und –." % fig.group(1) in text and "Stufe B, siehe %s" % fig.group(2) in text
+    assert any("{fehlt}" in x for x in res["hints"])
+    assert _table_with(path, "Stufe") == [["Stufe", "I in A"], ["A", "27,5"], ["B", "1600"]]
+    assert _table_with(path, "Größe")[1:] in ([["a", "0,123"], ["b", "x"]],) or "0,123" in text
+    assert "Text aus einer Funktion" in text and "Der Doppelerdschluss ist ausgewertet." in text
+    row = next(r for r in _table_with(path, "Größe") if r[0] == "Doppelerdschlussstrom")
+    assert row == ["Doppelerdschlussstrom", "1,6 kA", "–", "–", "3"]             # the chapter between 2 and 4
+    assert any(os.path.basename(f).startswith("verlauf") for f in res["figures"]) and str(saved) in res["figures"]
+    assert not _order_violations(path)
+    with pytest.raises(ValueError, match="anhang"):
+        document.campaign_report(subs, str(path), sections=[dict(title="x", chapter="anhang")], **kw)
+    with pytest.raises(ValueError, match="bild"):
+        document.campaign_report(subs, str(path), sections=[dict(title="x", content=[{"bild": "y"}])], **kw)
+    # entries that would only fail while the report is written are refused before: nothing is overwritten
+    written = path.stat().st_mtime_ns
+    table = (["a"], [["1"]])
+    for block, text_ in (({"table": table, "align": ["l"]}, "Ausrichtung 'l'"),
+                         ({"figure": str(tmp_path / "missing.png")}, "missing.png")):
+        with pytest.raises(ValueError, match=text_):
+            document.campaign_report(subs, str(path), sections=[dict(title="x", content=[block])], **kw)
+    assert path.stat().st_mtime_ns == written
+
+
+def test_report_with_a_short_stage_and_another_sampling_rate(tmp_path, monkeypatch):
+    """A test recorded with another sampling rate and evaluated with other settings (short stage: DC component by
+    least squares, window of 8 periods, fixed fundamental frequency): the report names the rates with their places and
+    the different settings, takes the lowest rate for the harmonics and the range of f1 from the other tests, and
+    draws the waveform without the decaying DC component."""
+    import groundfault as gf
+    folder = tmp_path / "2026-03-01_Kurz"
+    settings = {"lang": gf.Settings(), "kurz": gf.Settings(dc="fit", T_win=0.16, T_hop=0.01, estimate_frequency=False)}
+    intervals = {"lang": gf.Intervals((4.2, 5.8), (0.2, 1.8), (7.0, 7.8)),
+                 "kurz": gf.Intervals((2.02, 2.185), (0.2, 1.8), (7.0, 7.8))}
+    results = {}
+    for name, site, Z, fs, more in (("lang", "UW", 0.0, 20000.0, {}),
+                                    ("kurz", "Netz", 5.0, 10000.0, dict(dc_offset=(150.0, 0.055)))):
+        raw = folder / "1_Rohdaten" / site
+        raw.mkdir(parents=True)
+        cfg = raw / ("%s_%d_000kHz.cfg" % (name, fs / 1000))
+        demo.make_substation_recording(str(cfg), Z, fs=fs, duration=8.0, active_step=None, **more)
+        res = gf.evaluate(gf.open_recording(str(cfg)), intervals[name], settings[name], z_fault_ohm=Z)
+        out = folder / "2_Auswertung" / name
+        out.mkdir(parents=True)
+        results[name] = gf.load_result(res.save_json(str(out / (name + "_ergebnis.json"))), name)
+    drawn, original = {}, report.instantaneous
+
+    def instantaneous(rec, *a, **k):
+        drawn[os.path.basename(rec.cfg_path)[:4]] = k.get("remove_dc")
+        return original(rec, *a, **k)
+    monkeypatch.setattr(report, "instantaneous", instantaneous)
+    path = tmp_path / "short.docx"
+    measurements = [dict(name="lang", measurement="lang", Z=0.0, location="UW Nord"),
+                    dict(name="kurz", measurement="kurz", Z=5.0, location="Station West")]
+    out = document.campaign_report(results, str(path), measurements=measurements, campaign_folder=str(folder),
+                                   bootstrap=0)
+    assert not [h for h in out["hints"] if "Rohdaten" in h], out["hints"]
+    text = _text(path)
+    assert "bei Abtastraten von 20,0 kHz (UW Nord) und 10,0 kHz (Station West)" in text
+    assert "Auch die kleinste Abtastrate von 10,0 kHz (Nyquist-Frequenz 5,00 kHz)" in text
+    other = next(p for p in text.split("\n") if p.startswith("Abweichende Einstellungen für kurz: "))
+    assert "durch Ausgleichsrechnung gemeinsam mit den Ordnungen" in other
+    assert "Fenster von 160 ms (8,0 Perioden)" in other and "Grundfrequenz fest 50,00 Hz" in other
+    assert text.count("Abweichende Einstellungen") == 1
+    assert "Grundfrequenz aus der Leiter-Leiter-Spannung (%s Hz" % _n(results["lang"].measurement["f1_hz"], 5) in text
+    assert re.search(r"kurz [+−]\d+ A mit dem Abklingen", text)                 # what the figure does not show
+    assert drawn == {"lang": True, "kurz": "fit"}
+
+
+def test_range_of_the_rms_trend():
+    """The RMS trend shows the whole recording; analysis intervals that cover less than half of a long one are shown
+    with a margin of a tenth, within the recording."""
+    from types import SimpleNamespace as NS
+
+    def shown(steady, pre, post, duration):
+        return document._shown_range(NS(intervals=NS(steady_state=steady, pre_fault=pre, post_fault=post)),
+                                     NS(duration_s=duration))
+    assert shown((4.0, 6.0), (0.5, 3.5), (7.0, 8.5), 9.0) is None
+    assert shown((30.0, 40.0), (20.0, 28.0), None, 100.0) == pytest.approx((18.0, 42.0))
+    assert shown((2.0, 10.0), (0.5, 1.5), (None), 100.0) == pytest.approx((0.0, 10.95))
+    assert shown((30.0, 40.0), None, None, float("nan")) is None                   # unknown duration
+
+
+def test_reduction_factor_without_a_shield_current(campaign, tmp_path):
+    """The share of the shield current is part of the sentence on the reduction factor only if it was measured."""
+    ns = campaign
+    station = next(m["name"] for m in ns["MEASUREMENTS"] if m["Z"] is None)
+    whole = ns["REDUCTION"][station]
+    eff = whole["reduction_factor_eff"]
+    assert np.isfinite(eff["share_shield_eff"].astype(float)).any()
+    lines = {}
+    for case, table in (("with", eff), ("without", eff.assign(share_shield_eff=np.nan))):
+        path = tmp_path / (case + ".docx")
+        document.campaign_report(ns["RESULTS"], str(path), raw=False, bootstrap=0, **_kwargs(
+            ns, reduction={**ns["REDUCTION"], station: {**whole, "reduction_factor_eff": table}}))
+        lines[case] = next(p for p in _text(path).split("\n") if p.startswith("Wirksamer Reduktionsfaktor"))
+    assert re.search(r"\); Anteil des Schirmstroms am Fehlerstrom \d+ %\.$", lines["with"]), lines["with"]
+    assert "Schirmstrom" not in lines["without"] and lines["without"].endswith(").")
+    assert lines["with"].startswith(lines["without"][:-1])
+
+
 def test_a_report_edited_in_word_is_kept(campaign, tmp_path):
     """Writing the report again overwrites an unchanged one; one saved in Word since (revision > 1) is kept under a
     new name with its modification time – nothing filled in by hand is lost."""

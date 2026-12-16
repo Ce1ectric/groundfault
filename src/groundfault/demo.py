@@ -22,6 +22,7 @@ Physical model (fault on line L3 or ``faulted_phase``, 20-kV network):
   displacement voltage after the fault clearance, noise and DC offset of the current clamps.
 * Station: earth potential rise U_E = r·Z_E·I_F (reduction factor r, Z_E per order), probe shares, touch voltage
   U_T = U_E/F, shield current I_S = (1 − r)·I_F.
+* Evolving fault: a station at which the earth fault turns into a double earth fault, with saturated current sensors.
 * Transformer: load current + harmonic powers S_m per order; during the fault the positive- and negative-
   sequence share of the fault current of every order through the upstream impedance (transformer + HV
   network) and the zero-sequence current = coil current/3.
@@ -55,7 +56,8 @@ from .i18n import tr
 from .symmetrical import A, A2
 
 __all__ = ["DemoHarmonic", "DEFAULT_HARMONICS", "make_substation_recording", "make_substation_series",
-           "make_station_recording", "make_transformer_recording", "make_undisturbed_transformer_recording",
+           "make_station_recording", "make_evolving_fault_recording", "make_transformer_recording",
+           "make_undisturbed_transformer_recording",
            "rms_file_from_instantaneous", "make_groundmeas_db", "make_pq_export", "PQ_WEEKDAY_FACTORS",
            "make_campaign", "GROUNDMEAS_SCHEMA", "polar", "U_PH"]
 
@@ -669,6 +671,112 @@ def make_station_recording(path: str, *, fs: float = 10000.0, duration: float = 
                               post_fault=(t_off + 0.3, duration - 0.2)))
     _save_truth(path, truth)
     return truth
+
+
+# =========================================================================== evolving fault
+def make_evolving_fault_recording(path: str, *, fs: float = 10000.0, f1: float = 50.0, t_on: float = 1.0,
+                                  durations_ms: Sequence[float] = (250.0, 18.0, 25.0, 56.0),
+                                  currents: Sequence[complex] = (polar(30.0, 160.0), polar(1800.0, 170.0),
+                                                                 polar(1300.0, 135.0), polar(400.0, 110.0)),
+                                  I_harm: Optional[Dict[int, complex]] = None, dc_coil: float = -200.0,
+                                  transit: complex = polar(20.0, 60.0), after_s: float = 4.0,
+                                  noise_U: float = 0.05, noise_I: float = 0.1, seed: int = 3) -> dict:
+    """Write a COMTRADE recording of an earth fault that turns into a double earth fault, with two saturated sensors.
+
+    A secondary substation with a single-phase earth fault (stage ``A``), two stages of a double earth fault (``B``,
+    ``C``: kiloamperes), a three-phase fault at the second location (``D``) and the clearance. The fault current is
+    continuous at every change: the difference decays with the time constant L/R of the fault loop (2 ms), in stage
+    A with that of the arc-suppression coil (50 ms). Two current sensors with a range of about ±600 A record it: an
+    integrator of second order, and one with an AC coupling behind its limiter. The earth potential rise follows the
+    current with a first-order transfer function; in stage A the transit current of the network behind the station
+    flows through the earthing system as well.
+
+    Parameters
+    ----------
+    path : str
+        Path of the ``.cfg`` file to write.
+    fs : float, optional
+        Sampling rate in Hz.
+    f1 : float, optional
+        Mains frequency in Hz.
+    t_on : float, optional
+        Fault inception in s.
+    durations_ms : sequence of float, optional
+        Lengths of the four stages in ms.
+    currents : sequence of complex, optional
+        Fundamental of the fault current per stage in A (RMS phasors, phase referred to t = 0).
+    I_harm : dict, optional
+        ``{order: phasor in A}`` – harmonics of stage A, default 12 A (5th) and 4 A (7th).
+    dc_coil : float, optional
+        DC component of the coil current at the fault inception in A.
+    transit : complex, optional
+        Transit current through the earthing system in stage A in A.
+    after_s : float, optional
+        Recorded time after the clearance in s (free response of the sensors).
+    noise_U, noise_I : float, optional
+        Standard deviation of the noise of the probe voltages (V) and of the currents (A).
+    seed : int, optional
+        Seed of the random generator.
+
+    Returns
+    -------
+    dict
+        True values (without the arrays also saved as ``<stem>_truth.json``): ``stages`` (name, start, end),
+        ``currents`` per stage, ``sensors`` (poles, limits, coupling), ``transfer`` – coefficients g_0, g_1, T of the
+        earth potential rise: i = (g_0 + s·g_1)/(1 + s·T)·u –, and the arrays ``t``, ``i_f`` (fault current) and
+        ``u_l3_busbar`` (voltage of the faulted phase at the busbar: 6 Ω + j4 Ω times the current).
+    """
+    from scipy.signal import bilinear, lfilter
+
+    from .saturation import SensorModel
+    rng = np.random.default_rng(seed)
+    edges = t_on + np.concatenate([[0.0], np.cumsum(np.asarray(durations_ms, float) * 1e-3)])
+    n = int(round((edges[-1] + after_s) * fs)); t = np.arange(n) / fs
+    I_harm = I_harm if I_harm is not None else {5: polar(12.0, -70.0), 7: polar(4.0, 135.0)}
+    i_f, i_transit = np.zeros(n), np.zeros(n)
+    last = 0.0
+    for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        m = (t >= a - 0.25 / fs) & (t < b - 0.25 / fs)
+        x = t[m]
+        steady = _wave(x, f1, currents[k])
+        for h, X in (I_harm.items() if k == 0 else ()):
+            steady = steady + _wave(x, h * f1, X)
+        offset = dc_coil if k == 0 else last - steady[0]
+        i_f[m] = steady + offset * np.exp(-(x - x[0]) / (0.05 if k == 0 else 0.002))
+        if k == 0:
+            i_f[m] -= (steady[0] + offset) * np.exp(-(x - x[0]) / 2e-4)            # starts at zero
+            i_transit[m] = _wave(x, f1, transit)
+        last = i_f[m][-1]
+    g0, g1, T = 15.0, 0.02, 2.0e-3                                  # A/V, A·s/V, s
+    num, den = bilinear([T, 1.0], [g1, g0], fs)
+    u_e = lfilter(num, den, i_f + i_transit)
+    R, L = 6.0, 4.0 / (2 * np.pi * 50.0)
+    u_busbar = R * i_f + L * np.gradient(i_f, 1 / fs)
+    sensors = {"IF1": SensorModel((-2.2 + 5.5j, -2.2 - 5.5j), (-600.0, 580.0)),
+               "IF2": SensorModel((-1.3 + 5.0j, -1.3 - 5.0j, -1.8), (-590.0, 620.0), coupling=-1.8)}
+    E = U_PH * np.array([1, A2, A])
+    healthy = [np.ones(3), np.array([math.sqrt(3), math.sqrt(3), 0.0]), np.array([0.1, 1.5, 0.0]),
+               np.array([0.1, 0.1, 0.0]), np.array([0.1, 0.1, 0.0])]
+    signals = {}
+    for p in range(3):
+        u = np.zeros(n)
+        for k, (a, b) in enumerate(zip(np.r_[-1.0, edges], np.r_[edges, np.inf])):
+            m = (t >= a) & (t < b)
+            u[m] = _wave(t[m], f1, E[p]) * (healthy[k][p] if k < 5 else 0.0)
+        signals["DANEO 1_Spannungen_V%d Inst" % (p + 1)] = ("V", u + _noise(rng, n, 3.0))
+    signals["DANEO 1_Spannungen_UE_100m Inst"] = ("V", u_e + _noise(rng, n, noise_U))
+    signals["DANEO 1_Spannungen_UT_1m Inst"] = ("V", 0.5 * u_e + _noise(rng, n, noise_U))
+    for name, s in sensors.items():
+        signals["DANEO 1_Ströme_%s Inst" % name] = ("A", s.record(i_f, fs) + 0.8 + _noise(rng, n, noise_I))
+    write_comtrade(path, signals, fs, t_start=_dt.datetime(2026, 1, 15, 11, 0, 0), trigger_s=t_on)
+    names = "ABCD"[:len(edges) - 1]
+    truth = dict(file=os.path.basename(path), f1=f1, t_on=t_on, t_off=float(edges[-1]),
+                 stages=[dict(name=s, start=float(a), end=float(b)) for s, a, b in zip(names, edges[:-1], edges[1:])],
+                 currents={s: complex(x) for s, x in zip(names, currents)}, harmonics=dict(I_harm), dc_coil=dc_coil,
+                 sensors={k: v.to_dict() for k, v in sensors.items()}, transfer=dict(g0=g0, g1=g1, T_s=T),
+                 line=dict(R_Ohm=R, X_Ohm=2 * np.pi * 50.0 * L))
+    _save_truth(path, truth)
+    return dict(truth, t=t, i_f=i_f, u_l3_busbar=u_busbar, sensor_models=sensors)
 
 
 # =========================================================================== transformer

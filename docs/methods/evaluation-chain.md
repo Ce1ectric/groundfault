@@ -78,6 +78,7 @@ the mean 33.29 A.
 | `"highpass_median"` | zero-phase high-pass | median | the high-pass of groundfault 3.4 |
 | `"median"` | – | median | the default up to groundfault 3.4: robust against single spikes, too high with even harmonics |
 | `"mean"` | – | mean | a constant offset only |
+| `"fit"` | polynomial fitted together with the harmonic orders, up to 0.5 s; above that the high-pass | mean | an interval of a few periods, e.g. the [single-phase stage of an evolving fault](evolving-faults.md) |
 | `"none"` | – | – | signals without DC component |
 
 The choice changes neither the window grid nor the phasors of the orders m ≥ 1 – only the DC and the low-frequency

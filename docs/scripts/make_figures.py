@@ -22,8 +22,31 @@ import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 
 from groundfault import (Intervals, corrections, demo, detect_roles, earthing, equivalent_source, evaluate,  # noqa: E402
-                         i18n, open_recording, pq, report)
+                         i18n, open_recording, pq, report, saturation, stages)
 from groundfault.layout import ENGLISH  # noqa: E402
+
+
+def evolving_fault(base, save):
+    """Earth fault that turns into a double earth fault, with saturated current sensors."""
+    path = os.path.join(base, "ST_evolving_10_000kHz.cfg")
+    w = demo.make_evolving_fault_recording(path)
+    rec = open_recording(path)
+    k = w["t"] < w["t_off"] + 0.02
+    t, x = w["t"][k], rec.read(0, rec.n)[k]
+    c = {n: x[:, next(i for i, name in enumerate(rec.channel_names) if n in name)]
+         for n in ("V1", "V2", "V3", "UE_100m", "UT_1m", "IF1", "IF2")}
+    st = [stages.Stage(**s) for s in w["stages"]]
+    r = saturation.reconstruct(t, {n: c[n] for n in ("IF1", "IF2")}, w["sensor_models"], c["UE_100m"],
+                               rest=(0.0, w["t_on"] - 0.005), start=st[1].start,
+                               zero=(w["t_off"] + 0.003, w["t_off"] + 0.013))
+    u = {r"$u_\mathrm{E}$": c["UE_100m"], r"$u_\mathrm{vT}$": c["UT_1m"]}
+    save(report.stage_waveforms(t, [{n: c[n] / 1e3 for n in ("V1", "V2", "V3")}, u], st, ["$u$ in kV", "$u$ in V"],
+                                t_range=(st[0].start - 0.02, st[-1].end + 0.01)), "evolving_fault_stages")
+    save(report.reconstructed_current(r, {n: c[n] for n in ("IF1", "IF2")}, st,
+                                      t_range=(st[1].start - 0.01, st[-1].end + 0.01)), "evolving_fault_current")
+    res = stages.evaluate_stages(t, {"i_f": r, "u_e": c["UE_100m"], "u_t": c["UT_1m"]}, st[1:], decay_ms=(2.0,))
+    save(report.stage_ratio({r"$U_\mathrm{E}$": res.ratio("u_e", "i_f"), r"$U_\mathrm{vT}$": res.ratio("u_t", "i_f")},
+                            ylabel="$U$ in V"), "evolving_fault_ratio")
 
 
 def main(argv=None):
@@ -75,6 +98,8 @@ def main(argv=None):
     rec_n = open_recording(path)
     res_n = evaluate(rec_n, Intervals((2.6, 5.9), (0.2, 1.8), (7.0, 8.8)))
     save(report.rms_trend(res_n, rec_n, channels=("i_res", "i_coil")), "disturbances_rms_trend")
+
+    evolving_fault(base, save)
 
     # transformer node: currents in the generator reference arrow system, active residual current increase
     path = os.path.join(base, "TR_0_10_000kHz.cfg")

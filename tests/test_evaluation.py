@@ -504,3 +504,24 @@ def test_highpass_removes_the_decaying_dc_component(tmp_path):
             evaluate(rec, late, Settings(dc="highpass", dc_cutoff_hz=bad))
     with pytest.raises(ValueError):
         evaluate(rec, late, Settings(dc="hochpass"))
+
+
+def test_fit_removes_the_dc_component_of_a_short_stage(tmp_path):
+    """Settings(dc="fit"): in a stage of 0.16 s right after the fault inception the decaying DC component is fitted
+    together with the harmonics – the mean per window and the high-pass leave a part of it in I_RES; an interval longer
+    than half a second takes the high-pass; the plausibility check and the result file name the method."""
+    w = demo.make_substation_recording(str(tmp_path / "short.cfg"), 0.0, duration=8.0, active_step=None,
+                                       dc_offset=(150.0, 0.055))
+    rec = open_recording(str(tmp_path / "short.cfg"))
+    short = Intervals((2.02, 2.185), (0.2, 1.8), (7.0, 7.8))
+    res = {dc: evaluate(rec, short, Settings(dc=dc, T_win=0.16, T_hop=0.01)) for dc in ("fit", "mean", "highpass")}
+    error = {dc: abs(r.values["IRES"] / w["IRES"] - 1) for dc, r in res.items()}
+    assert error["fit"] < 0.02 and error["mean"] > 5 * error["fit"] and error["highpass"] > 2 * error["fit"], error
+    fit = res["fit"]
+    assert fit.values["IG"] == pytest.approx(w["IG"], rel=0.02) and fit.values["Iw"] == pytest.approx(w["Iw"], rel=0.02)
+    assert fit.result_set["measurement"]["dc_method"] == "fit" and fit.result_set["measurement"]["dc_window"] == "mean"
+    pr = fit.table("plausibility").set_index("check")
+    assert pr.at["Niederfrequenter Anteil I_RES (< f1/2)", "status"] == "OK"
+    late = Intervals((4.2, 5.8), (0.2, 1.8), (7.0, 7.8))
+    a, b = evaluate(rec, late, Settings(dc="highpass")), evaluate(rec, late, Settings(dc="fit"))
+    assert b.values["IRES"] == pytest.approx(a.values["IRES"], rel=1e-9)

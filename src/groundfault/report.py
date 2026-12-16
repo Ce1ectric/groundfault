@@ -55,6 +55,7 @@ import matplotlib.pyplot as plt
 from matplotlib import ticker
 
 from . import i18n
+from .dsp import remove_drift
 from .i18n import tr
 from .earthing import QUANTITY_EPR, QUANTITY_TOUCH, SOURCE_FAULT_TEST, SOURCE_GROUNDMEAS_FAULT, SOURCE_INJECTION
 from .station import MAX_PROBE
@@ -65,7 +66,8 @@ __all__ = ["ReportStyle", "STYLE", "set_style", "used_font", "activate_style", "
            "instantaneous", "rms_trend", "harmonics_trend", "spectrum", "spectrum_comparison",
            "voltage_spectrum", "phasor_diagram", "source_fit", "source_plane", "ires_over_ze", "ires_over_ice",
            "pq_series", "pq_duration", "pq_profile", "touch_voltage_cases",
-           "v_curve", "station_voltages", "station_frequency", "station_background", "station_colors", "probe_label",
+           "v_curve", "stage_waveforms", "reconstructed_current", "stage_ratio", "station_voltages",
+           "station_frequency", "station_background", "station_colors", "probe_label",
            "earthing_comparison", "reduction_factor", "typical_band", "lv_network", "transformer_power",
            "transformer_impedance", "number", "per_current_unit", "PER_KA_BELOW",
            "format_table", "export_table", "export_tables", "docx_tables", "report_tables", "table_title",
@@ -125,6 +127,11 @@ i18n.register({
     "report.no_upstream": {"en": "No upstream impedance in the result (pre-fault or post-fault interval missing).",
                            "de": "Keine Vorimpedanz im Ergebnis (Vor- oder Nachfehlerbereich fehlt)."},
     "report.sub_lv_impedance": {"en": "LV", "de": "Ortsnetz"},
+    # ---- stages of an evolving fault, reconstructed current
+    "report.measured_samples": {"en": "measured", "de": "gemessen"},
+    "report.reconstructed": {"en": "reconstructed", "de": "rekonstruiert"},
+    "report.recorded_current": {"en": "$i$ recorded in {unit}", "de": "$i$ aufgezeichnet in {unit}"},
+    "report.stage_time": {"en": "$t$ after the fault inception in ms", "de": "$t$ nach Fehlereintritt in ms"},
     # ---- axis labels, legend entries and annotations
     "report.rms": {"en": "RMS value", "de": "Effektivwert"},
     "report.rms_short": {"en": "RMS", "de": "Eff."},
@@ -674,7 +681,8 @@ def _groups(roles, channels: Optional[Sequence[int]]):
 
 
 def instantaneous(rec, roles, t0: float, duration: float = 0.08, channels: Optional[Sequence[int]] = None,
-                  width="full", height_per_panel_cm: float = 4.2, time_ms: bool = True, remove_dc: bool = False):
+                  width="full", height_per_panel_cm: float = 4.2, time_ms: bool = True,
+                  remove_dc: Union[bool, str] = False):
     """Instantaneous values (waveforms) in the excerpt [t0, t0 + duration] – one panel per quantity.
 
     Parameters
@@ -695,9 +703,10 @@ def instantaneous(rec, roles, t0: float, duration: float = 0.08, channels: Optio
         Height per panel in cm.
     time_ms : bool
         Time axis in ms instead of s (relative to ``t0``).
-    remove_dc : bool
-        Show every channel without its DC component (the median of the excerpt is subtracted, as the evaluation
-        does per window).
+    remove_dc : bool or "fit"
+        Show every channel without its DC component: True – the median of the excerpt is subtracted, as the evaluation
+        does per window; ``"fit"`` – without a decaying component as well
+        ([`dsp.remove_drift`][groundfault.dsp.remove_drift], as ``Settings(dc="fit")`` does).
 
     Returns
     -------
@@ -706,7 +715,7 @@ def instantaneous(rec, roles, t0: float, duration: float = 0.08, channels: Optio
     t, x = rec.read_time(t0, t0 + duration)
     if remove_dc and len(x):
         x = np.asarray(x, dtype=float)
-        x = x - np.nanmedian(x, axis=0, keepdims=True)
+        x = remove_drift(x, rec.fs) if remove_dc == "fit" else x - np.nanmedian(x, axis=0, keepdims=True)
     groups = _groups(roles, channels)
     n = len(groups)
     fig, axes = figure(width, height_per_panel_cm * n + 0.6, nrows=n, sharex=True)
@@ -1698,6 +1707,193 @@ def v_curve(t, ires, result=None, i_coil=None, width="full", height_cm: float = 
                         ha="right" if rel > 0.6 else "left", va="top", fontsize=STYLE.font_size_small)
         ax.set_xlabel("%s in A" % _coil_symbol() if i_coil is not None else "$t$ in s")
         ax.set_ylabel(chars + " in A"); ax.set_ylim(0, 1.1 * float(np.nanmax(np.asarray(ires, float))))
+    return _finish(fig, axes)
+
+
+def _stage_bands(axes, stages, scale, label: bool = True) -> None:
+    """Alternating background of the fault stages, their names at the top of the first panel, above the curves."""
+    flat = list(np.ravel(axes))
+    if label and len(stages or ()):
+        lo, hi = flat[0].get_ylim()
+        flat[0].set_ylim(lo, hi + 0.14 * (hi - lo))              # room for the names
+    for k, s in enumerate(stages or ()):
+        a, b = scale(float(s.start)), scale(float(s.end))
+        for ax in flat:
+            if k % 2 == 0:
+                ax.axvspan(a, b, color="#eef1f5", lw=0, zorder=0)
+            for x in (a, b):
+                ax.axvline(x, color=GRID, lw=0.6, zorder=0.5)
+        if label:
+            lo, hi = flat[0].get_xlim()
+            mid = 0.5 * (max(a, lo) + min(b, hi))
+            if lo < mid < hi and b > lo and a < hi:
+                flat[0].text(mid, 0.985, s.name, transform=flat[0].get_xaxis_transform(), ha="center", va="top",
+                             fontsize=STYLE.font_size_small, color="#333333", zorder=6)
+
+
+def stage_waveforms(t, panels: Sequence[Mapping[str, Any]], stages: Sequence[Any] = (), ylabels: Sequence[str] = (),
+                    t0: Optional[float] = None, t_range: Optional[Tuple[float, float]] = None, width="full",
+                    height_per_panel_cm: float = 3.6):
+    """Waveforms of an evolving fault with its stages – one panel per group of signals.
+
+    Parameters
+    ----------
+    t : array_like
+        Times in s.
+    panels : sequence of mapping
+        Per panel ``{label: array}`` (a label may contain mathtext).
+    stages : sequence of Stage, optional
+        Stages ([`groundfault.stages.Stage`][groundfault.stages.Stage]), shaded alternately, the names at the top.
+    ylabels : sequence of str, optional
+        Labels of the y-axes.
+    t0 : float, optional
+        Zero of the time axis in s (default: start of the first stage, else the first sample).
+    t_range : (float, float), optional
+        Range shown in s (recording time).
+    width : {"full", "half"} or float
+        Figure width (see [`figure`][groundfault.report.figure]).
+    height_per_panel_cm : float
+        Height per panel in cm.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    t = np.asarray(t, float)
+    ref = float(t0 if t0 is not None else stages[0].start if len(stages) else t[0])
+    lo, hi = t_range or (float(t[0]), float(t[-1]))
+    k = (t >= lo) & (t <= hi)
+
+    def ms(x):
+        return 1e3 * (x - ref)
+    fig, axes = figure(width, height_per_panel_cm * len(panels) + 0.6, nrows=len(panels), sharex=True)
+    with _rc():
+        axes[-1, 0].set_xlim(ms(lo), ms(hi))
+        for j, (ax, group) in enumerate(zip(axes[:, 0], panels)):
+            for i, (label, y) in enumerate(group.items()):
+                ax.plot(ms(t[k]), np.asarray(y, float)[k], color=COLORS[i % 8], lw=STYLE.line_width, label=label)
+            if j < len(ylabels):
+                ax.set_ylabel(ylabels[j])
+            _legend(ax, len(group))
+        _stage_bands(axes[:, 0], stages, ms)
+        axes[-1, 0].set_xlabel(tr("report.stage_time"))
+    return _finish(fig, axes)
+
+
+def reconstructed_current(rec, recorded: Optional[Mapping[str, Any]] = None, stages: Sequence[Any] = (),
+                          t0: Optional[float] = None, t_range: Optional[Tuple[float, float]] = None, width="full",
+                          height_per_panel_cm: float = 4.6, others: Optional[Mapping[str, Any]] = None):
+    """Saturated sensors and the current reconstructed from them.
+
+    Upper panel (with ``recorded``): the signals of the sensors as recorded. Lower panel: the reconstructed current;
+    the part measured by at least one free sensor is drawn solid and thick, the part from the reference thin.
+
+    Parameters
+    ----------
+    rec : Reconstruction
+        Result of [`groundfault.saturation.reconstruct`][groundfault.saturation.reconstruct].
+    recorded : mapping, optional
+        ``{sensor: recorded signal}`` on the time vector ``rec.t``.
+    stages : sequence of Stage, optional
+        Stages of the fault, shaded alternately.
+    t0 : float, optional
+        Zero of the time axis in s (default: start of the first stage, else the first sample).
+    t_range : (float, float), optional
+        Range shown in s (default: the range of the fit).
+    width : {"full", "half"} or float
+        Figure width (see [`figure`][groundfault.report.figure]).
+    height_per_panel_cm : float
+        Height per panel in cm.
+    others : mapping, optional
+        ``{label: array}`` – further currents for comparison, e.g. the reconstruction from another reference (dashed).
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    t = rec.t
+    ref = float(t0 if t0 is not None else stages[0].start if len(stages) else t[0])
+    lo, hi = t_range or (rec.parameters["start_s"], rec.parameters["stop_s"])
+    k = (t >= lo) & (t <= hi)
+
+    def ms(x):
+        return 1e3 * (x - ref)
+    n = 2 if recorded else 1
+    fig, axes = figure(width, height_per_panel_cm * n + 0.6, nrows=n, sharex=True)
+    with _rc():
+        axes[-1, 0].set_xlim(ms(lo), ms(hi))
+        if recorded:
+            ax = axes[0, 0]
+            for i, (name, y) in enumerate(recorded.items()):
+                ax.plot(ms(t[k]), np.asarray(y, float)[k], color=COLORS[i % 8], lw=STYLE.line_width, label=name)
+            ax.set_ylabel(tr("report.recorded_current", unit="A"))
+            _legend(ax, len(recorded))
+        ax = axes[-1, 0]
+        scale, unit = _scale_prefix(rec.current[k], "A")
+        color = ROLE_COLORS["i_res"]
+        ax.plot(ms(t[k]), scale * rec.current[k], color=color, lw=0.6 * STYLE.line_width, alpha=0.75,
+                label=tr("report.reconstructed"))
+        ax.plot(ms(t[k]), scale * np.where(rec.measured, rec.current, np.nan)[k], color=color,
+                lw=2.0 * STYLE.line_width, label=tr("report.measured_samples"), solid_capstyle="butt")
+        for i, (name, y) in enumerate((others or {}).items()):
+            ax.plot(ms(t[k]), scale * np.asarray(y, float)[k], color=COLORS[(i + 1) % 8], ls=(0, (4, 2)),
+                    lw=0.8 * STYLE.line_width, label=name)
+        ax.axhline(0.0, color=GREY, lw=0.5, zorder=0.6)
+        ax.set_ylabel(r"$i_\mathrm{F}$ in %s" % unit)
+        _legend(ax, 2 + len(others or {}))
+        _stage_bands(axes[:, 0], stages, ms)
+        axes[-1, 0].set_xlabel(tr("report.stage_time"))
+    return _finish(fig, axes)
+
+
+def stage_ratio(ratios: Union[pd.DataFrame, Mapping[str, pd.DataFrame]], xlabel: str = r"$I_\mathrm{F}$ in A",
+                ylabel: str = r"$U_\mathrm{E}$ in V", width="half", height_cm: float = 6.5, log: bool = False):
+    """Magnitudes of two signals in all stages against each other, with the line of the common ratio.
+
+    In a linear system all stages lie on one line through the origin: the earth potential rise over the fault current.
+
+    Parameters
+    ----------
+    ratios : pandas.DataFrame or mapping
+        Result of [`StageResult.ratio`][groundfault.stages.StageResult.ratio], or ``{label: result}`` for several
+        signals.
+    xlabel, ylabel : str, optional
+        Axis labels.
+    width : {"full", "half"} or float
+        Figure width (see [`figure`][groundfault.report.figure]).
+    height_cm : float
+        Figure height in cm.
+    log : bool
+        Logarithmic axes – from the residual current of a compensated network to the double earth fault.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    sets = {"": ratios} if isinstance(ratios, pd.DataFrame) else dict(ratios)
+    fig, axes = figure(width, height_cm); ax = axes[0, 0]
+    top = max(float(d["denominator"].max()) for d in sets.values())
+    low = min(float(d["denominator"].min()) for d in sets.values())
+    with _rc():
+        for i, (label, d) in enumerate(sets.items()):
+            z = abs(d.attrs.get("common", np.nan))
+            x = np.geomspace(low / 1.5, top * 1.5, 50) if log else np.array([0.0, 1.12 * top])
+            factor, unit = per_current_unit([z])
+            text = "%s %s" % (number(factor * z, 3), unit)
+            ax.plot(x, z * x, color=COLORS[i % 8], lw=STYLE.line_width, zorder=1,
+                    label=("%s: %s" % (label, text)) if label else text)
+            ax.plot(d["denominator"], d["numerator"], ls="none", marker="os^D"[i % 4], ms=5, color=COLORS[i % 8],
+                    mec="white", mew=0.8, zorder=3)
+            for _, q in d.iterrows():
+                ax.annotate(str(q["stage"]), (q["denominator"], q["numerator"]), textcoords="offset points",
+                            xytext=(-6, 4) if i == 0 else (6, -4), ha="right" if i == 0 else "left",
+                            va="bottom" if i == 0 else "top", fontsize=STYLE.font_size_small)
+        if log:
+            ax.set_xscale("log"); ax.set_yscale("log")
+        else:
+            ax.set_xlim(0, 1.12 * top); ax.set_ylim(bottom=0)
+        ax.set_xlabel(xlabel); ax.set_ylabel(ylabel)
+        ax.legend(loc="upper left", frameon=False)
     return _finish(fig, axes)
 
 
@@ -3496,7 +3692,8 @@ def all_figures(res, folder: str, rec=None, prefix: str = "", formats: Optional[
     roles = res.roles
     if rec is not None:
         t0 = res.t_max_window - 0.04
-        save_(instantaneous(rec, roles, t0, 0.08), "instantaneous")
+        fitted = getattr(getattr(res, "settings", None), "dc", None) == "fit"      # short stage: without the drift
+        save_(instantaneous(rec, roles, t0, 0.08, remove_dc="fit" if fitted else False), "instantaneous")
         chan = [r for r in ("i_res", "i_coil", "i_shield", "u_e") if roles.has(r)]
         if chan:
             save_(rms_trend(res, rec, channels=chan[:3]), "rms_trend")

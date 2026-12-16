@@ -309,6 +309,70 @@ def test_hv_voltages_in_the_line_to_earth_panel():
         assert list(report._groups(roles, None)) == ["Line-to-earth voltage", "Earth potential rise/touch voltage"]
 
 
+def test_figures_of_an_evolving_fault(tmp_path):
+    """Waveforms with the stages, the reconstructed current with its measured parts and the ratio of two signals over
+    all stages – in the final size, without titles, the names of the stages in the figure."""
+    from groundfault import saturation, stages
+    path = str(tmp_path / "EV_10_000kHz.cfg")
+    truth = demo.make_evolving_fault_recording(path)
+    rec = open_recording(path)
+    k = truth["t"] < truth["t_off"] + 0.02
+    t, x = truth["t"][k], rec.read(0, rec.n)[k]
+    col = {n: x[:, next(i for i, c in enumerate(rec.channel_names) if n in c)] for n in ("IF1", "IF2", "UE_100m")}
+    models = truth["sensor_models"]
+    st = [stages.Stage(**q) for q in truth["stages"]]
+    r = saturation.reconstruct(t, {n: col[n] for n in models}, models, col["UE_100m"],
+                               rest=(0.0, truth["t_on"] - 0.005), start=st[1].start,
+                               zero=(truth["t_off"] + 0.003, truth["t_off"] + 0.013))
+    n = report.STYLE.full_width_cm
+    fig = report.stage_waveforms(t, [{c: col[c] for c in models}, {"UE": col["UE_100m"]}], st, ["$i$ in A", "$u$ in V"],
+                                 t_range=(st[0].start - 0.01, st[3].end + 0.01))
+    _check_figure(fig, n)
+    assert {"A", "B", "C", "D", "IF1", "IF2", "$u$ in V", "$t$ nach Fehlereintritt in ms"} <= _texts(fig)
+    fig = report.reconstructed_current(r, {c: col[c] for c in models}, st, others={"wahr": truth["i_f"][k]})
+    _check_figure(fig, n)
+    texts = _texts(fig)
+    assert {"IF1", "rekonstruiert", "gemessen", "wahr", "B", "D"} <= texts and "A" not in texts
+    res = stages.evaluate_stages(t, {"i_f": r, "u_e": col["UE_100m"]}, st[1:], decay_ms=(2.0,))
+    ratio = res.ratio("u_e", "i_f")
+    for kw in (dict(), dict(log=True)):
+        fig = report.stage_ratio({"$U_\\mathrm{E}$": ratio}, **kw)
+        texts = _legend_texts(fig)
+        assert len(texts) == 1 and texts[0].startswith("$U_\\mathrm{E}$: ") and texts[0].endswith("V/kA")
+    assert "B" in _texts(report.stage_ratio(ratio))
+
+
+def test_waveforms_without_the_decaying_dc_component(tmp_path, monkeypatch):
+    """remove_dc="fit" draws a short stage without its decaying DC component – the median leaves the decay in the
+    figure –, and the standard figures of an evaluation with Settings(dc="fit") are drawn that way."""
+    import matplotlib.pyplot as plt
+
+    from groundfault import Intervals, Settings, evaluate
+    path = str(tmp_path / "short.cfg")
+    demo.make_substation_recording(path, 0.0, duration=8.0, active_step=None, dc_offset=(150.0, 0.055))
+    rec = open_recording(path)
+    res = evaluate(rec, Intervals((2.02, 2.185), (0.2, 1.8), (7.0, 7.8)), Settings(dc="fit", T_win=0.16, T_hop=0.01))
+    i = res.roles.main("i_res").index
+
+    def decay(**kw):
+        """Mean of the first minus mean of the last period of the curve in A."""
+        fig = report.instantaneous(rec, res.roles, 2.03, 0.08, channels=[i], **kw)
+        y = fig.axes[0].lines[0].get_ydata()
+        n = int(round(rec.fs / 50.0))
+        plt.close(fig)
+        return float(np.mean(y[:n]) - np.mean(y[-n:]))
+    assert decay() == pytest.approx(decay(remove_dc=True), abs=1e-6) and decay() > 30.0
+    assert abs(decay(remove_dc="fit")) < 1.0
+    drawn, original = [], report.instantaneous
+
+    def instantaneous(*a, **k):
+        drawn.append(k.get("remove_dc"))
+        return original(*a, **k)
+    monkeypatch.setattr(report, "instantaneous", instantaneous)
+    files = report.all_figures(res, str(tmp_path / "fit"), rec, formats=("png",))
+    assert drawn == ["fit"] and any("instantaneous" in os.path.basename(f) for f in files)
+
+
 def test_v_curve_two_methods():
     I_res, Iw, IH = 600.0, 13.0, 5.0
     IL = np.linspace(580, 620, 81)

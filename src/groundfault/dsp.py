@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Signal processing of the recordings: windows, DC removal (per window or a high-pass), RMS values, phasors, mains
-frequency, decimation.
+"""Signal processing of the recordings: windows, DC removal (per window, a high-pass or a fit), RMS values, phasors,
+mains frequency, decimation.
 
 All phasors are **complex RMS phasors** in cosine convention::
 
@@ -13,6 +13,9 @@ Two independent ways lead to the same phasor (for mutual checking):
 * [`dft_phasors`][groundfault.dsp.dft_phasors] – single-bin DFT, vectorised (standard way),
 * [`goertzel`][groundfault.dsp.goertzel] – Goertzel recursion (reference; it refers the phase to the *end* of the
   window, [`goertzel_phasor`][groundfault.dsp.goertzel_phasor] converts it to the first sample).
+
+For a range without whole periods or with a large decaying DC component – a fault stage of one or two periods –
+[`ls_phasors`][groundfault.dsp.ls_phasors] fits harmonics, drift and DC component together.
 
 Mains-frequency estimation (methods that can be checked against each other):
 
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from dataclasses import dataclass
 from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
@@ -47,10 +51,11 @@ filter, the Goertzel algorithm and the zero-crossing frequency estimate use SciP
 are used."""
 
 __all__ = [
-    "hann", "window_function", "coherent_gain", "remove_dc", "window_dc", "highpass", "true_rms",
-    "window_grid", "window_view", "dft_phasors", "window_phasors", "goertzel",
+    "hann", "window_function", "coherent_gain", "remove_dc", "window_dc", "highpass", "remove_drift", "true_rms",
+    "window_grid", "window_view", "dft_phasors", "window_phasors", "LeastSquaresPhasors", "ls_phasors", "goertzel",
     "goertzel_phasor", "f1_phase_method", "f1_regression", "f1_spectral", "f1_zero_crossing", "estimate_f1",
-    "decimate", "thd", "HAS_SCIPY", "WINDOWS", "DC_METHODS", "DC_FILTERS", "HIGHPASS_FILTERS", "F1_METHODS",
+    "decimate", "thd", "HAS_SCIPY", "WINDOWS", "DC_METHODS", "DC_FILTERS", "HIGHPASS_FILTERS", "INTERVAL_FILTERS",
+    "F1_METHODS",
 ]
 
 WINDOWS = ("hann", "hann_periodic", "rectangular")
@@ -64,9 +69,13 @@ HIGHPASS_FILTERS = ("highpass", "highpass_median")
 on every interval before the windows: ``"highpass"`` – then the mean per window (the default of
 [`Settings`][groundfault.evaluation.Settings]) – and ``"highpass_median"`` – then the median per window (the
 ``"highpass"`` of groundfault 3.4)."""
-DC_FILTERS = DC_METHODS + HIGHPASS_FILTERS
+INTERVAL_FILTERS = HIGHPASS_FILTERS + ("fit",)
+"""DC removals of an evaluation that act on every interval before the windows: the high-pass
+([`HIGHPASS_FILTERS`][groundfault.dsp.HIGHPASS_FILTERS]) and ``"fit"`` – for short intervals
+[`remove_drift`][groundfault.dsp.remove_drift] –, then the mean per window."""
+DC_FILTERS = DC_METHODS + INTERVAL_FILTERS
 """DC removal of an evaluation (``Settings.dc``): a method per window (``"median"``, ``"mean"``, ``"none"``) or one of
-[`HIGHPASS_FILTERS`][groundfault.dsp.HIGHPASS_FILTERS]."""
+[`INTERVAL_FILTERS`][groundfault.dsp.INTERVAL_FILTERS]."""
 HIGHPASS_ORDER = 4
 """Order of the Butterworth high-pass of [`highpass`][groundfault.dsp.highpass] (applied forwards and backwards)."""
 F1_METHODS = ("phase", "spectral")
@@ -79,6 +88,10 @@ i18n.register({
     "dsp.highpass_scipy": {
         "en": "The high-pass needs SciPy (pip install scipy).",
         "de": "Der Hochpass braucht SciPy (pip install scipy)."},
+    "dsp.fit_too_short": {
+        "en": "Range too short for the fit: {n} samples for {p} unknowns – fewer orders or a longer range.",
+        "de": "Bereich zu kurz für die Ausgleichsrechnung: {n} Abtastwerte für {p} Unbekannte – weniger Ordnungen oder "
+              "ein längerer Bereich."},
     "dsp.window_too_short": {
         "en": "Window too short (N_win={nwin})",
         "de": "Fenster zu kurz (N_win={nwin})"},
@@ -185,7 +198,8 @@ def remove_dc(x: np.ndarray, method: str = "median", axis: int = -1) -> np.ndarr
 
 def window_dc(dc: Optional[str]) -> str:
     """The DC estimate per window of a DC removal of an evaluation (``Settings.dc``): after the high-pass the mean
-    (``"highpass"``) or the median (``"highpass_median"``), otherwise the method itself.
+    (``"highpass"``) or the median (``"highpass_median"``), after the fit of ``"fit"`` the mean, otherwise the method
+    itself.
 
     After the high-pass hardly any DC component is left in a window, and over a window of whole periods the mean is
     the DC component of a periodic signal exactly. The median of a waveform that is not symmetric (even harmonics,
@@ -197,7 +211,7 @@ def window_dc(dc: Optional[str]) -> str:
     >>> window_dc("highpass"), window_dc("highpass_median"), window_dc("median")
     ('mean', 'median', 'median')
     """
-    return {"highpass": "mean", "highpass_median": "median"}.get(dc, "none" if dc is None else dc)
+    return {"highpass": "mean", "highpass_median": "median", "fit": "mean"}.get(dc, "none" if dc is None else dc)
 
 
 def highpass(x: np.ndarray, fs: float, cutoff_hz: float = 5.0, order: int = HIGHPASS_ORDER,
@@ -266,6 +280,170 @@ def highpass(x: np.ndarray, fs: float, cutoff_hz: float = 5.0, order: int = HIGH
     padlen = int(min(n - 1, round(3.0 * float(fs) / fc)))
     out = _sps.sosfiltfilt(sos, flat, axis=0, padtype="even", padlen=padlen)
     out[nan] = np.nan
+    return np.moveaxis(out.reshape(m.shape), 0, axis)
+
+
+@dataclass
+class LeastSquaresPhasors:
+    """Phasors of a short range from a least-squares fit ([`ls_phasors`][groundfault.dsp.ls_phasors]).
+
+    Attributes
+    ----------
+    phasors : dict of int to complex
+        Complex RMS phasors per order, phase referred to the first sample (as
+        [`dft_phasors`][groundfault.dsp.dft_phasors]).
+    errors : dict of int to float
+        Standard error of each phasor (magnitude of the complex error) from the residual, as if it were noise without
+        correlation – a lower limit.
+    drift : numpy.ndarray
+        The part that is not harmonic: polynomial and decaying exponentials.
+    residual : float
+        RMS value of the residual.
+    condition : float
+        Condition number of the (scaled) equations; above about 30 the range is too short for the orders.
+    """
+    phasors: Dict[int, complex]
+    errors: Dict[int, float]
+    drift: np.ndarray
+    residual: float
+    condition: float
+
+
+def _harmonic_basis(n: int, fs: float, f1: float, orders: Sequence[int], degree: int,
+                    decay_s: Sequence[float]) -> np.ndarray:
+    """Columns cos, −sin per order (amplitudes of the RMS phasors), Legendre polynomials and decaying exponentials."""
+    t = np.arange(n) / float(fs)
+    cols = []
+    for m in orders:
+        w = 2.0 * np.pi * float(m) * float(f1)
+        cols += [math.sqrt(2.0) * np.cos(w * t), -math.sqrt(2.0) * np.sin(w * t)]
+    s = np.linspace(-1.0, 1.0, n) if n > 1 else np.zeros(n)
+    cols += list(np.polynomial.legendre.legvander(s, int(degree)).T) if degree >= 0 else []
+    cols += [np.exp(-t / float(tau)) for tau in decay_s]
+    return np.array(cols).T
+
+
+def ls_phasors(x: np.ndarray, fs: float, f1: float = 50.0, orders: Sequence[int] = (1, 3, 5, 7, 9, 11, 13),
+               degree: int = 0, decay_s: Sequence[float] = ()) -> LeastSquaresPhasors:
+    """Phasors of a short range with a least-squares fit of harmonics, a slow drift and a decaying DC component.
+
+    A DFT window needs whole periods and a signal without a decaying DC component – a fault stage of one or two
+    periods offers neither. The fit separates both: x(t) = Σ_m √2·Re(X_m·e^{jmωt}) + polynomial + Σ_k A_k·e^{−t/τ_k}.
+    Over whole periods of a stationary signal it gives the phasors of the DFT.
+
+    Parameters
+    ----------
+    x : array_like
+        Signal of the range; samples that are NaN (e.g. a drop-out of a probe) are left out.
+    fs : float
+        Sampling rate in Hz.
+    f1 : float, optional
+        Fundamental frequency in Hz (from a longer range).
+    orders : sequence of int, optional
+        Orders that the signal contains. An order present in the signal but missing here disturbs the others; too many
+        orders in a range of about one period make the equations ill-conditioned.
+    degree : int, optional
+        Degree of the polynomial (0 = a constant, −1 = none).
+    decay_s : sequence of float, optional
+        Time constants of decaying DC components in s (e.g. L/R of the fault loop).
+
+    Returns
+    -------
+    LeastSquaresPhasors
+
+    Raises
+    ------
+    ValueError
+        With fewer valid samples than unknowns.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> fs = 10000.0
+    >>> t = np.arange(0, 0.022, 1 / fs)                                     # 22 ms: one period and a bit
+    >>> x = np.sqrt(2) * 1000 * np.cos(2 * np.pi * 50 * t - 1.0) + 800 * np.exp(-t / 0.002)
+    >>> r = ls_phasors(x, fs, orders=(1,), decay_s=(0.002,))
+    >>> round(abs(r.phasors[1]), 3), round(float(np.angle(r.phasors[1])), 4)
+    (1000.0, -1.0)
+    """
+    v = np.asarray(x, dtype=np.float64)
+    B = _harmonic_basis(len(v), fs, f1, orders, degree, decay_s)
+    ok = np.isfinite(v)
+    if int(ok.sum()) <= B.shape[1]:
+        raise ValueError(tr("dsp.fit_too_short", n=int(ok.sum()), p=B.shape[1]))
+    norm = np.sqrt(np.mean(B[ok] ** 2, axis=0)); norm[norm == 0] = 1.0
+    A = B[ok] / norm
+    p, _, _, sv = np.linalg.lstsq(A, v[ok], rcond=None)
+    r = v[ok] - A @ p
+    free = max(1, int(ok.sum()) - B.shape[1])
+    var = np.diag(np.linalg.pinv(A.T @ A)) * float(np.sum(r * r)) / free / norm ** 2
+    p = p / norm
+    k = 2 * len(orders)
+    return LeastSquaresPhasors(
+        {int(m): complex(p[2 * i], p[2 * i + 1]) for i, m in enumerate(orders)},
+        {int(m): float(math.sqrt(max(var[2 * i] + var[2 * i + 1], 0.0))) for i, m in enumerate(orders)},
+        B[:, k:] @ p[k:], float(np.sqrt(np.mean(r * r))), float(sv[0] / sv[-1]) if sv[-1] > 0 else float("inf"))
+
+
+def remove_drift(x: np.ndarray, fs: float, f1: float = 50.0, orders: Sequence[int] = tuple(range(1, 26)),
+                 degree: Optional[int] = None, axis: int = 0) -> np.ndarray:
+    """Remove the DC component and a drift from a **short** range: harmonics and a polynomial are fitted together, the
+    polynomial is subtracted.
+
+    For a range of some periods, in which a decaying DC component is still large, e.g. the single-phase stage of an
+    earth fault that turns into a double earth fault after 0.2 s. The high-pass
+    [`highpass`][groundfault.dsp.highpass] needs a longer range: its time constants are of the order of 1/cut-off.
+    The harmonics are fitted at the same time so that the polynomial does not follow them.
+
+    Parameters
+    ----------
+    x : array_like
+        Signal (several channels along the other axis); NaN values are left out and stay NaN.
+    fs : float
+        Sampling rate in Hz.
+    f1 : float, optional
+        Fundamental frequency in Hz (a deviation of 0.05 Hz is negligible over some periods).
+    orders : sequence of int, optional
+        Harmonic orders of the fit; those above a third of the sampling rate are left out.
+    degree : int, optional
+        Degree of the polynomial; default: one per 50 ms, at least 1 and at most 8.
+    axis : int, optional
+        Time axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        Signal without drift (same shape).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> fs = 10000.0
+    >>> t = np.arange(0, 0.16, 1 / fs)
+    >>> x = 30 * np.sqrt(2) * np.sin(2 * np.pi * 50 * t) + 80 * np.exp(-t / 0.08)    # 30 A and a decaying DC
+    >>> y = remove_drift(x, fs)
+    >>> round(float(np.sqrt(np.mean(x ** 2))), 1), round(float(np.sqrt(np.mean(y ** 2))), 2)
+    (50.9, 30.0)
+    """
+    a = np.asarray(x, dtype=np.float64)
+    m = np.moveaxis(a, axis, 0)
+    n = m.shape[0]
+    flat = m.reshape(n, -1)
+    if degree is None:
+        degree = int(min(8, max(1, round(n / float(fs) / 0.05))))
+    use = [int(o) for o in orders if o * f1 < float(fs) / 3.0]
+    while len(use) > 1 and 2 * len(use) + degree + 1 > n // 2:
+        use.pop()
+    B = _harmonic_basis(n, fs, f1, use, degree, ())
+    out = np.full_like(flat, np.nan)
+    for j in range(flat.shape[1]):
+        v = flat[:, j]
+        ok = np.isfinite(v)
+        if int(ok.sum()) <= B.shape[1]:
+            out[:, j] = v - (np.mean(v[ok]) if ok.any() else 0.0)
+            continue
+        p, *_ = np.linalg.lstsq(B[ok], v[ok], rcond=None)
+        out[ok, j] = (v - B[:, 2 * len(use):] @ p[2 * len(use):])[ok]
     return np.moveaxis(out.reshape(m.shape), 0, axis)
 
 
