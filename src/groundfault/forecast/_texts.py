@@ -17,6 +17,19 @@ i18n.register({
     "forecast.v3_needs_z_mv": {
         "en": "V3 needs the impedance of the MV network per order (Z_mv, from mv_network_series).",
         "de": "V3 braucht die Impedanz des MS-Netzes je Ordnung (Z_mv, aus mv_network_series)."},
+    # ---------------------------------------------------------------- tolerance limit (factor s_Z)
+    "forecast.share_open": {
+        "en": "{name} must lie between 0 and 1 (both excluded), not {value!r}.",
+        "de": "{name} muss zwischen 0 und 1 liegen (beide ausgeschlossen), nicht {value!r}."},
+    "forecast.tolerance_two": {
+        "en": "A tolerance limit needs at least two comparisons (finite ratios), not {n}.",
+        "de": "Eine Toleranzgrenze braucht mindestens zwei Vergleiche (endliche Verhältnisse), nicht {n}."},
+    "forecast.tolerance_positive": {
+        "en": "The ratios forecast/measurement must be positive.",
+        "de": "Die Verhältnisse Prognose/Messung müssen positiv sein."},
+    "forecast.factor_invalid": {
+        "en": "factor must be a positive number (or one per order), not {value!r}.",
+        "de": "factor muss eine positive Zahl sein (oder eine je Ordnung), nicht {value!r}."},
     # ---------------------------------------------------------------- input data
     "forecast.no_current": {
         "en": "{name}: a calibration needs the fault current and the additional impedance Z – use add_fault for an "
@@ -223,7 +236,8 @@ i18n.register_labels(
         "ratio_min": "Verhaeltnis_min", "ratio_max": "Verhaeltnis_max", "line_name": "Leitung",
         "Z_line_Ohm": "Z_Leitung_Ohm", "Z_loop_Ohm": "Z_Schleife_Ohm", "Zq_ZF_Ohm": "Zq_ZF_Ohm",
         "I_C_ratio": "I_C_Verhaeltnis", "line_values": "Leitungswerte", "R_measured_Ohm": "R_gemessen_Ohm",
-        "X_measured_Ohm": "X_gemessen_Ohm", "Z_measured_Ohm": "Z_gemessen_Ohm",
+        "X_measured_Ohm": "X_gemessen_Ohm", "Z_measured_Ohm": "Z_gemessen_Ohm", "factor": "Faktor",
+        "network": "Netz", "case": "Fall", "ln_ratio": "ln_Verhaeltnis",
     },
     values={
         "kind": {"test": "Versuch", "fault": "Erdschluss", "pre_fault": "Vorfehlerquelle",

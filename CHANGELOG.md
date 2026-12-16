@@ -34,6 +34,14 @@ not change.
   name, rows of the key results and sentences of the summary.
 - `demo.make_evolving_fault_recording` – a double earth fault with saturated sensors and known solution; documentation
   page "Evolving faults and saturated sensors".
+- **Margin from comparisons with measured earth faults** (`forecast.tolerance_factor`): the one-sided tolerance limit
+  of the ratios q = forecast/measurement, s_Z = exp(k_N·s − m) with m and s the mean and the standard deviation of
+  ln q and k_N the factor of the one-sided tolerance limit of a normal distribution (non-central t,
+  `forecast.tolerance_k`) – coverage and confidence are parameters without a default. The factor falls with every
+  further comparison and is smaller for a forecast that lies high on average. `NetworkModel.forecast`, `cross_check`,
+  `verify` and `fault_check` take it as `factor` next to `margin_A` (I = s_Z·I_model + margin; the forecast table shows
+  `factor`), and `forecast.anonymous_comparisons` writes the comparisons of a network without its names, so that
+  those of several networks can be pooled.
 - **Service layer** (`groundfault.api`, optional, not loaded by `import groundfault`): the orchestration of the
   notebooks once, for the notebooks and the GUI alike. A `Workspace` is the work folder with its campaigns, their
   recordings and result files (`Workspace.demo` creates the demo campaign); every step of a workflow returns a `Step`

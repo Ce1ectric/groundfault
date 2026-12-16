@@ -41,10 +41,12 @@ Upstream split with the transformer node (upstream impedance Z_up of transformer
 
 Forecast from the harmonic voltage U_m (line-to-earth, e.g. 95 % quantile or a time series): per order
 
-    |I_F,m| ≤ (|U_m| + |U_s,m|)/|Z_q,m + Z_qL,m + Z_F| + margin_m
+    |I_F,m| ≤ s_Z,m·(|U_m| + |U_s,m|)/|Z_q,m + Z_qL,m + Z_F| + margin_m
 
 and I_H = √(Σ I_F,m² + I_rest²), I_RES = √(I_1² + I_H²). The phase between U_m and U_s,m is not known from a
-power-quality measurement – their magnitudes are added (safe side). I_rest are the harmonics the model does not cover
+power-quality measurement – their magnitudes are added (safe side). The factor s_Z (1 = none) and the margin are
+yours – the factor e.g. from the tolerance limit of the comparisons with measured earth faults
+([`tolerance_factor`][groundfault.forecast.tolerance.tolerance_factor]). I_rest are the harmonics the model does not cover
 (from the calibration tests), I_1 the fundamental residual current.
 
 All quantities are phasors referred to the fundamental of U_L1-L2 (as in the result files of
@@ -283,7 +285,7 @@ class Forecast:
     Attributes
     ----------
     currents : pandas.DataFrame
-        Fault current per order in A including the margin (columns: orders; rows: time steps or ``"value"``).
+        Fault current per order in A including factor and margin (columns: orders; rows: time steps or ``"value"``).
     voltages : pandas.DataFrame
         Line-to-earth voltage per order in V that was used (largest of the phases).
     terms : dict of int to SourceTerm
@@ -292,6 +294,8 @@ class Forecast:
         Fault impedance in Ω.
     margin : dict of int to float
         Margin per order in A.
+    factor : dict of int to float
+        Factor s_Z per order (1 = none).
     I1 : float
         Fundamental residual current in A (NaN if unknown).
     rest_A : float
@@ -311,6 +315,7 @@ class Forecast:
     rest_A: float
     hints: List[str] = field(default_factory=list)
     line: Optional[Line] = None
+    factor: Dict[int, float] = field(default_factory=dict)
 
     @property
     def IH(self) -> pd.Series:
@@ -357,7 +362,8 @@ class Forecast:
         -------
         pandas.DataFrame
             Columns ``order``, ``kind``, ``U_V``, ``Us_V``, ``Z_line_Ohm`` (with a line: |Z_qL|), ``Zq_ZF_Ohm``
-            (|Z_q + Z_qL + Z_F|), ``I_A`` (without margin), ``margin_A``, ``I_forecast_A``; the last rows ``I_rest``,
+            (|Z_q + Z_qL + Z_F|), ``I_A`` (without factor and margin), ``factor``, ``margin_A``, ``I_forecast_A``
+            (= factor·I_A + margin_A); the last rows ``I_rest``,
             ``I_H`` (total, rest included), ``I_1`` and ``I_RES``.
         """
         if len(self.currents) > 1 and q is None:
@@ -371,8 +377,9 @@ class Forecast:
                        Us_V=abs(T.Us))
             if self.line is not None:
                 row["Z_line_Ohm"] = abs(self.line.Zq(int(m)))
+            s_Z, add = self.factor.get(m, 1.0), self.margin.get(m, 0.0)
             row.update(Zq_ZF_Ohm=abs(T.Zq + self.loop_impedance(int(m))) if T.kind != "constant" else float("nan"),
-                       I_A=I - self.margin.get(m, 0.0), margin_A=self.margin.get(m, 0.0), I_forecast_A=I)
+                       I_A=(I - add) / s_Z, factor=s_Z, margin_A=add, I_forecast_A=I)
             rows.append(row)
         rows.append(dict(order="I_rest", kind="", I_forecast_A=self.rest_A))
         rows.append(dict(order="I_H", kind="", I_forecast_A=pick(self.IH)))
@@ -957,7 +964,7 @@ class NetworkModel:
 
     # ------------------------------------------------------------------------------------ forecast
     def forecast(self, voltages, Z_F: complex = 0.0, margin_A: Union[float, Mapping[int, float]] = 0.0, *,
-                 orders: Optional[Iterable[int]] = None, how: str = "median",
+                 factor: Any = 1.0, orders: Optional[Iterable[int]] = None, how: str = "median",
                  two_source: Union[str, Iterable[int], None] = "zero_sequence",
                  kinds: Iterable[str] = ("test", "fault"), reference: str = "LE",
                  percent_of: Optional[float] = None, fundamental_A: Optional[float] = None,
@@ -976,6 +983,11 @@ class NetworkModel:
         margin_A : float or mapping, optional
             Margin per order in A added to the forecast (0 = none) – define it yourself, e.g. from
             [`cross_check`][groundfault.forecast.model.NetworkModel.cross_check].
+        factor : float, mapping or ToleranceFactor, optional
+            Factor s_Z per order that multiplies the current of the model before the margin is added (1 = none) – one
+            value, ``{order: factor}`` (missing orders 1) or a
+            [`ToleranceFactor`][groundfault.forecast.tolerance.ToleranceFactor] from the comparisons with measured
+            earth faults.
         orders : iterable of int, optional
             Orders to forecast (default: all of the model).
         how, two_source, kinds, upstream
@@ -1005,6 +1017,7 @@ class NetworkModel:
         Z_F = complex(Z_F)
         margin = ({int(m): float(v) for m, v in margin_A.items()} if isinstance(margin_A, Mapping)
                   else {m: float(margin_A) for m in terms})
+        factors = _factors(factor, terms)
         hints: List[str] = []
         index = next(iter(frames.values())).index
         for df in frames.values():                          # phases with other time steps: union of the time steps
@@ -1031,7 +1044,7 @@ class NetworkModel:
             Zser = Z_F + (line.Zq(m) if line is not None else 0j)
             U_all = np.vstack(have) if have else np.zeros((1, len(index)))
             I_all = np.vstack([np.asarray(T.current(U, Zser), float) for U in U_all])
-            cur[m] = np.fmax.reduce(I_all, axis=0) + margin.get(m, 0.0)      # largest phase (NaN of a phase ignored)
+            cur[m] = factors.get(m, 1.0) * np.fmax.reduce(I_all, axis=0) + margin.get(m, 0.0)   # largest phase
             volt[m] = np.fmax.reduce(U_all, axis=0)
         for key, lst in (("forecast.voltage_missing", missing),
                          ("forecast.voltage_missing_source", missing_src),
@@ -1066,12 +1079,14 @@ class NetworkModel:
         hints.extend(_line_hints(line, currents.columns))
         return Forecast(currents=currents, voltages=voltages_used, terms=terms, Z_F=Z_F,
                         margin={m: margin.get(m, 0.0) for m in currents.columns}, I1=I1, rest_A=rest, hints=hints,
+                        factor={m: factors.get(m, 1.0) for m in currents.columns},
                         line=line)
 
     # ------------------------------------------------------------------------------------ checks
     def _predict(self, terms: Mapping[int, SourceTerm], U_q: Mapping[int, complex], Zser: Callable[[int], complex],
-                 margin_A, conservative: bool, orders: Iterable[int]) -> Dict[int, float]:
+                 margin_A, conservative: bool, orders: Iterable[int], factor: Any = 1.0) -> Dict[int, float]:
         margin = margin_A if isinstance(margin_A, Mapping) else None
+        factors = _factors(factor, terms)
         pred = {}
         for m in orders:
             T = terms.get(m)
@@ -1079,12 +1094,12 @@ class NetworkModel:
                 continue
             U = U_q[m] if not conservative else abs(U_q[m])
             I = float(T.current(U, Zser(m), conservative=conservative))
-            pred[m] = I + (float(margin.get(m, 0.0)) if margin is not None else float(margin_A))
+            pred[m] = factors.get(m, 1.0) * I + (float(margin.get(m, 0.0)) if margin is not None else float(margin_A))
         return pred
 
     def cross_check(self, margin_A: Union[float, Mapping[int, float]] = 0.0, mode: str = "loo", *,
                     how: str = "median", two_source: Union[str, Iterable[int], None] = "zero_sequence",
-                    conservative: bool = True) -> pd.DataFrame:
+                    conservative: bool = True, factor: Any = 1.0) -> pd.DataFrame:
         """Check the forecast at the calibration tests: the model of the other tests forecasts the current of each
         test from its own pre-fault voltage, additional impedance and line.
 
@@ -1100,6 +1115,9 @@ class NetworkModel:
             See [`source_terms`][groundfault.forecast.model.NetworkModel.source_terms].
         conservative : bool, optional
             True: magnitudes of U_q and U_s added (as in the forecast); False: phasor sum.
+        factor : float, mapping or ToleranceFactor, optional
+            Factor s_Z per order (as in [`forecast`][groundfault.forecast.model.NetworkModel.forecast]); 1 – the
+            default – for the ratios of a tolerance limit.
 
         Returns
         -------
@@ -1125,7 +1143,7 @@ class NetworkModel:
             terms = sub.source_terms(orders=None, how=how, two_source=two_source, kinds=kinds)
             ords = [m for m in terms if m in target.orders and finite(target.orders[m].I)]
             pred = self._predict(terms, {m: target.orders[m].U_q for m in ords}, target.series_impedance, margin_A,
-                                 conservative, ords)
+                                 conservative, ords, factor)
             rows.extend(_check_rows(mode, target.name, label, abs(complex(target.Z_F)), terms,
                                     {m: abs(target.orders[m].I) for m in ords}, pred, target.IH_sum,
                                     _rest_of(sub, pred)))
@@ -1158,7 +1176,7 @@ class NetworkModel:
     def verify(self, data: FaultData, margin_A: Union[float, Mapping[int, float]] = 0.0, *,
                Z_F: Optional[complex] = None, line: Any = None, how: str = "median",
                two_source: Union[str, Iterable[int], None] = "zero_sequence",
-               conservative: bool = True) -> pd.DataFrame:
+               conservative: bool = True, factor: Any = 1.0) -> pd.DataFrame:
         """Check the model at a measurement that is not part of it – e.g. a staged fault test at a location in the
         network: forecast from its pre-fault busbar voltage, its fault impedance and its line, compared with its
         measured fault current (magnitudes per order).
@@ -1173,7 +1191,7 @@ class NetworkModel:
             Fault impedance in Ω (default ``data.Z_F``, else 0).
         line : Line, mapping or list, optional
             Line to the fault location (default ``data.line``).
-        how, two_source, conservative
+        how, two_source, conservative, factor
             See [`cross_check`][groundfault.forecast.model.NetworkModel.cross_check].
 
         Returns
@@ -1196,13 +1214,13 @@ class NetworkModel:
         Uq = {m: source_voltage(pf, data.U_pre[m]) for m in data.U_pre}
         ords = [m for m in terms if m in data.I and m in Uq]
         pred = self._predict(terms, Uq, lambda m: zf + (line.Zq(m) if line is not None else 0j), margin_A,
-                             conservative, ords)
+                             conservative, ords, factor)
         return pd.DataFrame(_check_rows("verify", data.name, self.name or "model", abs(zf), terms,
                                         {m: abs(data.I[m]) for m in ords}, pred, data.IH_sum, _rest_of(self, pred)))
 
     def fault_check(self, margin_A: Union[float, Mapping[int, float]] = 0.0, *, Z_F: complex = 0.0,
                     how: str = "median", two_source: Union[str, Iterable[int], None] = "zero_sequence",
-                    conservative: bool = True) -> pd.DataFrame:
+                    conservative: bool = True, factor: Any = 1.0) -> pd.DataFrame:
         """Check the forecast at every recorded earth fault with an estimated fault current: the model of all other
         earth faults forecasts it from its own pre-fault voltage and the fault impedance ``Z_F`` (0 = the largest
         current – the fault impedance of a natural earth fault is not known).
@@ -1213,7 +1231,7 @@ class NetworkModel:
             Margin per order in A.
         Z_F : complex, optional
             Fault impedance of the forecast in Ω.
-        how, two_source, conservative
+        how, two_source, conservative, factor
             See [`cross_check`][groundfault.forecast.model.NetworkModel.cross_check].
 
         Returns
@@ -1238,7 +1256,7 @@ class NetworkModel:
             terms = sub.source_terms(orders=None, how=how, two_source=two_source)
             ords = [m for m in terms if m in c.currents and m in c.U_q]
             pred = self._predict(terms, c.U_q, lambda m: complex(Z_F) + (c.line.Zq(m) if c.line is not None else 0j),
-                                 margin_A, conservative, ords)
+                                 margin_A, conservative, ords, factor)
             part = _check_rows("fault_check", c.name, ", ".join(sub.names), abs(complex(Z_F)), terms,
                                {m: abs(c.currents[m]) for m in ords}, pred, float("nan"), 0.0)
             for r in part:
@@ -1376,6 +1394,21 @@ class NetworkModel:
 
 
 # ============================================================================================ helpers
+def _factors(factor: Any, orders: Iterable[int]) -> Dict[int, float]:
+    """Factor s_Z per order from one value, a mapping or a ToleranceFactor (missing orders: 1)."""
+    if isinstance(factor, Mapping):
+        out = {int(m): float(v) for m, v in factor.items()}
+    else:
+        try:
+            v = float(factor)
+        except (TypeError, ValueError):
+            raise ValueError(tr("forecast.factor_invalid", value=factor)) from None
+        out = {int(m): v for m in orders}
+    if any(not (math.isfinite(v) and v > 0) for v in out.values()):
+        raise ValueError(tr("forecast.factor_invalid", value=factor))
+    return out
+
+
 def _check_rows(mode: str, target: str, model: str, Z_F: float, terms: Mapping[int, SourceTerm],
                 measured: Mapping[int, float], pred: Mapping[int, float], IH_measured: float,
                 rest: float) -> List[Dict[str, Any]]:

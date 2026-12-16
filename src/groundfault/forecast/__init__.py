@@ -14,6 +14,10 @@ package, and ``import groundfault`` does not load it. It builds on their result 
 * [`Line`][groundfault.forecast.line.Line] – the line between the busbar and a fault location in the network.
 * [`campaign_tests`][groundfault.forecast.campaigns.campaign_tests] and
   [`build_model`][groundfault.forecast.campaigns.build_model] – campaigns of a work folder as input.
+* [`tolerance_factor`][groundfault.forecast.tolerance.tolerance_factor] – the factor s_Z of a forecast from the
+  comparisons with measured earth faults (one-sided tolerance limit), and
+  [`anonymous_comparisons`][groundfault.forecast.tolerance.anonymous_comparisons] to pool the comparisons of several
+  networks.
 * [`classical_bound`][groundfault.forecast.bounds.classical_bound] (V0),
   [`resonance_bound`][groundfault.forecast.bounds.resonance_bound] (V1),
   [`network_data_estimate`][groundfault.forecast.bounds.network_data_estimate] and
@@ -48,6 +52,7 @@ from .line import Line, LineSegment
 from .model import MODEL_FORMAT, MODEL_VERSION, Calibration, Forecast, NetworkModel, OrderEstimate, SourceTerm
 from .network_data import (at_order, earth_capacitance, hv_network_reactance, mv_network_from_data, resonance_order,
                            transformer_reactance)
+from .tolerance import ToleranceFactor, anonymous_comparisons, tolerance_factor, tolerance_k
 
 __all__ = ["NetworkModel", "Calibration", "OrderEstimate", "SourceTerm", "Forecast", "MODEL_FORMAT", "MODEL_VERSION",
            "FaultData", "load_fault_data", "fault_data_from_measurement", "fault_data_from_values",
@@ -55,4 +60,5 @@ __all__ = ["NetworkModel", "Calibration", "OrderEstimate", "SourceTerm", "Foreca
            "campaign_tests", "result_path", "forecast_folder", "add_entries", "build_model", "check_data", "FOLDERS",
            "ENTRY_KEYS", "classical_bound", "resonance_bound", "network_data_estimate", "network_data_envelope",
            "network_estimate", "estimates_without_fault", "transformer_reactance", "hv_network_reactance", "at_order", "earth_capacitance",
-           "mv_network_from_data", "resonance_order"]
+           "mv_network_from_data", "resonance_order", "ToleranceFactor", "tolerance_k", "tolerance_factor",
+           "anonymous_comparisons"]
