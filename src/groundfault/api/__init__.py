@@ -17,6 +17,7 @@ from .core import LEVELS, Figure, Message, Step, Table, Text, capture, show, svg
 from .campaign import CAMPAIGN_STEPS, Campaign, CampaignSettings, demo_measurements, measurements_from_results
 from .measurement import MEASUREMENT_STEPS, Measurement, MeasurementSettings
 from .jobs import JobCancelled, JobContext, JobFailed, JobHandle, JobRunner, JobStatus, Progress
+from .network_model import NETWORK_MODEL_STEPS, NetworkModelSettings, NetworkModelWorkflow
 from .without_fault import WITHOUT_FAULT_STEPS, WithoutFault, WithoutFaultSettings
 from .workspace import DEMO_CAMPAIGN, Workspace
 
@@ -24,4 +25,5 @@ __all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "capture", "s
            "JobCancelled", "JobFailed", "Progress", "JobStatus", "JobContext", "JobHandle", "JobRunner",
            "Workspace", "DEMO_CAMPAIGN", "MeasurementSettings", "Measurement", "MEASUREMENT_STEPS",
            "CampaignSettings", "Campaign", "CAMPAIGN_STEPS", "demo_measurements", "measurements_from_results",
-           "WithoutFaultSettings", "WithoutFault", "WITHOUT_FAULT_STEPS"]
+           "WithoutFaultSettings", "WithoutFault", "WITHOUT_FAULT_STEPS",
+           "NetworkModelSettings", "NetworkModelWorkflow", "NETWORK_MODEL_STEPS"]
