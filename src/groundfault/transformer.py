@@ -283,13 +283,18 @@ i18n.register({
         "de": "Ordnungen {orders}: Die Schätzung ist induktiv (über {angle:g}°) – die Schwankung kam aus dem MS-Netz, "
               "das Ergebnis ist die Vorimpedanz, nicht das MS-Netz; nicht verlässlich."},
     "transformer.iv_mv_driven": {
-        "en": "Orders {orders}: the HV network drives only part of the variation of the busbar voltage ({shares}; "
-              "natural sequence, below min_hv_share = {limit:g}) – the sources in the MV network dominate and the "
-              "estimate is not reliable. Record at another time (e.g. at night) or use a staged fault test.",
-        "de": "Ordnungen {orders}: Das HS-Netz treibt nur einen Teil der Schwankung der Sammelschienenspannung "
-              "({shares}; natürliches Drehsystem, unter min_hv_share = {limit:g}) – die Quellen im MS-Netz überwiegen, "
-              "die Schätzung ist nicht verlässlich. Zu einer anderen Zeit aufzeichnen (z. B. nachts) oder einen "
-              "Erdschlussversuch nutzen."},
+        "en": "Orders {orders}: the HV network drives only part of the variation of the busbar voltage in the natural "
+              "sequence ({shares}; below min_hv_share = {limit:g}) – the sources in the MV network dominate and the "
+              "estimate is not reliable. Record at another time (e.g. at night), evaluate the other sequence "
+              "(sequence=\"other\") if its share is higher, or use a staged fault test.",
+        "de": "Ordnungen {orders}: Das HS-Netz treibt im natürlichen Drehsystem nur einen Teil der Schwankung der "
+              "Sammelschienenspannung ({shares}; unter min_hv_share = {limit:g}) – die Quellen im MS-Netz überwiegen, "
+              "die Schätzung ist nicht verlässlich. Zu einer anderen Zeit aufzeichnen (z. B. nachts), das andere "
+              "Drehsystem auswerten (sequence=\"other\"), wenn sein Anteil höher ist, oder einen Erdschlussversuch "
+              "nutzen."},
+    "transformer.iv_share_other": {
+        "en": "other sequence",
+        "de": "anderes Drehsystem"},
     "transformer.iv_share_needs_z": {
         "en": "min_hv_share needs the upstream impedance Z_up (transformer and HV network) and the impedance of the HV "
               "network Z_hv: the share of the HV-driven variation is computed with Z_up, and it holds only with the "
@@ -1290,8 +1295,11 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
     if min_hv_share is not None:
         low = sorted((r["order"], r["hv_share"]) for r in rows if r["natural_sequence"] and r["order"] % 3
                      and r["order"] not in inductive and not (r["hv_share"] >= min_hv_share))
+        other = {r["order"]: r["hv_share"] for r in rows if not r["natural_sequence"]}
         if low:
-            shares = ", ".join("m = %d: %s" % (m, i18n.format_number(v, 2, "decimals")) for m, v in low)
+            num = lambda v: i18n.format_number(v, 2, "decimals")
+            shares = ", ".join("m = %d: %s, %s %s" % (m, num(v), tr("transformer.iv_share_other"), num(other[m]))
+                               for m, v in low)
             hints.append(tr("transformer.iv_mv_driven", orders=[m for m, _ in low], shares=shares,
                             limit=min_hv_share))
     df = pd.DataFrame(rows)

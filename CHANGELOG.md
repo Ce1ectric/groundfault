@@ -93,6 +93,8 @@ not change.
   agree. Where the MV side drives the variation, the passivity turned the currents (and the estimate into +Z_up), or
   nothing decided and currents in the generator reference arrow system were taken as measured; the polarity now
   holds, the estimate of such a recording is −Z_up (not reliable, as before), and a hint names the conflict.
+- The hint about a low share of the HV-driven variation gives the share of the other sequence next to that of the
+  natural one (`sequence="other"` may then help).
 - `mv_network_series` pools the reliable entries by their position, no longer by the name of the file: the same
   file passed several times with different ranges was pooled completely, reliable or not.
 - **Voltages of the MV level with the suffix `MS`** (`UL1E MS`, `U2MS`, `UL12 MS`) get the MV roles `u_l1e` … and

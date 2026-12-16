@@ -927,3 +927,18 @@ def test_upstream_impedance_from_a_variation_driven_from_the_mv_side(tmp_path):
             assert r.corr_U_I > 0.95 and r.windows > 50
     with pytest.raises(ValueError):
         transformer.upstream_from_variation(p, (5,), ct_angle_deg={7: 1.0})
+
+
+def test_hint_on_the_hv_share_names_both_sequences(undisturbed):
+    """The hint about a low share of the HV-driven variation gives the share of the natural sequence and that of the
+    other one – where the MV side drives the natural sequence, the other may still be driven from the HV side."""
+    path, w = undisturbed[False]
+    z_up = {m: _complex(w["Z_up"][m]) for m in (5, 7)}
+    for lang, other in (("en", "other sequence"), ("de", "anderes Drehsystem")):
+        with i18n.language(lang):
+            df = transformer.mv_network_impedance(path, (5, 7), Z_hv=complex(0.03, 0.12), Z_up=z_up,
+                                                  min_hv_share=0.99, n_boot=5)
+        hint = [h for h in df.attrs["hints"] if "min_hv_share" in h][0]
+        for m in (5, 7):
+            sh = df[(df.order == m) & ~df.natural_sequence].hv_share.iloc[0]
+            assert "%s %s" % (other, i18n.format_number(sh, 2, "decimals", lang=lang)) in hint
