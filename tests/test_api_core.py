@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from groundfault import i18n
-from groundfault.api import Message, Step, capture, show
+from groundfault.api import Figure, Message, Step, capture, show
 
 
 def test_items_keep_their_order_and_are_found_by_name():
@@ -80,6 +80,28 @@ def test_show_prints_hints_and_displays_tables_in_order(capsys):
 def test_show_of_a_skipped_step(capsys):
     show(Step("x").skip("not measured"), display=lambda s: None)
     assert "ℹ not measured" in capsys.readouterr().out
+
+
+def test_a_matplotlib_figure_is_kept_as_svg_and_closed():
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0, 1])
+    step = Step("x")
+    step.add_figure("line", fig, "A line")
+    item = step.figures[0]
+    assert item.kind == "svg" and "<svg" in item.figure and item.figure.rstrip().endswith("</svg>")
+    assert not plt.fignum_exists(fig.number)                  # the step holds no open figure of pyplot
+    assert Figure("p", {"data": []}).kind == "plotly"
+
+
+def test_show_displays_an_svg_figure_as_an_image():
+    from IPython.display import SVG
+    import matplotlib.pyplot as plt
+    step = Step("x")
+    step.add_figure("line", plt.figure(), "A line")
+    shown = []
+    show(step, display=shown.append)
+    assert any(isinstance(s, SVG) for s in shown)
 
 
 @pytest.mark.parametrize("module", ["groundfault.api.core", "groundfault.api.jobs", "groundfault.api.workspace"])

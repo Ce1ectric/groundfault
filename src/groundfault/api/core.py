@@ -4,8 +4,9 @@
 A [`Step`][groundfault.api.Step] is plain data. Its tables keep the English column names and codes of the library
 (the front end translates them with [`groundfault.i18n.localize`] when it shows them), its texts and hints are
 written in the language the step ran in, its figures are Plotly figures of [`groundfault.interactive`] (missing
-without the extra ``interactive``). The notebooks show a step with [`show`][groundfault.api.show], the GUI with its
-own widgets – both from the same data.
+without the extra ``interactive``) or, for the A4 figures of [`groundfault.report`], the SVG text of the Matplotlib
+figure. The notebooks show a step with [`show`][groundfault.api.show], the GUI with its own widgets – both from the
+same data.
 
 Examples
 --------
@@ -21,6 +22,7 @@ Examples
 from __future__ import annotations
 
 import contextlib
+import io
 import warnings
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union
@@ -29,7 +31,7 @@ import pandas as pd
 
 from .. import i18n
 
-__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "capture", "show"]
+__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "capture", "show", "svg"]
 
 LEVELS = ("info", "success", "warning", "error")
 """Levels of a [`Message`][groundfault.api.Message], from the plain hint to the error."""
@@ -73,11 +75,32 @@ class Table:
 
 @dataclass
 class Figure:
-    """A figure of a step: a Plotly figure with its name and a caption in the language of the step."""
+    """A figure of a step: a Plotly figure or the SVG text of a Matplotlib figure, with its name and a caption in the
+    language of the step."""
 
     name: str
     figure: Any
     caption: str = ""
+
+    @property
+    def kind(self) -> str:
+        """``"svg"`` (the text of an SVG image) or ``"plotly"``."""
+        return "svg" if isinstance(self.figure, str) else "plotly"
+
+
+def svg(figure: Any) -> str:
+    """The SVG text of a Matplotlib figure; the figure is closed.
+
+    A step keeps the A4 figures of [`groundfault.report`] this way: as text they show in a notebook and in the GUI
+    alike, and no figure stays open in pyplot (which a long session would fill).
+    """
+    import matplotlib.pyplot as plt
+    buffer = io.StringIO()
+    try:
+        figure.savefig(buffer, format="svg")
+    finally:
+        plt.close(figure)
+    return buffer.getvalue()
 
 
 Item = Union[Text, Message, Table, Figure]
@@ -144,9 +167,13 @@ class Step:
             self.items.append(Table(name, frame, caption))
 
     def add_figure(self, name: str, figure: Any, caption: str = "") -> None:
-        """Append a figure; None is left out."""
-        if figure is not None:
-            self.items.append(Figure(name, figure, caption))
+        """Append a figure; None is left out. A Matplotlib figure is kept as its SVG text (see
+        [`svg`][groundfault.api.svg])."""
+        if figure is None:
+            return
+        if hasattr(figure, "savefig"):
+            figure = svg(figure)
+        self.items.append(Figure(name, figure, caption))
 
     def skip(self, reason: str) -> "Step":
         """Mark the step as not applicable and return it."""
@@ -233,6 +260,11 @@ def show(step: Step, display: Optional[Callable[[Any], None]] = None) -> None:
         Shows a table or a figure; default ``IPython.display.display`` (``print`` without IPython).
     """
     markdown: Callable[[str], Any] = lambda s: s                     # noqa: E731
+    image: Callable[[str], Any] = lambda s: s                        # noqa: E731
+    try:
+        from IPython.display import SVG as image                     # noqa: N811
+    except ImportError:                                               # pragma: no cover – IPython is in the notebook
+        pass
     if display is None:
         try:
             from IPython.display import Markdown, display as _display
@@ -258,7 +290,9 @@ def show(step: Step, display: Optional[Callable[[Any], None]] = None) -> None:
             if item.caption:
                 display(markdown("**%s**" % item.caption))
             show_figure = getattr(item.figure, "show", None)
-            if callable(show_figure):
+            if item.kind == "svg":
+                display(image(item.figure))
+            elif callable(show_figure):
                 show_figure()
             else:
                 display(item.figure)
