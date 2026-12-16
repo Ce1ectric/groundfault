@@ -964,3 +964,18 @@ def test_network_estimate_from_undisturbed_quantities():
     # more damping (smaller Z_MV at the resonance) means more current; Z_F lowers it
     assert network_estimate(U, m, 0.5 * Zmv, Zup, I_C, U_LE) > network_estimate(U, m, Zmv, Zup, I_C, U_LE)
     assert network_estimate(U, m, Zmv, Zup, I_C, U_LE, Z_F=5.0) < network_estimate(U, m, Zmv, Zup, I_C, U_LE)
+
+
+def test_impedance_at_order_from_r_and_x_of_the_short_circuit_calculation():
+    """R and X at the fundamental as the short-circuit calculation delivers them (c = 1.1): the reactance rises with
+    the order, the resistance by the rule of the user – constant, or proportional like X (= at_order with R/X)."""
+    R1, X1 = 0.05, 0.6
+    assert nm.impedance_at_order(R1, X1, 5, resistance="constant") == pytest.approx(complex(0.05, 3.0))
+    assert nm.impedance_at_order(R1, X1, 5, resistance="proportional") == pytest.approx(complex(0.25, 3.0))
+    assert nm.impedance_at_order(R1, X1, 5, resistance="proportional") == pytest.approx(nm.at_order(X1, 5, R1 / X1))
+    many = nm.impedance_at_order(R1, X1, [5, 7], resistance="constant")
+    assert list(many) == [5, 7] and many[7] == pytest.approx(complex(0.05, 4.2))
+    with pytest.raises(TypeError):
+        nm.impedance_at_order(R1, X1, 5)                       # no default for the rule
+    with pytest.raises(ValueError):
+        nm.impedance_at_order(R1, X1, 5, resistance="linear")

@@ -50,8 +50,8 @@ from .data import (FaultData, fault_current_from_result, fault_data_from_measure
                    load_fault_data, measurement_name, upstream_from_result)
 from .line import Line, LineSegment
 from .model import MODEL_FORMAT, MODEL_VERSION, Calibration, Forecast, NetworkModel, OrderEstimate, SourceTerm
-from .network_data import (at_order, earth_capacitance, hv_network_reactance, mv_network_from_data, resonance_order,
-                           transformer_reactance)
+from .network_data import (at_order, earth_capacitance, hv_network_reactance, impedance_at_order, mv_network_from_data,
+                           resonance_order, transformer_reactance)
 from .tolerance import ToleranceFactor, anonymous_comparisons, tolerance_factor, tolerance_k
 
 __all__ = ["NetworkModel", "Calibration", "OrderEstimate", "SourceTerm", "Forecast", "MODEL_FORMAT", "MODEL_VERSION",
@@ -59,6 +59,7 @@ __all__ = ["NetworkModel", "Calibration", "OrderEstimate", "SourceTerm", "Foreca
            "fault_current_from_result", "upstream_from_result", "measurement_name", "Line", "LineSegment",
            "campaign_tests", "result_path", "forecast_folder", "add_entries", "build_model", "check_data", "FOLDERS",
            "ENTRY_KEYS", "classical_bound", "resonance_bound", "network_data_estimate", "network_data_envelope",
-           "network_estimate", "estimates_without_fault", "transformer_reactance", "hv_network_reactance", "at_order", "earth_capacitance",
+           "network_estimate", "estimates_without_fault", "transformer_reactance", "hv_network_reactance", "at_order",
+           "impedance_at_order", "earth_capacitance",
            "mv_network_from_data", "resonance_order", "ToleranceFactor", "tolerance_k", "tolerance_factor",
            "anonymous_comparisons"]

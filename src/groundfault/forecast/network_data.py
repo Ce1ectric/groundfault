@@ -9,6 +9,8 @@ and the operating capacitance of the MV network. All values are referred to the 
 * [`hv_network_reactance`][groundfault.forecast.network_data.hv_network_reactance] – X_Q = c·U_n²/S″_k;
 * [`at_order`][groundfault.forecast.network_data.at_order] – an impedance at order m from its reactance at the
   fundamental and an R/X ratio you choose, m·X·(R/X + j);
+* [`impedance_at_order`][groundfault.forecast.network_data.impedance_at_order] – an impedance at order m from R and X
+  at the fundamental, as the short-circuit calculation delivers them, with the rule for R that you choose;
 * [`earth_capacitance`][groundfault.forecast.network_data.earth_capacitance] – C_E = I_C/(3·ω₁·U_LE) per phase;
 * [`mv_network_from_data`][groundfault.forecast.network_data.mv_network_from_data] – the MV network as a damping G in
   parallel with its operating capacitance C_1, Z_MV = 1/(G + j·m·ω₁·C_1);
@@ -24,11 +26,16 @@ V2): they are deprecated since 3.8.0 and will be removed in 4.0.0. The upstream 
 from __future__ import annotations
 
 import math
+from typing import Dict, Iterable, Union
 
-from ..legacy import deprecated
+from ..legacy import check_option, deprecated
 
-__all__ = ["transformer_reactance", "hv_network_reactance", "at_order", "earth_capacitance", "mv_network_from_data",
-           "resonance_order"]
+__all__ = ["transformer_reactance", "hv_network_reactance", "at_order", "impedance_at_order", "earth_capacitance",
+           "mv_network_from_data", "resonance_order"]
+
+RESISTANCE_RULES = ("constant", "proportional")
+"""Rules for the resistance at the harmonic orders in
+[`impedance_at_order`][groundfault.forecast.network_data.impedance_at_order]."""
 
 
 def transformer_reactance(u_k: float, S_rT: float, U_n: float) -> float:
@@ -106,6 +113,58 @@ def at_order(X1: float, m: int, r_x: float) -> complex:
         Impedance in Ω.
     """
     return complex(r_x, 1.0) * float(m) * float(X1)
+
+
+def impedance_at_order(R1: float, X1: float, m: Union[int, Iterable[int]], *,
+                       resistance: str) -> Union[complex, Dict[int, complex]]:
+    """Impedance at order m from R and X at the fundamental – e.g. those of the HV network from the short-circuit
+    calculation.
+
+    The network calculation delivers the impedance of the HV network as R and X at the fundamental, computed with the
+    voltage factor c = 1.1 of IEC 60909-0 (Z_Q = c·U_nQ²/S″_kQ); they are taken as delivered, referred to the MV side
+    (divided by the square of the ratio of the transformer if given at the HV connection point). The reactance rises
+    with the order, X_m = m·X1 (below the first resonance of the HV network). For the resistance there is no rule
+    that always holds, so it is yours and stated with the result:
+
+    * ``"constant"`` – R_m = R1: the resistance of the fundamental (lines without skin effect; the lower limit);
+    * ``"proportional"`` – R_m = m·R1, R/X as at the fundamental: rising with the frequency like X (skin effect, eddy
+      currents; [`at_order`][groundfault.forecast.network_data.at_order] with R/X = R1/X1).
+
+    Both are assumptions; the choice matters most near the resonances of the busbar, where the damping sets the
+    current. [`mv_network_impedance`][groundfault.transformer.mv_network_impedance] takes a single complex value as
+    the constant rule – give it the mapping of this function for the other one.
+
+    Parameters
+    ----------
+    R1, X1 : float
+        Resistance and reactance at the fundamental in Ω.
+    m : int or iterable of int
+        Harmonic order(s).
+    resistance : {"constant", "proportional"}
+        Rule for the resistance at the orders – no default.
+
+    Returns
+    -------
+    complex or dict
+        The impedance in Ω, or ``{order: impedance}`` for several orders.
+
+    Raises
+    ------
+    ValueError
+        For an unknown rule.
+
+    Examples
+    --------
+    >>> impedance_at_order(0.05, 0.6, 5, resistance="proportional")
+    (0.25+3j)
+    >>> impedance_at_order(0.05, 0.6, [5, 7], resistance="constant")
+    {5: (0.05+3j), 7: (0.05+4.2j)}
+    """
+    check_option("resistance", resistance, RESISTANCE_RULES)
+    z = lambda k: complex(float(R1) * (k if resistance == "proportional" else 1), k * float(X1))
+    if isinstance(m, Iterable):
+        return {int(k): z(int(k)) for k in m}
+    return z(int(m))
 
 
 @deprecated("3.8.0", "4.0.0", "V2")

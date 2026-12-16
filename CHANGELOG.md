@@ -58,6 +58,9 @@ not change.
   upstream impedance and that of the HV network, the check of the values from S″_k and the nameplate; they may be
   given as `Z_up` and `Z_hv` to `mv_network_series`. Which recordings or sections are driven from the MV side
   (`hv_share`) is the user's choice.
+- `forecast.impedance_at_order(R1, X1, m, resistance=…)` – the impedance at the orders from R and X at the
+  fundamental as the short-circuit calculation delivers them (c = 1.1), with the rule for the resistance chosen by the
+  user (`"constant"` or `"proportional"`, no default).
 - **Sections of one recording** (`mv_network_series(…, sections_s=…)`): every undisturbed range is cut into
   sections of about that length, each evaluated on its own, and the reliable ones are pooled – for a long recording
   in which the HV side drives only at times. The table has the new columns `entry` and `section`.
