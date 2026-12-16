@@ -60,14 +60,14 @@ import json
 import math
 import os
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
 
 from ..equivalent_source import SourceMeasurement, natural_sequence
-from ..formulas import earth_potential_rise, order_value, weighted_residual_current
+from ..formulas import SOURCE_FORMS, earth_potential_rise, magnitude_form, order_value, weighted_residual_current
 from ..i18n import tr
 from ..legacy import check_option
 from ._util import (SEQ, complex_aggregate, cx, finite, fnum, from_cx, json_safe, none_if_nan, order_of,
@@ -932,7 +932,7 @@ class NetworkModel:
     def source_terms(self, orders: Optional[Iterable[int]] = None, how: str = "median",
                      two_source: Union[str, Iterable[int], None] = "zero_sequence",
                      kinds: Iterable[str] = ("test", "fault"),
-                     upstream: Optional[Mapping[int, complex]] = None) -> Dict[int, SourceTerm]:
+                     upstream: Optional[Mapping[int, complex]] = None, form: str = "complex") -> Dict[int, SourceTerm]:
         """The model per order used for a forecast.
 
         Parameters
@@ -950,12 +950,18 @@ class NetworkModel:
         upstream : mapping, optional
             Another upstream impedance ``{order: Z_up}`` (transformer node: Z_1 = Z_up ∥ Z_down) – only for earth
             faults with Z_up.
+        form : {"complex", "magnitude"}, optional
+            ``"magnitude"``: Z_q → j·sign(X_q)·|Z_q| (R_q = 0 with |Z_q| kept,
+            [`groundfault.formulas.magnitude_form`][groundfault.formulas.magnitude_form]) for every order with a
+            source – the current at an ohmic Z_F becomes (|U| + |U_s|)/√(|Z_q|² + Z_F²), for R_q ≥ 0 at least the one
+            of the complex form; with a line or a reactive Z_F not necessarily. Default ``"complex"``.
 
         Returns
         -------
         dict of int to SourceTerm
         """
         check_option("how", how, _HOW)
+        check_option("form", form, SOURCE_FORMS)
         kinds = tuple(kinds)
         for k in kinds:
             check_option("kinds", k, _KINDS)
@@ -987,6 +993,8 @@ class NetworkModel:
                 ests.append(e)
             out[m] = SourceTerm(order=m, kind="pre_fault", Zq=complex_aggregate([e.Zq for e in ests], how),
                                 n=len(ests), calibrations=[c.name for c in cals], hints=hints)
+        if form == "magnitude":
+            out = {m: replace(T, Zq=magnitude_form(T.Zq)) if T.kind != "constant" else T for m, T in out.items()}
         return out
 
     def _two_source_term(self, m: int) -> Optional[SourceTerm]:
@@ -1025,7 +1033,7 @@ class NetworkModel:
                  kinds: Iterable[str] = ("test", "fault"), reference: str = "LE",
                  percent_of: Optional[float] = None, fundamental_A: Optional[float] = None,
                  rest_A: Union[str, float, None] = "calibration",
-                 upstream: Optional[Mapping[int, complex]] = None, line: Any = None) -> Forecast:
+                 upstream: Optional[Mapping[int, complex]] = None, line: Any = None, form: str = "complex") -> Forecast:
         """Forecast of the harmonic residual current from harmonic voltages of the busbar.
 
         Parameters
@@ -1050,8 +1058,9 @@ class NetworkModel:
             default) for the earth potential rise in the table; not added to the loop (give it in ``Z_F`` for that).
         orders : iterable of int, optional
             Orders to forecast (default: all of the model).
-        how, two_source, kinds, upstream
-            See [`source_terms`][groundfault.forecast.model.NetworkModel.source_terms].
+        how, two_source, kinds, upstream, form
+            See [`source_terms`][groundfault.forecast.model.NetworkModel.source_terms] – ``form="magnitude"`` takes the
+            magnitude form of Z_q (a hint names the orders).
         reference : {"LE", "LL", "seq"}, optional
             ``"LE"``/``"seq"``: line-to-earth (sequence) voltages; ``"LL"``: line-to-line, divided by √3 (orders of
             the zero sequence are not contained).
@@ -1072,7 +1081,7 @@ class NetworkModel:
         """
         check_option("reference", reference, _REFERENCES)
         line = as_line(line)
-        terms = self.source_terms(orders, how=how, two_source=two_source, kinds=kinds, upstream=upstream)
+        terms = self.source_terms(orders, how=how, two_source=two_source, kinds=kinds, upstream=upstream, form=form)
         frames = _voltage_frames(voltages, reference, percent_of)
         Z_F = ({int(m): complex(v) for m, v in Z_F.items()} if isinstance(Z_F, Mapping) else complex(Z_F))
         for m in terms:
@@ -1136,6 +1145,9 @@ class NetworkModel:
                 hints.append(tr("forecast.rest_from_tests", value=rest))
         else:
             rest = float(rest_A or 0.0)
+        mag = [m for m, T in terms.items() if T.kind != "constant" and m in currents.columns]
+        if form == "magnitude" and mag:
+            hints.append(tr("forecast.magnitude_form", orders=orders_text(mag)))
         for T in terms.values():
             hints.extend(T.hints)
             zser = abs(order_value(Z_F, T.order, "Z_F") + (line.Zq(T.order) if line is not None else 0j))
@@ -1164,7 +1176,7 @@ class NetworkModel:
 
     def cross_check(self, margin_A: Union[float, Mapping[int, float]] = 0.0, mode: str = "loo", *,
                     how: str = "median", two_source: Union[str, Iterable[int], None] = "zero_sequence",
-                    conservative: bool = True, factor: Any = 1.0) -> pd.DataFrame:
+                    conservative: bool = True, factor: Any = 1.0, form: str = "complex") -> pd.DataFrame:
         """Check the forecast at the calibration tests: the model of the other tests forecasts the current of each
         test from its own pre-fault voltage, additional impedance and line.
 
@@ -1176,8 +1188,9 @@ class NetworkModel:
             ``"loo"``: model of all other tests; ``"pairwise"``: model of one other test (every pair);
             ``"chain"``: Z_0 of test k, Z_q from the busbar voltages of test j (as a recorded earth fault), forecast
             for test i (every triple; the orders of a source that arises in the fault from test k).
-        how, two_source
-            See [`source_terms`][groundfault.forecast.model.NetworkModel.source_terms].
+        how, two_source, form
+            See [`source_terms`][groundfault.forecast.model.NetworkModel.source_terms] – compare the forms with the
+            same tests.
         conservative : bool, optional
             True: magnitudes of U_q and U_s added (as in the forecast); False: phasor sum.
         factor : float, mapping or ToleranceFactor, optional
@@ -1205,7 +1218,7 @@ class NetworkModel:
         rows = []
 
         def evaluate(target: Calibration, sub: "NetworkModel", label: str, kinds=("test", "fault")):
-            terms = sub.source_terms(orders=None, how=how, two_source=two_source, kinds=kinds)
+            terms = sub.source_terms(orders=None, how=how, two_source=two_source, kinds=kinds, form=form)
             ords = [m for m in terms if m in target.orders and finite(target.orders[m].I)]
             pred = self._predict(terms, {m: target.orders[m].U_q for m in ords}, target.series_impedance, margin_A,
                                  conservative, ords, factor)
@@ -1241,7 +1254,7 @@ class NetworkModel:
     def verify(self, data: FaultData, margin_A: Union[float, Mapping[int, float]] = 0.0, *,
                Z_F: Optional[complex] = None, line: Any = None, how: str = "median",
                two_source: Union[str, Iterable[int], None] = "zero_sequence",
-               conservative: bool = True, factor: Any = 1.0) -> pd.DataFrame:
+               conservative: bool = True, factor: Any = 1.0, form: str = "complex") -> pd.DataFrame:
         """Check the model at a measurement that is not part of it – e.g. a staged fault test at a location in the
         network: forecast from its pre-fault busbar voltage, its fault impedance and its line, compared with its
         measured fault current (magnitudes per order).
@@ -1256,7 +1269,7 @@ class NetworkModel:
             Fault impedance in Ω (default ``data.Z_F``, else 0).
         line : Line, mapping or list, optional
             Line to the fault location (default ``data.line``).
-        how, two_source, conservative, factor
+        how, two_source, conservative, factor, form
             See [`cross_check`][groundfault.forecast.model.NetworkModel.cross_check].
 
         Returns
@@ -1274,7 +1287,7 @@ class NetworkModel:
             raise ValueError(tr("forecast.verify_no_current", name=data.name))
         line = as_line(line) if line is not None else data.line
         zf = complex(Z_F if Z_F is not None else (data.Z_F if data.Z_F is not None else 0.0))
-        terms = self.source_terms(orders=None, how=how, two_source=two_source)
+        terms = self.source_terms(orders=None, how=how, two_source=two_source, form=form)
         pf = phase_factors(data.faulted_phase)
         Uq = {m: source_voltage(pf, data.U_pre[m]) for m in data.U_pre}
         ords = [m for m in terms if m in data.I and m in Uq]
@@ -1285,7 +1298,7 @@ class NetworkModel:
 
     def fault_check(self, margin_A: Union[float, Mapping[int, float]] = 0.0, *, Z_F: complex = 0.0,
                     how: str = "median", two_source: Union[str, Iterable[int], None] = "zero_sequence",
-                    conservative: bool = True, factor: Any = 1.0) -> pd.DataFrame:
+                    conservative: bool = True, factor: Any = 1.0, form: str = "complex") -> pd.DataFrame:
         """Check the forecast at every recorded earth fault with an estimated fault current: the model of all other
         earth faults forecasts it from its own pre-fault voltage and the fault impedance ``Z_F`` (0 = the largest
         current – the fault impedance of a natural earth fault is not known).
@@ -1296,7 +1309,7 @@ class NetworkModel:
             Margin per order in A.
         Z_F : complex, optional
             Fault impedance of the forecast in Ω.
-        how, two_source, conservative, factor
+        how, two_source, conservative, factor, form
             See [`cross_check`][groundfault.forecast.model.NetworkModel.cross_check].
 
         Returns
@@ -1318,7 +1331,7 @@ class NetworkModel:
             sub = self.subset(names=[x.name for x in self.calibrations if x.name != c.name])
             if not sub.tests:
                 continue
-            terms = sub.source_terms(orders=None, how=how, two_source=two_source)
+            terms = sub.source_terms(orders=None, how=how, two_source=two_source, form=form)
             ords = [m for m in terms if m in c.currents and m in c.U_q]
             pred = self._predict(terms, c.U_q, lambda m: complex(Z_F) + (c.line.Zq(m) if c.line is not None else 0j),
                                  margin_A, conservative, ords, factor)

@@ -1141,6 +1141,8 @@ LEVEL         = "mean"             # source level: "pre_fault" | "post_fault" | 
 METHOD        = "equation_error"   # "equation_error" (linear least squares) | "output_error" (nonlinear)
 SOURCE        = "measured"         # source of the result I_RES(Z_E): "measured" (pre-fault voltage) | "fitted" (from the currents)
 SOURCE_IMPEDANCE = "median"        # Z_q of the measured source: "median" over the tests | "smallest" (test without additional impedance, the others check it)
+SOURCE_VOLTAGE = "sequence"        # source level: "sequence" (sequence of the order) | "phase" (full line-to-earth voltage of the faulted phase, all three sequences)
+SOURCE_FORM   = "complex"          # measured source: "complex" (Z_q as measured) | "magnitude" (R_q = 0 with |Z_q| kept: U_q/√(|Z_q|² + Z_E²))
 Z_E           = ''' + z_e + '''
 Z_E_MAX       = 10.0               # end of the axis of the figure I_RES(Z_E)
 IG_CHOICE     = "max"              # fundamental component: "max" (conservative) | "median" | a number in A
@@ -1196,6 +1198,8 @@ LEVEL         = "mean"             # Quellenpegel: "pre_fault" (Vorfehler) | "po
 METHOD        = "equation_error"   # "equation_error" (Gleichungsfehler, linear) | "output_error" (Ausgangsfehler, nichtlinear)
 SOURCE        = "measured"         # Quelle des Ergebnisses I_RES(Z_E): "measured" (Vorfehlerspannung) | "fitted" (aus den Strömen)
 SOURCE_IMPEDANCE = "median"        # Z_q der gemessenen Quelle: "median" über die Versuche | "smallest" (Versuch ohne Zusatzimpedanz, die übrigen prüfen)
+SOURCE_VOLTAGE = "sequence"        # Quellenpegel: "sequence" (Drehsystem der Ordnung) | "phase" (volle Leiter-Erde-Spannung des Fehlerleiters, alle drei Drehsysteme)
+SOURCE_FORM   = "complex"          # gemessene Quelle: "complex" (Z_q wie gemessen) | "magnitude" (Betragsform R_q = 0, |Z_q| bleibt: U_q/√(|Z_q|² + Z_E²))
 Z_E           = ''' + z_e + '''
 Z_E_MAX       = 10.0               # Achsenende im Diagramm I_RES(Z_E)
 IG_CHOICE     = "max"              # Grundschwingung: "max" (konservativ) | "median" | Zahl in A
@@ -1314,6 +1318,11 @@ further test is checked against the model of the others (leave-one-out, `LOO_LIM
 tests shows how much the network changed between them, the comparison where the two sources agree (tested range) and
 where not. Orders of the zero sequence keep the fitted source – their source
 arises in the fault. `SOURCE` selects the result of the checks and of section 4; the other source is drawn dashed.
+**Source voltage** (`SOURCE_VOLTAGE`): the level of the sequence of the order, or the full line-to-earth voltage of the
+faulted phase (`"phase"`, all three sequences – the Thevenin source of a single-phase fault, as in the network model).
+Where the other sequences are not negligible the two differ; the level table shows both, and a hint names the orders.
+**Magnitude form** (`SOURCE_FORM = "magnitude"`): R_q = 0 with |Z_q| kept – I = U_q/√(|Z_q|² + Z_E²) for an ohmic
+Z_E, for R_q ≥ 0 at least the current of the complex form; with a line in series not necessarily.
 ''', '''
 ## 3 · Ersatzquellenverfahren (aktiver Zweipol je Harmonische)
 
@@ -1337,6 +1346,12 @@ Versuche zeigt, wie stark sich das Netz zwischen ihnen geändert hat, der Vergle
 (Messbereich) und wo nicht. Ordnungen des Nullsystems behalten die
 geschätzte Quelle – ihre Quelle entsteht im Fehler. `SOURCE` wählt das Ergebnis der Kontrollen und von Abschnitt 4;
 die andere Quelle ist gestrichelt eingezeichnet.
+**Quellenspannung** (`SOURCE_VOLTAGE`): der Pegel des Drehsystems der Ordnung oder die volle Leiter-Erde-Spannung des
+Fehlerleiters (`"phase"`, alle drei Drehsysteme – die Thevenin-Quelle eines einpoligen Fehlers, wie im Netzmodell).
+Wo die übrigen Drehsysteme nicht klein sind, unterscheiden sich beide; die Pegeltabelle zeigt beide, ein Hinweis nennt
+die Ordnungen.
+**Betragsform** (`SOURCE_FORM = "magnitude"`): R_q = 0 bei unverändertem |Z_q| – I = U_q/√(|Z_q|² + Z_E²) für ein
+ohmsches Z_E, bei R_q ≥ 0 mindestens der Strom der komplexen Form; mit einer Leitung in Reihe nicht unbedingt.
 ''')),
         code('''SERIES = MEASURED = MAIN = OTHER = MC = None   ''' + t("# fitted source, measured source, result (SOURCE), comparison; MC: Monte Carlo (checks)",
                                                          "# geschätzte Quelle, gemessene Quelle, Ergebnis (SOURCE), Vergleich; MC: Monte Carlo (Kontrollen)") + '''
@@ -1349,11 +1364,12 @@ if entries:
     TESTS = equivalent_source.load_series(entries)
     if len({complex(e["Z"]) for e in entries}) >= 2:
         SERIES = equivalent_source.fit_equivalent_source(TESTS, orders=ORDERS, normalization=NORMALIZATION,
-                                                         reference=LEVEL, method=METHOD)
-        MEASURED = equivalent_source.measured_source(SERIES, impedance=SOURCE_IMPEDANCE)
+                                                         reference=LEVEL, method=METHOD, voltage=SOURCE_VOLTAGE)
+        MEASURED = equivalent_source.measured_source(SERIES, impedance=SOURCE_IMPEDANCE, form=SOURCE_FORM)
     else:                              ''' + t("# one additional impedance: no fitted source, the measured source suffices",
                                          "# eine Zusatzimpedanz: keine geschätzte Quelle, die gemessene genügt") + '''
-        MEASURED = equivalent_source.measured_source(TESTS, impedance=SOURCE_IMPEDANCE, orders=ORDERS, reference=LEVEL)
+        MEASURED = equivalent_source.measured_source(TESTS, impedance=SOURCE_IMPEDANCE, orders=ORDERS, reference=LEVEL,
+                                                     voltage=SOURCE_VOLTAGE, form=SOURCE_FORM)
         print("''' + t("ℹ One additional impedance only: the fitted source needs two – result with the measured source.",
                        "ℹ Nur eine Zusatzimpedanz: die geschätzte Quelle braucht zwei – Ergebnis mit der gemessenen Quelle.") + '''")
     MAIN, OTHER = (MEASURED, SERIES) if SOURCE == "measured" or SERIES is None else (SERIES, MEASURED)

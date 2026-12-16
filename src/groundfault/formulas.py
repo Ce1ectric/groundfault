@@ -73,7 +73,7 @@ __all__ = [
     "earth_return_depth", "z0_overhead_line", "r0_overhead_line", "limit_distance", "source_from_two_measurements",
     "residual_current_from_sources", "fundamental_from_network_data", "zero_sequence_impedance", "MU0",
     "typical_factor", "TYPICAL_FACTORS", "standard_voltage_kV", "STANDARD_VOLTAGES_KV", "order_value",
-    "transfer_weights", "weighted_residual_current", "earth_potential_rise",
+    "transfer_weights", "weighted_residual_current", "earth_potential_rise", "magnitude_form", "SOURCE_FORMS",
 ]
 
 #: nominal system voltages of 1 kV to 35 kV in kV (IEC 60038, series I) usual for resonant-earthed networks; the
@@ -1387,3 +1387,42 @@ def residual_current_from_sources(I_G: float, Uq: Mapping[int, complex], Zq: Map
     for n in sorted(Uq):
         part[n] = float(abs(Uq[n] / (Zq[n] + Z_E)))
     return float(math.sqrt(I_G ** 2 + sum(v * v for v in part.values()))), part
+
+
+SOURCE_FORMS = ("complex", "magnitude")
+"""Forms of the source impedance in a forecast: ``"complex"`` (Z_q as determined) or ``"magnitude"``
+([`magnitude_form`][groundfault.formulas.magnitude_form])."""
+
+
+def magnitude_form(Z_q: complex) -> complex:
+    """Source impedance of the magnitude form: R_q = 0 with |Z_q| and the sign of X_q kept, j·sign(X_q)·|Z_q|.
+
+    The current at an ohmic fault resistance R_F then becomes
+
+        |I| = |U_q|/√(|Z_q|² + R_F²)
+
+    – a test transferred to another fault resistance without the angle of Z_q. For R_q ≥ 0 this current is at least
+    the one of the complex form |U_q|/|Z_q + R_F| (the term 2·R_q·R_F drops out of the denominator), thus on the safe
+    side. With a reactance in series (a line, a reactive Z_F) it is not necessarily: the sign of X_q then matters.
+
+    Parameters
+    ----------
+    Z_q : complex
+        Source impedance in Ω.
+
+    Returns
+    -------
+    complex
+        j·sign(X_q)·|Z_q| in Ω (X_q = 0: −j·|Z_q|).
+
+    Examples
+    --------
+    >>> magnitude_form(3 + 4j)
+    5j
+    >>> magnitude_form(3 - 4j)
+    -5j
+    >>> abs(magnitude_form(3 + 4j) + 12.0)               # √(5² + 12²), the complex form gives |15 + 4j| ≈ 15.5
+    13.0
+    """
+    Z_q = complex(Z_q)
+    return complex(0.0, math.copysign(abs(Z_q), Z_q.imag if Z_q.imag != 0 else -1.0))

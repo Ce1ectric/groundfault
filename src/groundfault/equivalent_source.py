@@ -69,7 +69,8 @@ __all__ = ["SourceMeasurement", "SourceFit", "SourceSeries", "load_measurement",
            "natural_sequence", "phase_factor", "fit_equation_error", "fit_output_error", "fit_rq0",
            "fit_equivalent_source", "measured_source", "compare_sources", "ires_at_impedance", "ires_over_time",
            "ires_over_line", "monte_carlo", "NetworkExpansion", "busbar_impedances", "network_expansion",
-           "expansion_curve", "expansion_limit", "SEQUENCES", "SEQUENCE_LEGACY", "THEVENIN_TOLERANCE"]
+           "expansion_curve", "expansion_limit", "SEQUENCES", "SEQUENCE_LEGACY", "SOURCE_VOLTAGES",
+           "THEVENIN_TOLERANCE"]
 
 SEQUENCES = ("pos", "neg", "zero")
 """Sequence codes: positive, negative and zero sequence."""
@@ -85,6 +86,11 @@ _METHODS = ("equation_error", "output_error")
 _LEVELS = ("mean", "pre_fault", "post_fault")
 #: source impedance of the measured source (``impedance`` of ``measured_source``)
 _IMPEDANCES = ("median", "smallest")
+
+SOURCE_VOLTAGES = ("sequence", "phase")
+"""Source voltage of the equivalent (``voltage``): ``"sequence"`` – the level of the sequence of the order at the
+faulted phase – or ``"phase"`` – the full line-to-earth voltage of the faulted phase, U_x = U_0 + p_pos·U_pos +
+p_neg·U_neg (the Thevenin source of a single-phase fault, as in the network model)."""
 
 THEVENIN_TOLERANCE = (0.10, 10.0)
 """Tolerance (relative magnitude, angle in degrees) of the Thevenin check −U_q/level ≈ 1∠0° of a fitted equivalent
@@ -161,6 +167,28 @@ i18n.register({
     "equivalent_source.level_missing": {
         "en": "level missing/too small (< {min_level:.1f} V) → without normalization",
         "de": "Pegel fehlt/zu klein (< {min_level:.1f} V) → ohne Normierung"},
+    "equivalent_source.phase_voltage_missing": {
+        "en": "full line-to-earth voltage of the faulted phase not available (faulted phase unknown, no complex "
+              "levels or the level of a sequence missing) → level of the sequence of the order",
+        "de": "volle Leiter-Erde-Spannung des Fehlerleiters nicht verfügbar (Fehlerleiter unbekannt, keine komplexen "
+              "Pegel oder Pegel eines Drehsystems fehlt) → Pegel des Drehsystems der Ordnung"},
+    "equivalent_source.phase_voltage_differs": {
+        "en": "The full line-to-earth voltage of the faulted phase differs from the level of the sequence ({orders}; "
+              "median of the tests) – voltage=\"phase\" takes all three sequences as the source.",
+        "de": "Die volle Leiter-Erde-Spannung des Fehlerleiters weicht vom Pegel des Drehsystems ab ({orders}; "
+              "Median der Versuche) – voltage=\"phase\" nimmt alle drei Drehsysteme als Quelle."},
+    "equivalent_source.voltage_of_series": {
+        "en": "measured_source: the series was fitted with voltage={have!r} – fit it with voltage={want!r} "
+              "(fit_equivalent_source) or pass the measurements.",
+        "de": "measured_source: die Reihe wurde mit voltage={have!r} geschätzt – mit voltage={want!r} schätzen "
+              "(fit_equivalent_source) oder die Messungen übergeben."},
+    "equivalent_source.magnitude_form": {
+        "en": "Magnitude form for the orders {orders}: R_q = 0 with |Z_q| kept – I(Z_E) = |U_q|/√(|Z_q|² + Z_E²) for "
+              "an ohmic Z_E, for R_q ≥ 0 at least the current of the complex form (on the safe side); with a "
+              "reactance in series (a line) not necessarily.",
+        "de": "Betragsform für die Ordnungen {orders}: R_q = 0 bei unverändertem |Z_q| – I(Z_E) = |U_q|/√(|Z_q|² + "
+              "Z_E²) für ein ohmsches Z_E, bei R_q ≥ 0 mindestens der Strom der komplexen Form (sichere Seite); mit "
+              "einer Reaktanz in Reihe (Leitung) nicht unbedingt."},
     "equivalent_source.estimators_disagree": {
         "en": "Estimators disagree on Z_q ({z_equation} Ω and {z_output} Ω) → U_q/Z_q individually uncertain; "
               "current at Z = {z_mid} Ω: {i_equation:.3g} and {i_output:.3g} A ({verdict})",
@@ -305,6 +333,8 @@ i18n.register({
         "de": "ires_over_time: {n} von {total} Zeitschritten fehlt die Spannung einer Ordnung des Modells – nicht "
               "verwendet (NaN)."},
 })
+i18n.register_labels(columns={"U_phase_pre_V": "U_Leiter_vor_V", "U_phase_post_V": "U_Leiter_nach_V",
+                              "phase_vs_sequence_pct": "Leiter_zu_Drehsystem_proz"})
 
 
 def natural_sequence(m: int) -> str:
@@ -505,6 +535,33 @@ class SourceMeasurement:
         if complex_ and self.U_complex:
             return complex(np.mean(values))
         return complex(np.mean(np.abs(values)))
+
+    def phase_level(self, m: int, reference: str = "mean", phase: Optional[str] = None) -> complex:
+        """Full line-to-earth voltage of order m of the faulted phase before/after the fault (L1-L2 reference):
+
+            U_x = U_0 + p_pos·U_pos + p_neg·U_neg
+
+        with the phase factors p_s of the faulted phase ([`phase_factor`][groundfault.equivalent_source.phase_factor])
+        – the Thevenin source of a single-phase fault.
+
+        Parameters
+        ----------
+        m : int
+            Harmonic order.
+        reference : {"mean", "pre_fault", "post_fault"}, optional
+            Level before the fault, after the fault or the mean of both (complex phasors).
+        phase : {"L1", "L2", "L3"}, optional
+            Faulted phase (default: ``faulted_phase``).
+
+        Returns
+        -------
+        complex
+            Phasor in V; NaN without complex levels, without a known phase or if the level of a sequence is missing.
+        """
+        phase = self.faulted_phase if phase is None else phase
+        if not self.U_complex or phase not in ("L1", "L2", "L3"):
+            return complex("nan")
+        return complex(sum(phase_factor(s, phase) * self.level(m, s, reference) for s in SEQUENCES))
 
 
 def _p(h: Mapping) -> complex:
@@ -892,23 +949,19 @@ def _measured_zq(I: np.ndarray, Z: np.ndarray, Uq: complex, impedance: str) -> c
     return complex(float(np.median(zk.real)), float(np.median(zk.imag)))
 
 
-def _rq_boundary(Zq: complex) -> complex:
-    """Boundary R_q = 0 of the measured source with |Z_q| kept – the current at Z = 0 stays the measured one, and for
-    an ohmic Z_E the current becomes |U_q|/√(|Z_q|² + Z_E²): j·sign(X_q)·|Z_q|."""
-    return complex(0.0, math.copysign(abs(Zq), Zq.imag if Zq.imag != 0 else -1.0))
-
-
-def _measured_impedance(I: np.ndarray, Z: np.ndarray, Uq: complex, impedance: str,
-                        rq_non_negative: bool) -> Tuple[complex, bool]:
-    """Z_q of the measured source and whether the boundary R_q = 0 was applied."""
+def _measured_impedance(I: np.ndarray, Z: np.ndarray, Uq: complex, impedance: str, rq_non_negative: bool,
+                        form: str = "complex") -> Tuple[complex, bool]:
+    """Z_q of the measured source and whether R_q = 0 with |Z_q| kept was applied – the magnitude form
+    ([`groundfault.formulas.magnitude_form`][groundfault.formulas.magnitude_form]), chosen or as the boundary for
+    R_q < 0: the current at Z = 0 stays the measured one, for an ohmic Z_E it becomes |U_q|/√(|Z_q|² + Z_E²)."""
     Zq = _measured_zq(I, Z, Uq, impedance)
-    if rq_non_negative and Zq.real < 0:
-        return _rq_boundary(Zq), True
+    if form == "magnitude" or (rq_non_negative and Zq.real < 0):
+        return fml.magnitude_form(Zq), True
     return Zq, False
 
 
 def _sensitivity_measured(I: np.ndarray, Z: np.ndarray, Uq: complex, Zq: complex, impedance: str,
-                          rq_non_negative: bool) -> float:
+                          rq_non_negative: bool, form: str = "complex") -> float:
     """As ``_sensitivity`` for the measured source: largest relative change of Z_q if a single current is falsified
     by ±1 % in magnitude or ±0.5° in angle."""
     best = 0.0
@@ -916,7 +969,7 @@ def _sensitivity_measured(I: np.ndarray, Z: np.ndarray, Uq: complex, Zq: complex
         for f in (1.01, 0.99, np.exp(1j * np.deg2rad(0.5)), np.exp(-1j * np.deg2rad(0.5))):
             I2 = np.array(I, complex)
             I2[k] *= f
-            Zq2, _ = _measured_impedance(I2, Z, Uq, impedance, rq_non_negative)
+            Zq2, _ = _measured_impedance(I2, Z, Uq, impedance, rq_non_negative, form)
             best = max(best, abs(Zq2 - Zq) / max(abs(Zq), 1e-9))
     return float(best)
 
@@ -1035,8 +1088,9 @@ class SourceSeries:
         Measured fundamental component per measurement in A.
     settings : dict
         Settings of the fit (``normalization``, ``reference``, ``sequence``, ``method``, ``rq_non_negative``,
-        ``min_current_A``, ``thevenin_tolerance``) and ``source``: ``"fitted"`` (source voltage estimated from the
-        currents) or ``"measured"`` (measured source, then also ``impedance``).
+        ``min_current_A``, ``min_level_V``, ``thevenin_tolerance``, ``voltage``, ``normalize_zero``,
+        ``polarity_brute_force``) and ``source``: ``"fitted"`` (source voltage estimated from the currents) or
+        ``"measured"`` (measured source, then also ``impedance`` and ``form``).
     hints : list of str
         Hints for the whole series (hints per order: ``SourceFit.hints``).
     """
@@ -1183,25 +1237,39 @@ class SourceSeries:
         return pd.DataFrame(z)
 
     def level_table(self, reference: str = "mean") -> pd.DataFrame:
-        """Source level before and after every fault and its drift within the measurement.
+        """Source level before and after every fault, its drift within the measurement and the full line-to-earth
+        voltage of the faulted phase against the level of the sequence.
 
         Parameters
         ----------
         reference : str, optional
-            Not used (both levels are always listed); kept for compatibility.
+            Not used (both levels are always listed; the comparison of the voltages uses the level of the series);
+            kept for compatibility.
 
         Returns
         -------
         pandas.DataFrame
-            ``order``, ``sequence``, ``measurement``, ``U_pre_V``, ``U_post_V`` and ``drift_in_measurement_pct``.
+            ``order``, ``sequence``, ``measurement``, ``U_pre_V``, ``U_post_V`` (level of the sequence),
+            ``drift_in_measurement_pct``, ``U_phase_pre_V``, ``U_phase_post_V`` (full line-to-earth voltage of the
+            faulted phase, [`SourceMeasurement.phase_level`][groundfault.equivalent_source.SourceMeasurement.phase_level];
+            NaN without complex levels or a known phase) and ``phase_vs_sequence_pct`` (|U_phase|/|U_sequence| − 1 at
+            the level of the series – where it is not small, ``voltage="phase"`` changes the result).
         """
+        level = self.settings.get("reference", "mean")
+        level = level if level in _LEVELS else "mean"
+        faulted = _faulted_phases(self.measurements,
+                                  sorted({mm.faulted_phase for mm in self.measurements if mm.faulted_phase}))
         z = []
         for m, F in sorted(self.fits.items()):
-            for mm in self.measurements:
+            for mm, x in zip(self.measurements, faulted):
                 pre = abs(mm.level(m, F.sequence, "pre_fault", False))
                 post = abs(mm.level(m, F.sequence, "post_fault", False))
+                us, ux = abs(mm.level(m, F.sequence, level)), abs(mm.phase_level(m, level, x))
                 z.append(dict(order=m, sequence=F.sequence, measurement=mm.name, U_pre_V=pre, U_post_V=post,
-                              drift_in_measurement_pct=100 * (post / pre - 1) if pre > 0 else np.nan))
+                              drift_in_measurement_pct=100 * (post / pre - 1) if pre > 0 else np.nan,
+                              U_phase_pre_V=abs(mm.phase_level(m, "pre_fault", x)),
+                              U_phase_post_V=abs(mm.phase_level(m, "post_fault", x)),
+                              phase_vs_sequence_pct=100 * (ux / us - 1) if us > 0 else np.nan))
         return pd.DataFrame(z)
 
     def single_test_table(self) -> pd.DataFrame:
@@ -1411,33 +1479,62 @@ def _phase_hints(measurements: Sequence[SourceMeasurement], normalization: Optio
     return phase
 
 
+def _faulted_phases(measurements: Sequence[SourceMeasurement], phase: Sequence[str]) -> List[str]:
+    """Faulted phase of every measurement; an unknown one as the others if the series names exactly one."""
+    return [mm.faulted_phase or (phase[0] if len(phase) == 1 else "") for mm in measurements]
+
+
 def _normalize_order(measurements: Sequence[SourceMeasurement], m: int, sq: str, sign: Sequence[int],
                      normalization: Optional[str], reference: str, min_level_V: float, normalize_zero: bool,
-                     phase: Sequence[str]) -> Tuple[np.ndarray, np.ndarray, Optional[str], Optional[str], np.ndarray]:
-    """Currents of order m and their normalization: (I_k, levels used, normalization applied, message key of a
-    deviation from ``normalization`` or None, normalized currents)."""
+                     phase: Sequence[str], voltage: str = "sequence"
+                     ) -> Tuple[np.ndarray, np.ndarray, Optional[str], List[str], np.ndarray]:
+    """Currents of order m and their normalization: (I_k, levels used, normalization applied, message keys of the
+    deviations from ``normalization`` and ``voltage``, normalized currents)."""
     Ik = np.array([mm.I[m] * s for mm, s in zip(measurements, sign)], complex)
     complex_ok = normalization == "complex" and all(mm.U_complex for mm in measurements)
+    faulted = _faulted_phases(measurements, phase)
     U_ref = np.array([mm.level(m, sq, reference, complex_=complex_ok) for mm in measurements], complex)
-    # normalization actually applied to this order; ``note`` = message key explaining a deviation
-    norm, note = normalization, None
+    # normalization actually applied to this order; ``notes`` = message keys explaining a deviation
+    norm, notes, full = normalization, [], False
     if sq == "zero" and normalization and not normalize_zero:
-        norm, note = None, "equivalent_source.zero_sequence_not_normalized"
+        norm, notes = None, ["equivalent_source.zero_sequence_not_normalized"]
     elif normalization == "complex" and not complex_ok:
-        norm, note = "magnitude", "equivalent_source.magnitude_only"
+        norm, notes = "magnitude", ["equivalent_source.magnitude_only"]
+    if norm and voltage == "phase":                         # full line-to-earth voltage of the faulted phase
+        U_x = np.array([mm.phase_level(m, reference, x) for mm, x in zip(measurements, faulted)], complex)
+        if np.all(np.isfinite(U_x)):
+            U_ref, full = (U_x if norm == "complex" else np.abs(U_x).astype(complex)), True
+        else:
+            notes.append("equivalent_source.phase_voltage_missing")
     if norm and (not np.all(np.isfinite(U_ref)) or np.any(np.abs(U_ref) < min_level_V)):
-        # missing levels supersede the magnitude-only fallback: no normalization at all
-        norm, note = None, "equivalent_source.level_missing"
+        # missing levels supersede the other notes: no normalization at all
+        norm, notes = None, ["equivalent_source.level_missing"]
     if norm == "complex":
-        # level of the natural sequence at the faulted phase (L2/L3: ±120°); unknown phase → as the others
-        faulted = [mm.faulted_phase or (phase[0] if len(phase) == 1 else "") for mm in measurements]
-        U_ref = U_ref * np.array([phase_factor(sq, x) for x in faulted])
+        if not full:            # level of the sequence at the faulted phase (L2/L3: ±120°); unknown phase → as L1
+            U_ref = U_ref * np.array([phase_factor(sq, x) for x in faulted])
         I_fit = Ik * (np.median(np.abs(U_ref)) / U_ref)
     elif norm == "magnitude":
         I_fit = Ik * (np.median(np.abs(U_ref)) / np.abs(U_ref))
     else:
         I_fit = Ik.copy()
-    return Ik, U_ref, norm, note, I_fit
+    return Ik, U_ref, norm, notes, I_fit
+
+
+def _phase_voltage_hint(measurements: Sequence[SourceMeasurement], sequences: Mapping[int, str], reference: str,
+                        phase: Sequence[str], tolerance: float) -> Optional[str]:
+    """Hint on the orders whose full line-to-earth voltage of the faulted phase differs from the level of their
+    sequence by more than ``tolerance`` (relative, median of the tests); None if none does or it cannot be formed."""
+    faulted = _faulted_phases(measurements, phase)
+    parts = []
+    for m, sq in sorted(sequences.items()):
+        ux = np.array([abs(mm.phase_level(m, reference, x)) for mm, x in zip(measurements, faulted)])
+        us = np.array([abs(mm.level(m, sq, reference)) for mm in measurements])
+        ok = np.isfinite(ux) & np.isfinite(us) & (us > 0)
+        if ok.any():
+            r = float(np.median(ux[ok] / us[ok]))
+            if abs(r - 1) > tolerance:
+                parts.append("m = %d: %+.0f %%" % (m, 100 * (r - 1)))
+    return tr("equivalent_source.phase_voltage_differs", orders=", ".join(parts)) if parts else None
 
 
 def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Union[str, Sequence[int]] = "auto",
@@ -1445,7 +1542,8 @@ def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Uni
                           sequence: Union[str, Mapping[int, str]] = "natural", method: str = "equation_error",
                           rq_non_negative: bool = True, min_current_A: float = 0.5, min_level_V: float = 1.0,
                           polarity_brute_force: bool = False, normalize_zero: bool = False,
-                          thevenin_tolerance: Tuple[float, float] = THEVENIN_TOLERANCE) -> SourceSeries:
+                          thevenin_tolerance: Tuple[float, float] = THEVENIN_TOLERANCE,
+                          voltage: str = "sequence") -> SourceSeries:
     """Two-terminal (Thevenin) equivalent per harmonic order from a measurement series.
 
     Both estimators (equation error and output error) are always computed and stored in
@@ -1493,6 +1591,15 @@ def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Uni
         says that the fitted source voltage deviates from the measured one
         ([`THEVENIN_TOLERANCE`][groundfault.equivalent_source.THEVENIN_TOLERANCE]); beyond 0.5…2 or ±45° the hint
         asks to check normalization, polarity or the series.
+    voltage : {"sequence", "phase"}, optional
+        Source level of the normalization ([`SOURCE_VOLTAGES`][groundfault.equivalent_source.SOURCE_VOLTAGES]):
+        ``"sequence"`` – the level of the sequence of the order at the faulted phase (default) – or ``"phase"`` – the
+        full line-to-earth voltage of the faulted phase, U_x = U_0 + p_pos·U_pos + p_neg·U_neg
+        ([`SourceMeasurement.phase_level`][groundfault.equivalent_source.SourceMeasurement.phase_level]): the
+        Thevenin source of a single-phase fault, which also contains the other sequences. Without a known faulted
+        phase or without complex levels an order keeps the level of its sequence, with a hint. With ``"sequence"`` a
+        hint names the orders whose full voltage differs from it by more than the magnitude tolerance of
+        ``thevenin_tolerance`` (the level table shows both).
 
     Returns
     -------
@@ -1504,7 +1611,7 @@ def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Uni
     ------
     ValueError
         For fewer than two measurements, equal additional impedances or an unknown ``normalization``,
-        ``reference``, ``sequence`` or ``method`` – also for a former German value of the predecessor tool
+        ``reference``, ``sequence``, ``method`` or ``voltage`` – also for a former German value of the predecessor tool
         (``"komplex"``, ``"mittel"``, ``"natuerlich"``, ``"gleichungsfehler"`` …), whose current name the message
         gives.
     """
@@ -1513,6 +1620,7 @@ def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Uni
         check_option("orders", orders, ("auto",))
     check_option("reference", reference, _LEVELS)
     check_option("method", method, _METHODS)
+    check_option("voltage", voltage, SOURCE_VOLTAGES)
     if isinstance(sequence, Mapping):
         for m, sq in sequence.items():
             check_option("sequence", sq, SEQUENCES)
@@ -1541,9 +1649,9 @@ def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Uni
         fits = {}
         for m in ords:
             sq = seq_for(m)
-            Ik, U_ref, norm, note, I_fit = _normalize_order(measurements, m, sq, sign, normalization, reference,
-                                                            min_level_V, normalize_zero, phase)
-            hint = [tr(note, min_level=min_level_V)] if note else []
+            Ik, U_ref, norm, notes, I_fit = _normalize_order(measurements, m, sq, sign, normalization, reference,
+                                                             min_level_V, normalize_zero, phase, voltage)
+            hint = [tr(n, min_level=min_level_V) for n in notes]
             comparison = {}
             for meth in _METHODS:
                 Uq_, Zq_ = _fit(I_fit, Z, meth)
@@ -1610,22 +1718,30 @@ def fit_equivalent_source(measurements: Sequence[SourceMeasurement], orders: Uni
                 hints.append(tr("equivalent_source.polarity_fallback", names=", ".join(rotated)))
     if len(measurements) < 3:
         hints.append(tr("equivalent_source.exactly_determined", n=len(measurements)))
+    if voltage == "sequence":
+        h = _phase_voltage_hint(measurements, {m: F.sequence for m, F in fits.items() if F.normalization != "none"},
+                                reference, phase, tol_mag)
+        if h:
+            hints.append(h)
     return SourceSeries(list(measurements), fits, IG,
                         dict(normalization=normalization, reference=reference, sequence=sequence, method=method,
                              rq_non_negative=rq_non_negative, min_current_A=min_current_A, min_level_V=min_level_V,
-                             thevenin_tolerance=(tol_mag, tol_deg), source="fitted"), hints)
+                             thevenin_tolerance=(tol_mag, tol_deg), voltage=voltage, normalize_zero=normalize_zero,
+                             polarity_brute_force=polarity_brute_force, source="fitted"), hints)
 
 
 def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], impedance: str = "median",
                     orders: Union[str, Sequence[int]] = "auto", rq_non_negative: Optional[bool] = None,
-                    reference: str = "mean", min_current_A: float = 0.5, min_level_V: float = 1.0) -> SourceSeries:
+                    reference: str = "mean", min_current_A: float = 0.5, min_level_V: float = 1.0,
+                    voltage: Optional[str] = None, form: str = "complex") -> SourceSeries:
     """Equivalent sources with the **measured** source voltage instead of the one estimated from the currents.
 
     Physically the source voltage of the two-terminal equivalent is the pre-fault voltage of the faulted phase
     (Thevenin) – the voltage a power-quality measurement records in undisturbed operation. Here it is taken as
-    measured: in the frame of the complex-normalized currents of ``series`` U_q = −Ũ (Ũ = level of the natural
-    sequence at the faulted phase, median of the series; the minus sign is the current orientation of the angle
-    method), and every test gives the source impedance
+    measured: in the frame of the complex-normalized currents of ``series`` U_q = −Ũ (Ũ = the level of the
+    normalization, median of the series: the level of the sequence of the order at the faulted phase, or with
+    ``voltage="phase"`` the full line-to-earth voltage of the faulted phase; the minus sign is the current
+    orientation of the angle method), and every test gives the source impedance
 
         Z_q,k = U_q/I_k − Z_k
 
@@ -1667,6 +1783,19 @@ def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], im
     min_current_A, min_level_V : float, optional
         Current threshold of ``orders="auto"`` and smallest usable level (measurements only, see
         [`fit_equivalent_source`][groundfault.equivalent_source.fit_equivalent_source]).
+    voltage : {"sequence", "phase"}, optional
+        Source voltage ([`SOURCE_VOLTAGES`][groundfault.equivalent_source.SOURCE_VOLTAGES]): the level of the sequence
+        of the order or the full line-to-earth voltage of the faulted phase – where the other sequences are not
+        negligible the two differ (the level table of the series shows both). Measurements: default
+        ``"sequence"``; a series keeps the voltage of its fit (another one raises a ValueError – fit the series with
+        it).
+    form : {"complex", "magnitude"}, optional
+        ``"magnitude"``: R_q = 0 with |Z_q| kept for every order of the measured source
+        ([`groundfault.formulas.magnitude_form`][groundfault.formulas.magnitude_form]) – a test transferred to another
+        earthing impedance without the angle of Z_q: |U_q|/√(|Z_q|² + Z_E²) for an ohmic Z_E, for R_q ≥ 0 at least
+        the current of the complex form. With a reactance in series (a fault behind a line,
+        [`ires_over_line`][groundfault.equivalent_source.ires_over_line]) it is not necessarily on the safe side –
+        compare both forms there. Default ``"complex"`` (Z_q as measured).
 
     Returns
     -------
@@ -1681,7 +1810,8 @@ def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], im
     Raises
     ------
     ValueError
-        For an unknown ``impedance``, ``orders`` or ``reference``, or without a measurement.
+        For an unknown ``impedance``, ``orders``, ``reference``, ``voltage`` or ``form``, another ``voltage`` than the
+        one of the series, or without a measurement.
 
     Examples
     --------
@@ -1690,6 +1820,9 @@ def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], im
     >>> compare_sources(measured, fitted, [0.0, 5.0, 10.0])               # doctest: +SKIP
     """
     check_option("impedance", impedance, _IMPEDANCES)
+    check_option("form", form, fml.SOURCE_FORMS)
+    if voltage is not None:
+        check_option("voltage", voltage, SOURCE_VOLTAGES)
     if isinstance(orders, str):
         check_option("orders", orders, ("auto",))
     if not isinstance(series, SourceSeries):                          # measurements: fit first, or one test only
@@ -1698,10 +1831,16 @@ def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], im
         if not measurements:
             raise ValueError(tr("equivalent_source.no_measurement"))
         rq = True if rq_non_negative is None else bool(rq_non_negative)
+        voltage = voltage or "sequence"
         if len(set(np.round([complex(mm.Z) for mm in measurements], 9))) < 2:
-            return _measured_only(measurements, impedance, orders, rq, reference, min_current_A, min_level_V)
+            return _measured_only(measurements, impedance, orders, rq, reference, min_current_A, min_level_V, voltage,
+                                  form)
         series = fit_equivalent_source(measurements, orders=orders, normalization="complex", reference=reference,
-                                       rq_non_negative=rq, min_current_A=min_current_A, min_level_V=min_level_V)
+                                       rq_non_negative=rq, min_current_A=min_current_A, min_level_V=min_level_V,
+                                       voltage=voltage)
+    have = series.settings.get("voltage", "sequence")
+    if voltage is not None and voltage != have:
+        raise ValueError(tr("equivalent_source.voltage_of_series", have=have, want=voltage))
     rq = bool(series.settings.get("rq_non_negative", True)) if rq_non_negative is None else bool(rq_non_negative)
     selected = None if isinstance(orders, str) else {int(o) for o in orders}
     tol_mag, tol_deg = series.settings.get("thevenin_tolerance", THEVENIN_TOLERANCE)
@@ -1720,10 +1859,8 @@ def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], im
             fits[m] = replace(F, hints=list(F.hints) + [tr(note)])            # the fitted equivalent stays
             continue
         Uq = complex(-F.level_reference)
-        Zq, fixed = _measured_impedance(F.I_fit, F.Z, Uq, impedance, rq)
-        hint = []
-        if fixed:
-            hint.append(tr("equivalent_source.measured_rq_negative", z=_fmt_z(_measured_zq(F.I_fit, F.Z, Uq, impedance))))
+        Zq, fixed = _measured_impedance(F.I_fit, F.Z, Uq, impedance, rq, form)
+        hint = _rq_hint(F.I_fit, F.Z, Uq, impedance, rq)
         th = F.thevenin                                                         # of the fitted source
         if np.isfinite(th) and (abs(abs(th) - 1) > tol_mag or abs(np.angle(th, deg=True)) > tol_deg):
             r_in, r_out = (abs(F.Uq / (F.Zq + z)) / abs(Uq / (Zq + z)) for z in (z_hi, z_out))
@@ -1732,22 +1869,41 @@ def measured_source(series: Union[SourceSeries, Sequence[SourceMeasurement]], im
         resid = _relres(F.I_fit, Uq, Zq, F.Z)
         comparison = dict(F.comparison)
         comparison["measured"] = (Uq, Zq, resid)
+        sens = _sensitivity_measured(F.I_fit, F.Z, Uq, Zq, impedance, fixed, form)
         fits[m] = SourceFit(order=m, f_Hz=F.f_Hz, sequence=F.sequence, Uq=Uq, Zq=Zq, method="measured", Z=F.Z,
                             I_raw=F.I_raw, I_fit=F.I_fit, U_ref=F.U_ref, normalization=F.normalization,
                             resid_rel=resid, condition_number=float("nan"), Rq_fixed=fixed, comparison=comparison,
-                            hints=hint, sensitivity=_sensitivity_measured(F.I_fit, F.Z, Uq, Zq, impedance, fixed))
+                            hints=hint, sensitivity=sens)
         used.append(m)
     # the hints of the series stay, except the one on the exactly determined fit: one test calibrates the measured
     # source, a second one checks it
     hints = [h for h in series.hints if h != tr("equivalent_source.exactly_determined", n=len(series.measurements))]
-    hints.append(tr("equivalent_source.measured_summary", orders=used, how=tr("equivalent_source.measured_how_" + impedance))
-                 if used else tr("equivalent_source.measured_none"))
-    settings = dict(series.settings, source="measured", impedance=impedance, rq_non_negative=rq)
+    hints.extend(_measured_summary(used, impedance, form))
+    settings = dict(series.settings, source="measured", impedance=impedance, rq_non_negative=rq, voltage=have,
+                    form=form)
     return SourceSeries(list(series.measurements), fits, series.IG_measured, settings, hints)
 
 
+def _rq_hint(I: np.ndarray, Z: np.ndarray, Uq: complex, impedance: str, rq: bool) -> List[str]:
+    """Hint on a measured source impedance with R_q < 0 (only with ``rq_non_negative``)."""
+    Zq = _measured_zq(I, Z, Uq, impedance)
+    return [tr("equivalent_source.measured_rq_negative", z=_fmt_z(Zq))] if rq and Zq.real < 0 else []
+
+
+def _measured_summary(used: Sequence[int], impedance: str, form: str) -> List[str]:
+    """Hints on the orders with the measured source and on the magnitude form."""
+    if not used:
+        return [tr("equivalent_source.measured_none")]
+    out = [tr("equivalent_source.measured_summary", orders=list(used),
+              how=tr("equivalent_source.measured_how_" + impedance))]
+    if form == "magnitude":
+        out.append(tr("equivalent_source.magnitude_form", orders=list(used)))
+    return out
+
+
 def _measured_only(measurements: Sequence[SourceMeasurement], impedance: str, orders: Union[str, Sequence[int]],
-                   rq: bool, reference: str, min_current_A: float, min_level_V: float) -> SourceSeries:
+                   rq: bool, reference: str, min_current_A: float, min_level_V: float, voltage: str = "sequence",
+                   form: str = "complex") -> SourceSeries:
     """Measured source without a fitted series (one additional impedance): every order of the positive or negative
     sequence with a complex level gets U_q = −level and Z_q from the tests; the others stay in the remainder."""
     hints: List[str] = []
@@ -1758,29 +1914,33 @@ def _measured_only(measurements: Sequence[SourceMeasurement], impedance: str, or
     fits, used, rest = {}, [], []
     for m in ords:
         sq = natural_sequence(m)
-        Ik, U_ref, norm, _, I_fit = _normalize_order(measurements, m, sq, [1] * len(measurements), "complex",
-                                                     reference, min_level_V, False, phase)
+        Ik, U_ref, norm, notes, I_fit = _normalize_order(measurements, m, sq, [1] * len(measurements), "complex",
+                                                         reference, min_level_V, False, phase, voltage)
         if sq == "zero" or norm != "complex":
             rest.append(m)
             continue
         Uq = complex(-float(np.median(np.abs(U_ref))))
-        Zq, fixed = _measured_impedance(I_fit, Z, Uq, impedance, rq)
-        hint = ([tr("equivalent_source.measured_rq_negative", z=_fmt_z(_measured_zq(I_fit, Z, Uq, impedance)))]
-                if fixed else [])
+        Zq, fixed = _measured_impedance(I_fit, Z, Uq, impedance, rq, form)
+        hint = [tr(n, min_level=min_level_V) for n in notes] + _rq_hint(I_fit, Z, Uq, impedance, rq)
         resid = _relres(I_fit, Uq, Zq, Z)
         fits[m] = SourceFit(order=m, f_Hz=m * f1, sequence=sq, Uq=Uq, Zq=Zq, method="measured", Z=Z, I_raw=Ik,
                             I_fit=I_fit, U_ref=U_ref, normalization="complex", resid_rel=resid,
                             condition_number=float("nan"), Rq_fixed=fixed, comparison={"measured": (Uq, Zq, resid)},
-                            hints=hint, sensitivity=_sensitivity_measured(I_fit, Z, Uq, Zq, impedance, fixed))
+                            hints=hint, sensitivity=_sensitivity_measured(I_fit, Z, Uq, Zq, impedance, fixed, form))
         used.append(m)
     if rest:
         hints.append(tr("equivalent_source.measured_in_rest", orders=rest))
-    hints.append(tr("equivalent_source.measured_summary", orders=used, how=tr("equivalent_source.measured_how_" + impedance))
-                 if used else tr("equivalent_source.measured_none"))
+    if voltage == "sequence":
+        h = _phase_voltage_hint(measurements, {m: natural_sequence(m) for m in used}, reference, phase,
+                                THEVENIN_TOLERANCE[0])
+        if h:
+            hints.append(h)
+    hints.extend(_measured_summary(used, impedance, form))
     IG = np.array([abs(mm.I.get(1, np.nan)) for mm in measurements])
     settings = dict(normalization="complex", reference=reference, sequence="natural", method="measured",
                     rq_non_negative=rq, min_current_A=min_current_A, min_level_V=min_level_V,
-                    thevenin_tolerance=THEVENIN_TOLERANCE, source="measured", impedance=impedance)
+                    thevenin_tolerance=THEVENIN_TOLERANCE, voltage=voltage, normalize_zero=False,
+                    polarity_brute_force=False, source="measured", impedance=impedance, form=form)
     return SourceSeries(list(measurements), fits, IG, settings, hints)
 
 

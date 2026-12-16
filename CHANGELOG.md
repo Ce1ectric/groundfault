@@ -70,6 +70,18 @@ not change.
 - `forecast.impedance_at_order(R1, X1, m, resistance=…)` – the impedance at the orders from R and X at the
   fundamental as the short-circuit calculation delivers them (c = 1.1), with the rule for the resistance chosen by the
   user (`"constant"` or `"proportional"`, no default).
+- **Full line-to-earth voltage as the source** (`fit_equivalent_source(…, voltage="phase")`,
+  `measured_source(…, voltage="phase")`, `SOURCE_VOLTAGE` in the campaign notebook): the source of the equivalent is
+  the full line-to-earth voltage of the faulted phase U_x = U_0 + p_pos·U_pos + p_neg·U_neg
+  (`SourceMeasurement.phase_level`) – the Thevenin source of a single-phase fault, as in the network model – instead of
+  the level of the sequence of the order alone. With the default `voltage="sequence"` a hint names the orders whose
+  full voltage differs from it by more than the magnitude tolerance of the Thevenin check, and `level_table` shows both
+  voltages (`U_phase_pre_V`, `U_phase_post_V`, `phase_vs_sequence_pct`).
+- **Magnitude form as a free choice** (`measured_source(…, form="magnitude")`, `NetworkModel.forecast`,
+  `source_terms`, `cross_check`, `verify` and `fault_check` with `form=…`, `SOURCE_FORM` in the campaign notebook):
+  R_q = 0 with |Z_q| kept (`formulas.magnitude_form`) – a test transferred to another fault resistance without the
+  angle of Z_q, U_q/√(|Z_q|² + R_F²); for R_q ≥ 0 at least the current of the complex form, with a line in series not
+  necessarily. So far it was only the fallback for R_q < 0.
 - **Sections of one recording** (`mv_network_series(…, sections_s=…)`): every undisturbed range is cut into
   sections of about that length, each evaluated on its own, and the reliable ones are pooled – for a long recording
   in which the HV side drives only at times. The table has the new columns `entry` and `section`.

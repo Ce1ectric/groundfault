@@ -124,6 +124,11 @@ i18n.register({
         "de": "Ordnung {order}: Die im Fehler entstehende Quelle lässt sich mit weniger als zwei Versuchen "
               "verschiedener Zusatzimpedanz nicht abtrennen – der in {name} gemessene Strom ({current:.2f} A bei "
               "{z:g} Ω) gilt für jede Fehlerimpedanz"},
+    "forecast.magnitude_form": {
+        "en": "Magnitude form for {orders}: R_q = 0 with |Z_q| kept – for an ohmic Z_F and R_q ≥ 0 at least the current "
+              "of the complex form (on the safe side), with a line or a reactive Z_F not necessarily",
+        "de": "Betragsform für {orders}: R_q = 0 bei unverändertem |Z_q| – für ein ohmsches Z_F und R_q ≥ 0 mindestens "
+              "der Strom der komplexen Form (sichere Seite), mit einer Leitung oder einem reaktiven Z_F nicht unbedingt"},
     "forecast.constant_smaller_zf": {
         "en": "order {order}: the current was measured with {z:g} Ω in the fault loop – for the smaller {zf:g} Ω it is "
               "underestimated",
