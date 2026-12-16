@@ -94,6 +94,11 @@ window-to-window noise of its active and reactive component ([`estimate_noise`][
 – the estimate fluctuates with the load unbalance much more than a measured fault current."""
 
 i18n.register({
+    "transformer.empty_start": {
+        "en": "{name}: the first {t} s are empty (all channels near zero – e.g. the recorder before its inputs deliver "
+              "a signal) and are left out of the undisturbed ranges.",
+        "de": "{name}: Die ersten {t} s sind leer (alle Kanäle nahe null – z. B. der Schreiber, bevor seine Eingänge "
+              "ein Signal liefern) und bleiben aus den ungestörten Bereichen heraus."},
     "transformer.kvl_reversed": {
         "en": "Transformer currents reversed (generator reference arrow system): the transformer impedance from the "
               "measured currents was capacitive.",
@@ -942,6 +947,27 @@ def _roles_of(rec, roles):
     return detect_roles(rec.channel_names, rec.units)
 
 
+def _node_channels(ro) -> Optional[List[int]]:
+    """Channels of the transformer node – MV and HV line-to-earth voltages and transformer currents – whose empty
+    start matters (None: all channels)."""
+    idx = [i for group in (ro.line_to_earth, ro.line_to_earth_hv, ro.line_currents_completed) for i in (group or [])
+           if i is not None]
+    return idx or None
+
+
+def _signal_ranges(rec, iv, ro, T_win: float) -> Tuple[List[Tuple[float, float]], Optional[str]]:
+    """The undisturbed ranges of a recording (None: the whole recording) without its empty start
+    ([`Recording.empty_start`][groundfault.comtrade.Recording.empty_start]) – a range that reaches into it begins
+    after it, one with less than a window left is dropped – and the hint on it (None if no range changed)."""
+    ranges = [(float(a), float(b)) for a, b in (iv or [(0.0, rec.duration_s)])]
+    t_e = rec.empty_start(_node_channels(ro)) if hasattr(rec, "empty_start") else 0.0
+    out = [(max(a, t_e), b) for a, b in ranges if a >= t_e or b - t_e >= T_win]
+    if out == ranges:
+        return ranges, None
+    return out, tr("transformer.empty_start", name=os.path.basename(rec.cfg_path),
+                   t=i18n.format_number(t_e, 2, "decimals"))
+
+
 def _recording_hints(rec, settings) -> List[str]:
     """Hints on a recording of the transformer node: units converted when it was opened, and settings that a phasor
     file cannot follow (its windows are fixed)."""
@@ -1038,7 +1064,9 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
         Orders (computed by the window analysis of ``settings``).
     intervals : list, optional
         Undisturbed time ranges in s, ``[(t0, t1), …]`` for one recording or one such list per recording; None = the
-        whole recording. For a recording of an earth fault: the pre-fault and post-fault ranges.
+        whole recording. For a recording of an earth fault: the pre-fault and post-fault ranges. An empty start of a
+        recording ([`empty_start`][groundfault.comtrade.Recording.empty_start] of the voltages and the transformer
+        currents) is left out of the ranges, and the hints say so.
     settings : Settings, optional
         Window analysis (window length, frequency estimation); default ``Settings()``.
     roles : RoleAssignment or sequence, optional
@@ -1135,7 +1163,9 @@ def mv_network_impedance(recordings, orders: Sequence[int] = (5, 7), intervals=N
         rec_hints += _recording_hints(rec, settings)
         if ro.line_currents_completed is None or ro.line_to_earth is None or ro.line_to_earth_hv is None:
             raise ValueError(tr("transformer.iv_roles", name=os.path.basename(rec.cfg_path)))
-        for t0, t1 in (iv or [(0.0, rec.duration_s)]):
+        ranges, hint = _signal_ranges(rec, iv, ro, e.T_win)
+        rec_hints += [hint] if hint else []
+        for t0, t1 in ranges:
             chunks = {"U": [], "I": [], "H": []}
             for b in _analyses(rec, ro, t0, t1, e, orders):          # long ranges piece by piece: little RAM
                 mv = sequence_windows(b, ro, orders, "mv")
@@ -1399,7 +1429,9 @@ def _windows_of(recordings, orders, intervals, settings, roles):
         rec_hints += _recording_hints(rec, settings)
         if ro.line_currents_completed is None or ro.line_to_earth is None or ro.line_to_earth_hv is None:
             raise ValueError(tr("transformer.iv_roles", name=os.path.basename(rec.cfg_path)))
-        for t0, t1 in (iv or [(0.0, rec.duration_s)]):
+        ranges, hint = _signal_ranges(rec, iv, ro, e.T_win)
+        rec_hints += [hint] if hint else []
+        for t0, t1 in ranges:
             parts = {"U": [], "I": [], "H": []}
             for b in _analyses(rec, ro, t0, t1, e, orders):
                 mv = sequence_windows(b, ro, orders, "mv")

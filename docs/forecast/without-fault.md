@@ -315,11 +315,14 @@ network shows how far they carry.
 * **Parallel transformers.** The estimate is the MV network seen through the measured transformer; with a parallel
   transformer on the busbar its share of the current enters.
 * **Empty start of a recording.** A recorder may write samples before its inputs deliver a signal (seen: the first
-  0.3 s at almost zero). Inside an undisturbed range the jump to the signal level acts as a large variation and
-  distorts V3 – in one recording the HV share of an order rose from 0.04 to 0.84. Let the ranges (`intervals`,
-  notebook `INTERVALS`) begin after it; the signal explorer shows it.
-* **Channel names.** MV busbar voltages named by a suffix "MS" (`UL1E MS`) are not recognised as `u_l1e` … yet –
-  assign the roles in the [corrections file](../user-guide/corrections.md#channels-of-another-recorder).
+  0.3 s at almost zero). Inside an undisturbed range the jump to the signal level would act as a large variation and
+  distort V3 – in one recording the HV share of an order rose from 0.04 to 0.84. Such a start – the voltages and the
+  transformer currents all below 5 % of their usual level (`EMPTY_LEVEL`, windows of 20 ms) – is found
+  ([`Recording.empty_start`][groundfault.comtrade.Recording.empty_start]) and left out of the ranges, also when a
+  phasor file is written; the hints say so. The pre-fault interval of an earth fault begins after it as well.
+* **Channel names.** MV busbar voltages named by the suffix "MS" (`UL1E MS`, `U2MS`) get the roles `u_l1e` …, as the
+  suffix "HS" gives the HV roles; other names are assigned in the
+  [corrections file](../user-guide/corrections.md#channels-of-another-recorder).
 * **Units.** Impedances are quotients of voltages and currents: a recording in kV, kA, mV or mA is converted to V
   and A when it is opened ([Units](../user-guide/campaigns.md#units-of-the-channels)).
 * **Tap changer.** One tap position per range; see [above](#the-transformer-from-the-same-recordings).

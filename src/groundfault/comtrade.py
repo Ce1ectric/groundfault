@@ -33,7 +33,8 @@ from .i18n import tr
 
 __all__ = [
     "AnalogChannel", "DigitalChannel", "Recording", "ComtradeError",
-    "open_recording", "write_comtrade", "unit_scale",
+    "open_recording", "write_comtrade", "unit_scale", "leading_empty_windows",
+    "EMPTY_LEVEL", "EMPTY_WINDOW_S", "EMPTY_SEARCH_S",
 ]
 
 _MISSING = {"BINARY": -32768, "BINARY32": -2147483648}
@@ -288,6 +289,54 @@ def unit_scale(unit: str) -> Tuple[Optional[float], str]:
     if u.factor == 1.0:
         return 1.0, unit
     return float(u.factor), BASE_UNITS[u.quantity]
+
+
+EMPTY_LEVEL = 0.05
+"""Largest RMS value of a channel in an empty window at the start of a recording, as a share of its usual level (the
+90th percentile of its window RMS values) – [`Recording.empty_start`][groundfault.comtrade.Recording.empty_start]."""
+EMPTY_WINDOW_S = 0.02
+"""Length in s of the windows in which [`Recording.empty_start`][groundfault.comtrade.Recording.empty_start] compares
+the channels with their usual level."""
+EMPTY_SEARCH_S = 20.0
+"""Length in s of the start of a recording that [`Recording.empty_start`][groundfault.comtrade.Recording.empty_start]
+reads – an empty start and the usual level of the channels are taken from it."""
+
+
+def leading_empty_windows(rms, level: float = EMPTY_LEVEL) -> int:
+    """Number of windows at the start in which every channel is near zero.
+
+    A window is empty if the RMS value of every channel stays below ``level`` times the usual level of the channel –
+    the 90th percentile of its RMS values over all windows given. A channel whose usual level is zero (not connected)
+    does not count; a value that is not finite counts as no signal.
+
+    Parameters
+    ----------
+    rms : array_like
+        RMS values, shape (windows, channels).
+    level : float, optional
+        Largest share of the usual level of a channel in an empty window.
+
+    Returns
+    -------
+    int
+        Number of empty windows before the first window with a signal (0: the windows start with a signal).
+
+    Examples
+    --------
+    >>> leading_empty_windows([[0.0, 0.001], [0.0, 0.0], [5.0, 1.0], [5.1, 1.1], [4.9, 0.9]])
+    2
+    """
+    x = np.asarray(rms, float)
+    if x.ndim != 2 or not x.size:
+        return 0
+    with warnings.catch_warnings():                       # a channel without a finite value: no usual level
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ref = np.nanpercentile(np.where(np.isfinite(x), x, np.nan), 90, axis=0)
+    use = np.isfinite(ref) & (ref > 0)
+    if not use.any():
+        return 0
+    empty = (~(x[:, use] > level * ref[use])).all(axis=1)
+    return int(empty.size) if empty.all() else int(np.argmin(empty))
 
 
 class Recording:
@@ -862,6 +911,51 @@ class Recording:
             out[f0:f1] = np.sqrt(np.mean((x - ref) ** 2, axis=1))
         t = (np.arange(window_samples) * nw + nw / 2.0) / self.fs
         return t, out
+
+    def empty_start(self, channels=None, level: float = EMPTY_LEVEL, window_s: float = EMPTY_WINDOW_S,
+                    search_s: float = EMPTY_SEARCH_S) -> float:
+        """End of an empty start of the recording in s – 0.0 if it starts with a signal.
+
+        Some recorders write samples before their inputs deliver a signal: the first tenths of a second (seen: 0.28 s)
+        stay at almost zero in every channel. In an undisturbed range the jump to the signal level would act as a
+        large variation of the network. The start is empty while every channel stays below ``level`` times its usual
+        level ([`leading_empty_windows`][groundfault.comtrade.leading_empty_windows], RMS values around the median of
+        windows of ``window_s``); it ends after the window in which the signal begins – that window is left out as
+        well.
+
+        Parameters
+        ----------
+        channels : int, str, sequence or None, optional
+            Channels to look at (see [`index`][groundfault.comtrade.Recording.index]); None = all analog channels. A
+            channel that carries noise throughout keeps the start from being empty – leave it out.
+        level : float, optional
+            Largest share of the usual level of a channel in an empty window.
+        window_s : float, optional
+            Window length in s.
+        search_s : float, optional
+            Length in s of the start that is read; an empty start longer than about nine tenths of it is not found.
+
+        Returns
+        -------
+        float
+            Time in s from which on the recording carries a signal: the end of the first window with a signal after
+            one or more empty windows, else 0.0.
+        """
+        idx = self._indices(channels)
+        key = (tuple(idx), float(level), float(window_s), float(search_s))
+        cache = self.__dict__.setdefault("_empty_start", {})
+        if key not in cache:
+            nw = max(2, int(round(window_s * self.fs)))
+            k = min(self.n, int(round(search_s * self.fs))) // nw
+            t = 0.0
+            if k >= 2:
+                x = self._scale(self._raw(0, k * nw, idx), idx).reshape(k, nw, len(idx))
+                rms = np.sqrt(np.mean((x - np.median(x, axis=1, keepdims=True)) ** 2, axis=1))
+                k0 = leading_empty_windows(rms, level)
+                if k0:
+                    t = min((k0 + 1) * nw, self.n) / self.fs
+            cache[key] = t
+        return cache[key]
 
     # ------------------------------------------------------------------ miscellaneous
     def info(self) -> Dict[str, object]:

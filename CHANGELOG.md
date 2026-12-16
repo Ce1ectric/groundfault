@@ -53,6 +53,12 @@ not change.
   recording if they cover less than half of it, and the waveforms of a test with `dc="fit"` are drawn without the
   decaying DC component (`report.instantaneous(…, remove_dc="fit")`, also in `report.all_figures`).
 
+- **Empty start of a recording**: samples that a recorder writes before its inputs deliver a signal – all
+  channels near zero, `Recording.empty_start` – are left out of the undisturbed ranges of the transformer node
+  (`mv_network_impedance`, `mv_network_series`, `transformer_impedance`), of phasor files (`write_phasors` notes
+  where the start ended; in a file of 3.7 the empty windows are found from their RMS values) and of the pre-fault
+  interval of `evaluate`, with a hint. Taken as part of a range, the jump to the signal level spoilt V3; results of
+  recordings with such a start change.
 - **Voltages of the MV level with the suffix `MS`** (`UL1E MS`, `U2MS`, `UL12 MS`) get the MV roles `u_l1e` … and
   `u_l12` …, like those with `HS` the HV roles; so far they were left without a role (`u_gen`).
 

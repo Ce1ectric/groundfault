@@ -41,6 +41,7 @@ from typing import Dict, List, Optional, Sequence, Union
 import numpy as np
 
 from . import i18n
+from .comtrade import EMPTY_LEVEL, EMPTY_SEARCH_S, leading_empty_windows
 from .i18n import tr
 
 __all__ = ["PHASOR_SUFFIX", "DEFAULT_ORDERS", "PhasorError", "PhasorRecording", "write_phasors", "open_phasors",
@@ -110,7 +111,8 @@ def write_phasors(recording, path: Optional[str] = None, orders: Sequence[int] =
         Orders to keep (computed by the window analysis of ``settings``); the fundamental is added.
     intervals : list, optional
         Time ranges in s, ``[(t0, t1), …]``; None = the whole recording. Later evaluations can only use windows
-        inside these ranges.
+        inside these ranges. An empty start of the recording ([`empty_start`][groundfault.comtrade.Recording.empty_start]
+        of the voltages and the transformer currents) is left out and its end noted in the file.
     settings : Settings, optional
         Window analysis (window length, frequency estimation); default ``Settings()``.
     roles : RoleAssignment, optional
@@ -132,7 +134,7 @@ def write_phasors(recording, path: Optional[str] = None, orders: Sequence[int] =
     from .channels import detect_roles
     from .comtrade import open_recording
     from .evaluation import Settings, _analyse, load_blocks
-    from .transformer import _chunks
+    from .transformer import _chunks, _node_channels, _signal_ranges
 
     if dtype not in ("complex64", "complex128"):
         raise ValueError(tr("phasors.dtype", dtype=dtype))
@@ -141,7 +143,8 @@ def write_phasors(recording, path: Optional[str] = None, orders: Sequence[int] =
     ro = roles if roles is not None else detect_roles(rec.channel_names, rec.units)
     keep = sorted({1} | {int(m) for m in orders})
     name = os.path.basename(rec.cfg_path)
-    ranges = [(float(a), float(b)) for a, b in (intervals or [(0.0, rec.duration_s)])]
+    ranges, _ = _signal_ranges(rec, intervals, ro, e.T_win)
+    t_empty = rec.empty_start(_node_channels(ro)) if hasattr(rec, "empty_start") else 0.0
     cf = np.ones(len(rec.channel_names))                          # factors set on the recording: taken out again
     for c in getattr(rec, "corrections", None) or []:
         cf[rec.index(c["channel"])] = float(c["factor_total"])
@@ -164,7 +167,7 @@ def write_phasors(recording, path: Optional[str] = None, orders: Sequence[int] =
     meta = dict(format=_FORMAT, source=name, channel_names=list(rec.channel_names), units=list(rec.units),
                 fs_hz=float(rec.fs), duration_s=float(rec.duration_s), start=start.isoformat() if start else None,
                 T_win_s=float(e.T_win), T_hop_s=float(e.T_hop or e.T_win), window=e.window, dc=e.dc,
-                f_nominal_hz=float(e.f_nominal), intervals=ranges,
+                f_nominal_hz=float(e.f_nominal), intervals=ranges, empty_start_s=float(t_empty),
                 roles={c.name: c.role for c in ro.channels}, main_channels=dict(getattr(ro, "_main", {}) or {}),
                 roles_given=roles is not None, version=_version())
     path = os.fspath(path) if path is not None else os.path.splitext(rec.cfg_path)[0] + PHASOR_SUFFIX
@@ -274,6 +277,7 @@ class PhasorRecording:
         self.T_win = float(meta["T_win_s"])
         self.line_frequency = float(meta.get("f_nominal_hz", 50.0))
         self.intervals = [tuple(iv) for iv in meta.get("intervals", [])]
+        self._empty_start_s = float(meta.get("empty_start_s") or 0.0)
         self.corrections: List[Dict[str, object]] = []
         self._cf = np.ones(len(self.channel_names))
         self.settings: Dict[str, object] = {k: meta.get(k) for k in ("T_win_s", "T_hop_s", "window", "dc",
@@ -371,6 +375,42 @@ class PhasorRecording:
                                      factor=f, factor_total=float(self._cf[j]), remark=str(remark),
                                      source=str(source)))
         return j
+
+    def empty_start(self, channels=None, level: float = EMPTY_LEVEL, window_s: Optional[float] = None,
+                    search_s: float = EMPTY_SEARCH_S) -> float:
+        """End of an empty start of the recording in s – 0.0 if it starts with a signal (as
+        [`Recording.empty_start`][groundfault.comtrade.Recording.empty_start], with the windows of the file).
+
+        A file written by groundfault 3.8 or later holds no window of an empty start and notes where it ended; in a
+        file of an earlier version the windows of an empty start are found from their RMS values, and the window in
+        which the signal begins is left out as well.
+
+        Parameters
+        ----------
+        channels : int, str, sequence or None, optional
+            Channels to look at (see [`index`][groundfault.phasors.PhasorRecording.index]); None = all channels.
+        level : float, optional
+            Largest share of the usual level of a channel in an empty window.
+        window_s : None, optional
+            Not used: the windows of the file.
+        search_s : float, optional
+            Length in s of the start that is looked at.
+
+        Returns
+        -------
+        float
+            Time in s from which on the recording carries a signal.
+        """
+        if channels is None:
+            idx = list(range(len(self.channel_names)))
+        elif isinstance(channels, (int, np.integer, str)):
+            idx = [self.index(channels)]
+        else:
+            idx = [self.index(c) for c in channels]
+        sel = np.flatnonzero(self.t_mid - self.T_win / 2.0 < float(search_s))
+        k0 = leading_empty_windows(self.rms[sel][:, idx], level) if sel.size >= 2 else 0
+        found = float(self.t_mid[sel[k0]] + self.T_win / 2.0) if 0 < k0 < sel.size else 0.0
+        return max(found, self._empty_start_s)
 
     def info(self) -> Dict[str, object]:
         """Header information: ``file``, ``format``, ``source``, ``channels``, ``fs_hz``, ``duration_s``, ``start``,

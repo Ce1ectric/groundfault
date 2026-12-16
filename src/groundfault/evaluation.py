@@ -54,7 +54,7 @@ from .i18n import tr
 from .layout import ENGLISH, GERMAN, detect_layout
 from .legacy import (RESULT_FORMAT, RESULT_VERSION, check_keys, check_option, is_legacy_result, translate_result,
                      update_result)
-from .comtrade import Recording
+from .comtrade import EMPTY_SEARCH_S, Recording
 from .channels import RoleAssignment, canonical_role, detect_roles
 from .symmetrical import fortescue, line_to_line
 
@@ -74,6 +74,16 @@ i18n.register({
     "evaluation.post_fault_overlap": {
         "en": "The post-fault interval starts before the end of the steady-state interval.",
         "de": "Nachfehlerbereich beginnt vor Ende des stationären Bereichs."},
+    "evaluation.empty_pre_fault": {
+        "en": "The first {t} s of the recording are empty (all channels near zero – e.g. the recorder before its "
+              "inputs deliver a signal): the pre-fault interval begins after them.",
+        "de": "Die ersten {t} s der Aufzeichnung sind leer (alle Kanäle nahe null – z. B. der Schreiber, bevor seine "
+              "Eingänge ein Signal liefern): Der Vorfehlerbereich beginnt danach."},
+    "evaluation.empty_pre_fault_dropped": {
+        "en": "The pre-fault interval lies in the empty start of the recording (the first {t} s, all channels near "
+              "zero) and is left out.",
+        "de": "Der Vorfehlerbereich liegt im leeren Beginn der Aufzeichnung (die ersten {t} s, alle Kanäle nahe null) "
+              "und entfällt."},
     "evaluation.interval_too_short": {
         "en": "Interval '{name}' is shorter than one window ({window_ms:.0f} ms).",
         "de": "Bereich '{name}' kürzer als ein Fenster ({window_ms:.0f} ms)."},
@@ -659,7 +669,9 @@ class Intervals:
         Steady-state earth fault; the assessment uses the max window inside this interval. None = the whole
         recording.
     pre_fault : (float, float) or None
-        Interval before fault inception (background level, voltage harmonics without the fault).
+        Interval before fault inception (background level, voltage harmonics without the fault). The part of it in
+        an empty start of the recording ([`empty_start`][groundfault.comtrade.Recording.empty_start]) is left out by
+        [`evaluate`][groundfault.evaluation.evaluate], with a hint.
     post_fault : (float, float) or None
         Interval after fault clearance.
     """
@@ -701,6 +713,26 @@ class Intervals:
 
 
 # ====================================================================== helpers
+def _without_empty_start(rec: Recording, roles: RoleAssignment, intervals: Intervals, e: Settings,
+                         hints: List[str]) -> Intervals:
+    """The intervals with a pre-fault interval that begins after an empty start of the recording
+    ([`Recording.empty_start`][groundfault.comtrade.Recording.empty_start] of the channels with a role) – or without
+    it if less than a window is left; the hint goes to ``hints``."""
+    pre = intervals.pre_fault
+    if pre is None or not hasattr(rec, "empty_start") or pre[0] >= EMPTY_SEARCH_S:
+        return intervals
+    use = [k.index for k in roles.channels if k.role and k.role not in ("u_gen", "i_gen")] or None
+    t_e = rec.empty_start(use)
+    if t_e <= pre[0]:
+        return intervals
+    t = i18n.format_number(t_e, 2, "decimals")
+    if pre[1] - t_e < e.T_win:
+        hints.append(tr("evaluation.empty_pre_fault_dropped", t=t))
+        return Intervals(intervals.steady_state, None, intervals.post_fault)
+    hints.append(tr("evaluation.empty_pre_fault", t=t))
+    return Intervals(intervals.steady_state, (t_e, float(pre[1])), intervals.post_fault)
+
+
 _ALIGNMENT_KEYS = ("dt_s", "roles", "channels")
 
 
@@ -1087,6 +1119,7 @@ def evaluate(rec: Recording, intervals: Intervals, settings: Optional[Settings] 
     if intervals.steady_state is None:
         intervals = Intervals((0.0, rec.duration_s), intervals.pre_fault, intervals.post_fault)
     hints = intervals.check(rec.duration_s)
+    intervals = _without_empty_start(rec, roles, intervals, e, hints)
     unit_hint = rec.unit_hint() if hasattr(rec, "unit_hint") else None
     if unit_hint:                                     # kV, mA … of the file → V, A
         hints.append(unit_hint)
