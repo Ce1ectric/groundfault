@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -339,18 +339,18 @@ class CampaignSettings:
     demo: bool = False
     measurements: List[Dict[str, Any]] = field(default_factory=list)
     orders: Union[str, Sequence[int]] = "auto"
-    normalization: Optional[str] = "complex"
-    level: str = "mean"
-    method: str = "equation_error"
-    source: str = "measured"
-    source_impedance: str = "median"
-    source_voltage: str = "sequence"
-    source_form: str = "complex"
+    normalization: Optional[Literal["complex", "magnitude"]] = "complex"
+    level: Literal["mean", "pre_fault", "post_fault"] = "mean"
+    method: Literal["equation_error", "output_error"] = "equation_error"
+    source: Literal["measured", "fitted"] = "measured"
+    source_impedance: Literal["median", "smallest"] = "median"
+    source_voltage: Literal["sequence", "phase"] = "sequence"
+    source_form: Literal["complex", "magnitude"] = "complex"
     z_e: Optional[float] = None
     z_e_max: float = 10.0
     ig_choice: Union[str, float] = "max"
     u95: Optional[Mapping[int, float]] = None
-    u95_reference: str = "LL"
+    u95_reference: Literal["LL", "seq"] = "LL"
     thd95_percent: Optional[float] = None
     pq_files: Tuple[str, ...] = ()
     pq_timezone: Optional[str] = None
@@ -367,9 +367,9 @@ class CampaignSettings:
     pq_factors: Optional[Mapping[float, float]] = None
     r_typical: Optional[Tuple[float, float]] = None
     groundmeas_db: Optional[str] = None
-    groundmeas_export: Union[bool, str] = False
-    groundmeas_uncertain: str = "mark"
-    groundmeas_units: str = "suitable"
+    groundmeas_export: Union[bool, Literal["replace"]] = False
+    groundmeas_uncertain: Literal["mark", "omit"] = "mark"
+    groundmeas_units: Literal["suitable", "base"] = "suitable"
     resistive: Dict[str, Any] = field(default_factory=lambda: dict(U_thd95_V=None, from_ll=True, R_E_max=None,
                                                                    R1_km=None, R0_km=None, r=1.0, I_res_max=None))
     export_formats: Tuple[str, ...] = ("pdf", "svg", "png")
@@ -378,6 +378,26 @@ class CampaignSettings:
     report_template: Optional[str] = None
     report_styles: Optional[Dict[str, str]] = None
     report_pdf: bool = False
+
+    @classmethod
+    def demo_values(cls, layout: Any = "en", **changes: Any) -> "CampaignSettings":
+        """The demo of the notebook in the folder layout ``layout``: the four measurements of the demo campaign, the
+        earthing impedance and the PQ export of the busbar, and the title page of the report (invented names) – a
+        start for your own."""
+        from ..layout import get_layout
+        lay = get_layout(layout)
+        if lay.language == "en":
+            pq_name, report = "SUB_PQ_export.csv", dict(
+                network="20 kV network of the demo substation", authors=["Demo author"], expansion=True,
+                places={"SUB": "Demo substation", "Station_Elm_Road": "Station Elm Road"})
+        else:
+            pq_name, report = "UW_PQ_Export.csv", dict(
+                network="20-kV-Netz des Demo-Umspannwerks", authors=["Demo-Bearbeitung"], expansion=True,
+                places={"UW": "Demo-Umspannwerk", "Station_Elm_Road": "Station Elm Road"})
+        values = dict(demo=True, measurements=demo_measurements(lay.language), z_e=2.5,
+                      pq_files=("/".join((lay.raw, "PQ", pq_name)),), report=report)
+        values.update(changes)
+        return cls(**values)
 
 
 def _figure(build, *args, **kwargs):

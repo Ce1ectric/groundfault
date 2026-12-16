@@ -60,6 +60,11 @@ def test_a_missing_folder_is_an_error(tmp_path):
         Workspace(tmp_path / "missing")
 
 
+def test_the_demo_creates_a_missing_work_folder(tmp_path):
+    ws = Workspace.demo(tmp_path / "new" / "demo", layout="en")
+    assert ws.folder == (tmp_path / "new" / "demo").resolve() and ws.campaigns() == ["2026-01-15_Demo"]
+
+
 def test_the_german_demo_uses_the_german_layout(tmp_path):
     ws = Workspace.demo(tmp_path, layout="de")
     assert ws.layout is layout.GERMAN

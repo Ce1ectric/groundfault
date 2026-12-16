@@ -24,7 +24,7 @@ from __future__ import annotations
 import datetime
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -161,9 +161,8 @@ class WithoutFaultSettings:
         Nominal voltage of the MV network and line-to-earth voltage (fundamental) in V.
     i_c, i_l : float, optional
         Capacitive earth-fault current and coil current in A (coil controller; ``i_l`` None: tuned).
-    d : float
-        Damping I_w/I_C of the zero sequence; ``z0_damping`` how it acts at the orders (``"series"``,
-        ``"parallel"``).
+    d, z0_damping : float, str
+        Damping I_w/I_C of the zero sequence and how it acts at the orders (``"series"``, ``"parallel"``).
     r_hv, x_hv : float, optional
         R and X of the HV network at the fundamental in Ω from the short-circuit calculation (c = 1.1), referred to
         the MV side.
@@ -210,10 +209,10 @@ class WithoutFaultSettings:
     i_c: Optional[float] = None
     i_l: Optional[float] = None
     d: float = 0.0
-    z0_damping: str = "series"
+    z0_damping: Literal["series", "parallel"] = "series"
     r_hv: Optional[float] = None
     x_hv: Optional[float] = None
-    resistance: Optional[str] = None
+    resistance: Optional[Literal["constant", "proportional"]] = None
     u_k: Optional[float] = None
     s_rt: Optional[float] = None
     u_rt: Optional[float] = None
@@ -225,7 +224,7 @@ class WithoutFaultSettings:
     ct_angle: Union[None, float, Mapping[int, float]] = None
     reference: Optional[Dict[str, str]] = None
     intervals: Optional[Dict[str, List[Tuple[float, float]]]] = None
-    v3_sequence: str = "natural"
+    v3_sequence: Literal["natural", "other"] = "natural"
     sections_s: Optional[float] = None
     min_hv_share: Optional[float] = None
     upstream_recordings: Optional[Sequence[str]] = None

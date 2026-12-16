@@ -62,11 +62,13 @@ class Workspace:
     @classmethod
     def demo(cls, folder: Union[str, os.PathLike], layout: Union[str, CampaignLayout, None] = "en",
              campaign: str = DEMO_CAMPAIGN) -> "Workspace":
-        """The work folder ``folder`` with the demo campaign, created if it is missing.
+        """The work folder ``folder`` with the demo campaign; the folder and the campaign are created if they are
+        missing.
 
         The demo changes nothing outside its own campaign folder (see [`groundfault.demo.make_campaign`]).
         """
         from .. import demo as demo_
+        Path(folder).expanduser().mkdir(parents=True, exist_ok=True)
         ws = cls(folder, layout)
         if not ws.campaign_folder(campaign).is_dir():
             demo_.make_campaign(str(ws.folder), campaign, layout=ws.layout.language)

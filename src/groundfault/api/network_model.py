@@ -27,7 +27,7 @@ import json
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Union
 
 import pandas as pd
 
@@ -203,10 +203,10 @@ class NetworkModelSettings:
     checks: List[Dict[str, Any]] = field(default_factory=list)
     orders: Union[str, Sequence[int]] = "auto"
     min_current_a: float = 0.3
-    how: str = "median"
+    how: Literal["median", "mean", "latest"] = "median"
     two_source: Union[str, Sequence[int], None] = "zero_sequence"
     voltages: Union[None, str, Dict[int, float]] = None
-    voltage_reference: str = "LE"
+    voltage_reference: Literal["LE", "LL"] = "LE"
     csv_options: Dict[str, Any] = field(default_factory=lambda: dict(sep=";", decimal=",", index_col=0))
     quantile: float = 0.95
     pq_files: Sequence[str] = ()
@@ -216,8 +216,8 @@ class NetworkModelSettings:
     pq_factors: Optional[Mapping[float, float]] = None
     z_f: Union[float, Dict[int, complex]] = 0.0
     line: Optional[Dict[str, Any]] = None
-    voltage_at: str = "busbar"
-    form: str = "complex"
+    voltage_at: Literal["busbar", "fault"] = "busbar"
+    form: Literal["complex", "magnitude"] = "complex"
     transfer_impedance: Optional[Dict[int, complex]] = None
     margin_a: Union[float, Dict[int, float]] = 0.0
     factor: Union[float, str] = 1.0

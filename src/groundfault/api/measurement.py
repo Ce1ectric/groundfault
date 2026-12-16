@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -331,9 +331,9 @@ class MeasurementSettings:
     groundmeas_db: Optional[str] = None
     groundmeas_location: Optional[str] = None
     groundmeas_measurements: Optional[Sequence[int]] = None
-    groundmeas_export: Union[bool, str] = False
-    groundmeas_uncertain: str = "mark"
-    groundmeas_units: str = "suitable"
+    groundmeas_export: Union[bool, Literal["replace"]] = False
+    groundmeas_uncertain: Literal["mark", "omit"] = "mark"
+    groundmeas_units: Literal["suitable", "base"] = "suitable"
     groundmeas_description: str = ""
     groundmeas_timezone: Optional[str] = None
     groundmeas_timestamp: Optional[str] = None
@@ -347,6 +347,18 @@ class MeasurementSettings:
     def intervals(self) -> Intervals:
         """The analysis intervals."""
         return Intervals(self.steady_state, self.pre_fault, self.post_fault)
+
+    @classmethod
+    def demo_values(cls, layout: Any = "en", **changes: Any) -> "MeasurementSettings":
+        """The demo of the notebook in the folder layout ``layout``: the substation test at 0 Ω of the demo campaign
+        with its analysis intervals and the PQ export of the busbar – a start for your own."""
+        from ..layout import get_layout
+        lay = get_layout(layout)
+        sub, pq_name = ("SUB", "SUB_PQ_export.csv") if lay.language == "en" else ("UW", "UW_PQ_Export.csv")
+        values = dict(file="/".join((lay.raw, sub, sub + "_0_10_000kHz.cfg")), demo=True, steady_state=(2.6, 4.4),
+                      pre_fault=(0.2, 1.8), post_fault=(7.0, 8.8), pq_files=("/".join((lay.raw, "PQ", pq_name)),))
+        values.update(changes)
+        return cls(**values)
 
 
 def _figure(build, *args, **kwargs):

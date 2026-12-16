@@ -39,7 +39,7 @@ import os
 import unicodedata
 import warnings
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Literal, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -599,15 +599,16 @@ class Settings:
     f_nominal: float = 50.0
     T_win: float = 0.200                       # window length [s]
     T_hop: Optional[float] = None              # hop [s]; None = T_win (no overlap, default)
-    window: str = "hann"                      # window function of the DFT
-    dc: str = "highpass"                       # DC removal: high-pass on the intervals + mean per window (default)
+    window: Literal["hann", "hann_periodic", "rectangular"] = "hann"      # window function of the DFT
+    # DC removal: high-pass on the intervals + mean per window (default)
+    dc: Literal["median", "mean", "none", "highpass", "highpass_median", "fit"] = "highpass"
     dc_cutoff_hz: float = 5.0                  # cut-off frequency of the high-pass (dc="highpass")
     harmonics: Tuple[int, ...] = (1, 3, 5, 7)            # assessed orders of the fault current
     export_orders: Tuple[int, ...] = tuple(range(1, 26))  # phasors in the result file (1…25, equivalent sources)
     voltage_harmonics: Tuple[int, ...] = tuple(range(1, 26, 2))   # voltage levels pre/post: odd orders up to 25
     thd_max_order: int = 40                  # THD: orders 2…40 (IEC 61000-4-7)
     estimate_frequency: bool = True
-    f1_method: str = "phase"                  # "phase" | "spectral"
+    f1_method: Literal["phase", "spectral"] = "phase"
     uncertainty_I: float = 0.0                # m_I: currents are increased by m_I (defined by the user)
     uncertainty_U: float = 0.0                # m_U: voltages are reduced by m_U (defined by the user)
     correct_polarity: bool = True        # Iw < 0 → rotate the current phasors by 180°
@@ -616,11 +617,11 @@ class Settings:
     u_thd95_percent: Optional[float] = None    # THD (L-L), 95 % quantile in %
     u_thd95_volt: Optional[float] = None       # alternatively harmonic voltage (L-L) in V
     pq_u95: Optional[Dict[int, float]] = None  # 95 % quantile per order in V (positive/negative sequence scaled with it)
-    pq_u95_reference: str = "seq"           # reference of pq_u95: "seq" (line-to-earth) | "LL" (line-to-line)
+    pq_u95_reference: Literal["seq", "LL"] = "seq"     # reference of pq_u95: line-to-earth | line-to-line
     pq_min_level_V: float = 1.0             # smallest level of an order in the test for its own factor in V
     pq_safety_factor: float = 1.0          # factor k_s on the 95 % quantile (1 = none)
-    thd_reference: str = "mean"                  # reference of the measured THD: "pre_fault"|"post_fault"|"mean"
-    transformer_voltage: str = "mv"                 # side of the transformer currents: "mv" | "hv"
+    thd_reference: Literal["pre_fault", "post_fault", "mean"] = "mean"    # reference of the measured THD
+    transformer_voltage: Literal["mv", "hv"] = "mv"     # side of the transformer currents
     transformer_sign: Optional[float] = None   # None: automatic (upstream impedance), +1 as measured, −1 reversed
     # limits – defined by the user (groundfault contains none)
     ires_limits: Tuple[float, ...] = ()          # residual-current limits in A (extrapolation); () = none
@@ -630,7 +631,7 @@ class Settings:
     exclude_disturbances: bool = True
     disturbance_threshold: float = dist.THRESHOLD    # smallest step as a share of |I_H1| of the undisturbed state
     exclude_saturation: bool = True            # windows with saturated samples of the fault current: not the reference
-    f1_source: str = "interval"                # f1 of the steady state: "interval" | "pre_fault"
+    f1_source: Literal["interval", "pre_fault"] = "interval"     # f1 of the steady state
 
     def __post_init__(self):
         _check_settings(self)
