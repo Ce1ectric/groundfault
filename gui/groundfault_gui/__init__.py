@@ -10,7 +10,7 @@ computer only (``127.0.0.1``) and reads the campaign folders where they are.
 Start it with ``groundfault-gui`` or ``python -m groundfault_gui``.
 """
 
-__version__ = "3.8.0"
+__version__ = "3.9.0"
 """Version of the GUI: always that of the library it is released with."""
 
 __all__ = ["__version__"]

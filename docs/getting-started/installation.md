@@ -41,7 +41,7 @@ python -c "import groundfault; print(groundfault.__version__)"
 ```
 
 ```text
-3.8.0
+3.9.0
 ```
 
 ## Optional extras

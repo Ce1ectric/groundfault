@@ -13,14 +13,14 @@
 #     cd gui && python -m pytest
 [project]
 name = "groundfault-gui"
-version = "3.8.0"
+version = "3.9.0"
 description = "Desktop and browser front end for groundfault (NiceGUI)"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Christian Ehlert" }]
 requires-python = ">=3.11"
 dependencies = [
-    "groundfault[interactive,export]==3.8.0",
+    "groundfault[interactive,export]==3.9.0",
     # 4.0 changed run.cpu_bound, the process start method and the DOM ids; a minor release is an upgrade made on
     # purpose, with the GUI tests (the same range as groundinsight-gui).
     "nicegui>=4.0,<4.1",

@@ -6,8 +6,11 @@ All notable changes to groundfault are documented in this file. The format is ba
 
 ## [Unreleased]
 
-The forms of `groundfault-gui` for users who do not program, and the errors found when the GUI was tested by hand on
-macOS with the demo campaign.
+## [3.9.0] - 2026-12-17
+
+A minor version for the GUI: the forms of `groundfault-gui` for users who do not program, and the errors found when
+the GUI of 3.8.0 was tested by hand on macOS with the demo campaign. The settings of a workflow now refuse numbers
+outside their range when they are made (see *Changed*); the results of an evaluation do not change.
 
 ### Changed
 
@@ -1142,6 +1145,7 @@ available.
   returns I_operating − I_resonance, so `formulas.detuning` and `formulas.sqrt2_method` give the sign of the angle
   method; the resonance-curve formulas of the predecessor used the opposite sign.
 
+[3.9.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.9.0
 [3.8.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.8.0
 [3.7.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.7.0
 [3.6.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.6.0
