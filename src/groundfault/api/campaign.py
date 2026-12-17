@@ -436,6 +436,8 @@ class Campaign:
     stations, comparisons, reduction, plans
         The station measurements per frequency, their comparison with groundmeas, the reduction factors and the
         planned (or written) entries in groundmeas.
+    report_out, report_file
+        What [`document.campaign_report`][groundfault.document.campaign_report] returned and the Word report it wrote.
 
     Every attribute is None or empty until its step ran.
     """
@@ -452,6 +454,8 @@ class Campaign:
         self.comparisons: Dict[str, Tuple[pd.DataFrame, pd.DataFrame]] = {}
         self.reduction: Dict[str, Dict[str, pd.DataFrame]] = {}
         self.plans: Dict[str, Dict[str, Any]] = {}
+        self.report_out: Optional[Dict[str, Any]] = None
+        self.report_file: Optional[Path] = None
 
     def _scaling_inputs(self) -> None:
         s = self.settings
@@ -1024,7 +1028,8 @@ class Campaign:
                 pq_levels=self.pq_levels, pq_comparison=self.pq_comparison, earthing=self.comparisons,
                 reduction=self.reduction, photos=s.photos, template=s.report_template, styles=s.report_styles,
                 language=i18n.get_language(), pdf=s.report_pdf)
-        path = Path(out["path"])
+        self.report_out = out
+        path = self.report_file = Path(out["path"])
         step.success(tr("api.campaign.report", path=path.relative_to(ws.folder), pdf=" + PDF" if out["pdf"] else ""))
         step.add_text(tr("api.campaign.report_basis", basis=out["basis"], figures=len(out["figures"])), "plain")
         for p in out["placeholders"]:

@@ -1201,7 +1201,10 @@ Formatvorlagen, Kopf- und Fußzeile und Logo der eigenen Organisation. Die Datei
 aktualisieren (Inhaltsverzeichnis, Nummern der Abbildungen und Tabellen). Erneutes Ausführen ersetzt einen unveränderten
 Bericht; ein seitdem in Word gespeicherter bleibt als `<Name>_<Datum>_<Uhrzeit>.docx` erhalten.
 '''))),
-        keyed("report", code('''api.show(C.step("report"))''')),
+        keyed("report", code('''api.show(C.step("report"))
+REPORT_FILE, REPORT_OUT = C.report_file, C.report_out   ''' + t(
+            "# the Word report (None: none) with its figures, placeholders and hints",
+            "# der Word-Bericht (None: keiner) mit Abbildungen, Platzhaltern und Hinweisen"))),
     ]
     return _notebook(cells, lang, NAMES[lang][1])
 

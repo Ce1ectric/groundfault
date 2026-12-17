@@ -134,6 +134,8 @@ def test_the_report_names_its_file(evaluated):
         pytest.skip("python-docx missing")
     assert steps["report"].files[0].endswith(".docx") and os.path.isfile(steps["report"].files[0])
     assert len(steps["report"].data["report"]["placeholders"]) == 4     # three photos and the recommendation
+    assert str(c.report_file) == steps["report"].files[0]               # the notebook keeps it as REPORT_FILE
+    assert c.report_out is steps["report"].data["report"]               # ... and the rest as REPORT_OUT
 
 
 def test_without_the_earthing_impedance_the_parts_at_z_e_are_skipped(work, evaluated):
