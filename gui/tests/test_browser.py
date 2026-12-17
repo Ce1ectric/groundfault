@@ -1,0 +1,248 @@
+# gui/tests/test_browser.py
+"""
+The app in a real browser: what the simulated ``User`` cannot see.
+
+The app runs as ``python -m groundfault_gui`` in a subprocess with a demo
+work folder (German layout); Playwright drives Chromium against it. Checked
+here: that every tab draws, that Plotly draws its figures and follows the
+dark appearance, that the A4 figures of the report arrive as images, that a
+wrong entry is shown at its field, that a narrow window keeps the page within
+its width -- and that the browser reports no error on any of these pages and
+keeps its connection: a page loaded again would have lost what was entered.
+
+Screenshots go to ``tests/screens/`` for review (``TESTPLAN.md`` lists
+them). Where reference images for this platform exist
+(``tests/screens/reference/<platform>/``), each screenshot is compared with
+its reference: the mean difference per pixel must stay below
+:data:`MAX_MEAN_DIFFERENCE`. Without a reference the comparison is skipped;
+``GROUNDFAULT_GUI_UPDATE_SCREENS=1`` writes the references.
+
+The tests are skipped when Playwright or its Chromium is not installed
+(``python -m playwright install chromium``); ``GROUNDFAULT_GUI_CHROMIUM``
+names another Chromium.
+"""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+playwright_api = pytest.importorskip("playwright.sync_api")
+
+pytestmark = pytest.mark.browser
+
+GUI_ROOT = Path(__file__).resolve().parents[1]
+SCREENS = Path(__file__).resolve().parent / "screens"
+REFERENCES = SCREENS / "reference" / sys.platform
+
+#: Mean absolute difference per pixel and channel (0..255) a screenshot may have from its reference.
+MAX_MEAN_DIFFERENCE = 6.0
+
+VIEWPORT = {"width": 1440, "height": 900}
+
+#: A workflow of the demo ends within this time in ms (a loaded machine included).
+RUN_TIMEOUT = 120_000
+
+#: The tabs as the German page names them.
+TABS = {"recordings": "Aufzeichnungen", "measurement": "Messung", "campaign": "Kampagne",
+        "without_fault": "Ohne Erdschluss", "network_model": "Netzmodell", "evolving": "Doppelerdschluss"}
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    """The app on a free port with the demo work folder; each page load opens a fresh session."""
+    from groundfault.api import Workspace
+
+    folder = Workspace.demo(tmp_path_factory.mktemp("work"), layout="de").folder
+    port = _free_port()
+    # The app's output goes to a file: an unread pipe fills up and blocks it.
+    log = (tmp_path_factory.mktemp("app") / "app.log").open("w", encoding="utf-8")
+    # NiceGUI starts in its screen-test mode when it sees pytest's variables.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "NICEGUI_"))}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(GUI_ROOT), env.get("PYTHONPATH")]))
+    env["MPLBACKEND"] = "Agg"
+    process = subprocess.Popen(
+        [sys.executable, "-m", "groundfault_gui", "--folder", str(folder), "--port", str(port), "--no-browser"],
+        env=env, stdout=log, stderr=subprocess.STDOUT, text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        for _ in range(300):
+            try:
+                urllib.request.urlopen(url, timeout=1)
+                break
+            except OSError:
+                if process.poll() is not None:
+                    log.close()
+                    pytest.fail(f"the app exited: {Path(log.name).read_text(encoding='utf-8')}")
+                time.sleep(0.1)
+        yield url
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        log.close()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright_api.sync_playwright() as p:
+        chromium = os.environ.get("GROUNDFAULT_GUI_CHROMIUM")
+        try:
+            instance = p.chromium.launch(**({"executable_path": chromium, "args": ["--headless", "--no-sandbox"]}
+                                            if chromium else {}))
+        except Exception as exc:  # noqa: BLE001 -- any launch failure means no usable browser
+            pytest.skip(f"Chromium is not available: {exc}")
+        yield instance
+        instance.close()
+
+
+@pytest.fixture
+def page(browser, server):
+    context = browser.new_context(viewport=VIEWPORT, locale="de-DE")
+    page = context.new_page()
+    page.errors, sockets = [], []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.on("console", lambda m: page.errors.append(m.text) if m.type == "error" else None)
+    page.on("websocket", sockets.append)
+    page.goto(server)
+    page.get_by_role("tab", name=TABS["recordings"], exact=True).wait_for()
+    page.wait_for_function("window.did_handshake === true")
+    # from here on the page keeps its document and its connection
+    page.on("framenavigated", lambda f: page.errors.append(f"loaded again: {f.url}") if f == page.main_frame else None)
+    page.on("websocket", lambda _: page.errors.append("connected again"))
+    for socket_ in sockets:
+        socket_.on("close", lambda _: page.errors.append("connection closed"))
+    yield page
+    context.close()
+
+
+def _screenshot(page, name: str) -> None:
+    """Save a screenshot and compare it with this platform's reference."""
+    SCREENS.mkdir(exist_ok=True)
+    path = SCREENS / f"{name}.png"
+    page.wait_for_timeout(400)
+    page.screenshot(path=str(path))
+    reference = REFERENCES / f"{name}.png"
+    if os.environ.get("GROUNDFAULT_GUI_UPDATE_SCREENS"):
+        REFERENCES.mkdir(parents=True, exist_ok=True)
+        reference.write_bytes(path.read_bytes())
+        return
+    if not reference.exists():
+        return
+    from PIL import Image, ImageChops, ImageStat
+
+    shot, ref = Image.open(path).convert("RGB"), Image.open(reference).convert("RGB")
+    assert shot.size == ref.size, (name, shot.size, ref.size)
+    mean = sum(ImageStat.Stat(ImageChops.difference(shot, ref)).mean) / 3
+    assert mean < MAX_MEAN_DIFFERENCE, f"{name}: mean difference {mean:.2f} from the reference"
+
+
+def _tab(page, key: str):
+    """Show a tab; its panel."""
+    page.get_by_role("tab", name=TABS[key], exact=True).click()
+    panel = page.locator(f".gf-panel-{key}")
+    panel.wait_for()
+    return panel
+
+
+def _run(page, key: str, last: str):
+    """Run the ticked steps of a workflow with its demo values; wait for the result of step ``last``."""
+    panel = _tab(page, key)
+    panel.get_by_role("button", name="Ausführen").click()
+    panel.locator(f".gf-step-{last}").wait_for(timeout=RUN_TIMEOUT)
+    return panel
+
+
+def _open_step(panel, key: str):
+    """Open the result of a step (it is drawn when it is opened); the step."""
+    step = panel.locator(f".gf-step-{key}")
+    step.locator(".q-item").first.click()
+    step.locator(".q-expansion-item__content").wait_for()
+    return step
+
+
+def test_every_tab_draws_without_errors(page):
+    for key in TABS:
+        panel = _tab(page, key)
+        if key != "recordings":
+            panel.get_by_role("button", name="Ausführen").wait_for()
+            panel.get_by_text("Weitere Einstellungen").first.wait_for()
+        _screenshot(page, f"tab_{key}")
+    assert page.errors == []
+
+
+def test_the_start_page_after_closing_the_folder(page):
+    page.get_by_role("button", name="Arbeitsordner schließen").click()
+    page.get_by_role("button", name="Demo anlegen und öffnen").wait_for()
+    _screenshot(page, "start_page")
+    assert page.errors == []
+
+
+def test_a_measurement_draws_its_figures_and_follows_the_dark_appearance(page):
+    panel = _run(page, "measurement", "transformer_node")
+    shown = panel.locator(".gf-step-fault_current")           # open: the last step that had work to do
+    shown.locator(".js-plotly-plot .main-svg").first.wait_for()
+    shown.locator(".ag-row").first.wait_for()
+    assert panel.locator(".gf-step-rms_trend .js-plotly-plot").count() == 0    # closed: not drawn
+    step = _open_step(panel, "rms_trend")
+    step.locator(".js-plotly-plot .main-svg").first.wait_for()
+    step.scroll_into_view_if_needed()
+    _screenshot(page, "measurement_light")
+    font = "document.querySelector('.gf-panel-measurement .js-plotly-plot')._fullLayout.font.color"
+    light = page.evaluate(font)
+    page.get_by_role("button", name="Darstellung").click()
+    page.get_by_text("Dunkel", exact=True).click()
+    page.wait_for_function(f"{font} !== {light!r}", timeout=10_000)
+    assert page.evaluate(font) == "#e3e8ee"
+    _screenshot(page, "measurement_dark")
+    assert page.errors == []
+
+
+def test_the_report_figures_of_a_double_earth_fault_arrive_as_images(page):
+    panel = _run(page, "evolving", "evaluate")
+    for key in ("stages", "reconstruct"):                      # "evaluate" is open
+        _open_step(panel, key)
+    images = panel.locator(".gf-figure img")
+    images.nth(2).wait_for()
+    assert panel.locator(".gf-figure").count() == 3                       # stages, current, ratio
+    for i in range(3):                                         # an image loads when it comes into view
+        images.nth(i).scroll_into_view_if_needed()
+        page.wait_for_function("i => i.complete && i.naturalWidth > 0", arg=images.nth(i).element_handle(),
+                               timeout=10_000)
+    panel.locator(".gf-step-stages").scroll_into_view_if_needed()
+    _screenshot(page, "evolving_figures")
+    # a table takes the room its rows need: what follows it is not covered
+    heights = panel.locator(".nicegui-aggrid").evaluate_all(
+        "grids => grids.map(g => [g.querySelector('.ag-root-wrapper').offsetHeight, g.offsetHeight])")
+    assert heights and all(inner <= outer + 1 for inner, outer in heights), heights
+    assert page.errors == []
+
+
+def test_a_wrong_entry_is_shown_at_its_field(page):
+    panel = _tab(page, "measurement")
+    field = panel.get_by_label("z_fault", exact=True)
+    field.fill("abc")
+    panel.get_by_role("button", name="Ausführen").click()
+    panel.get_by_text("Zahl erwartet").wait_for()
+    _screenshot(page, "field_error")
+    assert page.errors == []
+
+
+def test_a_narrow_window_keeps_the_page_within_its_width(page):
+    page.set_viewport_size({"width": 700, "height": 900})
+    _tab(page, "measurement")
+    page.wait_for_timeout(500)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    _screenshot(page, "narrow_measurement")
+    assert page.errors == []

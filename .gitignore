@@ -27,3 +27,6 @@ notebooks/**/campaigns/
 notebooks/**/01_Messkampagnen/
 notebooks/**/register.csv
 notebooks/**/Messregister.csv
+
+# screenshots of the GUI's browser tests (references in gui/tests/screens/reference/ are kept)
+/gui/tests/screens/*.png

@@ -58,6 +58,40 @@ jobs:
       - name: Run the tests
         run: pytest -q
 
+  gui:
+    name: GUI tests (Python 3.13)
+    runs-on: ubuntu-latest
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            gui/pyproject.toml
+
+      # One pip call with both: the GUI pins groundfault to its own version, and pip satisfies that pin with the
+      # library of this commit.
+      - name: Install the library and the GUI from the checkout
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ./ "./gui[test]"
+
+      # The browser cases of the test plan (gui/TESTPLAN.md) drive Chromium. Reference screenshots are compared only
+      # where they exist for the platform; on Linux the screenshots are taken but not compared.
+      - name: Install Chromium for the browser tests
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run the GUI test plan
+        working-directory: gui
+        run: python -m pytest -q
+
   minimum-versions:
     name: Lowest declared dependency versions (Python 3.10)
     runs-on: ubuntu-latest
