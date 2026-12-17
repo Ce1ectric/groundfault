@@ -13,6 +13,10 @@ import pytest
 
 matplotlib.use("Agg")
 
+# Loading the font manager builds Matplotlib's font cache where the computer has none yet (a fresh CI runner; up to
+# a minute on macOS). Done here, once, so that no test waits for it inside the time it gives a job.
+import matplotlib.font_manager  # noqa: E402,F401
+
 
 @pytest.fixture
 def anyio_backend():

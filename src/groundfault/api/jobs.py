@@ -206,9 +206,13 @@ def _draw_without_a_window() -> None:
 
     A window backend (``macosx``, Tk, Qt) creates its figure managers in the main thread only; the first figure of a
     job would raise there. The figures of a step are kept as SVG text or written to files, never shown in a window.
+
+    ``matplotlib.use`` switches ``pyplot`` if it is loaded and otherwise only notes the backend for its import: the
+    first job does not wait for ``pyplot`` and the font cache it builds on a computer that has none yet (up to a
+    minute on macOS) – that work is left to the first step that draws.
     """
-    import matplotlib.pyplot as plt
-    plt.switch_backend("agg")
+    import matplotlib
+    matplotlib.use("agg")
 
 
 class JobRunner:

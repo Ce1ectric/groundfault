@@ -145,3 +145,24 @@ def test_a_job_draws_without_a_window(runner):
         assert runner.submit(matplotlib.get_backend).result(timeout=10).lower() == "agg"
     finally:
         plt.switch_backend(before)
+
+
+def test_the_first_job_does_not_wait_for_pyplot():
+    """The runner notes the backend without loading ``pyplot``: building the font cache of a computer that has none
+    (up to a minute on macOS) is left to the first step that draws, and that step draws without a window."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from groundfault.api import JobRunner\n"
+        "r = JobRunner()\n"
+        "print('matplotlib.pyplot' in sys.modules, r.submit(lambda: 'matplotlib.pyplot' in sys.modules).result(60))\n"
+        "def draw():\n"
+        "    import matplotlib.pyplot as plt\n"
+        "    plt.figure()\n"
+        "    return plt.get_backend().lower()\n"
+        "print(r.submit(draw).result(120))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, check=True).stdout
+    assert out.split() == ["False", "False", "agg"]
