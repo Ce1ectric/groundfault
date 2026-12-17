@@ -533,7 +533,7 @@ class EvolvingFault:
     def single_phase(self) -> Step:
         """The single-phase stage evaluated as a measurement – window, hop and DC fit for a short stage, f1 from the
         interval before the fault ([`Settings.for_stage`][groundfault.evaluation.Settings.for_stage]) – with the
-        station part and its hint on transit currents."""
+        station parts, also per frequency, and the hint on transit currents."""
         from ..evaluation import Settings
         s = self.settings
         step = Step("single_phase", tr("api.evolving.title_single_phase"))
@@ -552,7 +552,7 @@ class EvolvingFault:
         m.rec, m.roles, m.corrections, m.site = self.rec, self.roles, self.corrections, getattr(old, "site", "")
         step.add_text(tr("api.evolving.stage_settings", stage=st.name, start=st.start, end=st.end, win=e.T_win,
                          hop=e.T_hop), "plain")
-        for part in (m.evaluate(), m.station()):
+        for part in (m.evaluate(), m.station(), m.station_frequency()):
             step.items += [i for i in part.items if getattr(i, "name", "") != "saturation"]     # in step saturation
         step.data["res"] = m.res
         return step
