@@ -58,11 +58,18 @@ jobs:
       - name: Run the tests
         run: pytest -q
 
+  # No MPLBACKEND here: the GUI runs with the Matplotlib backend of the platform, as a user starts it. On macOS that
+  # is a window backend, which makes figures in the main thread only; the jobs of the GUI must draw without it.
   gui:
-    name: GUI tests (Python 3.13)
-    runs-on: ubuntu-latest
-    env:
-      MPLBACKEND: Agg
+    name: GUI tests (Python 3.13, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,7 +91,7 @@ jobs:
           python -m pip install ./ "./gui[test]"
 
       # The browser cases of the test plan (gui/TESTPLAN.md) drive Chromium. Reference screenshots are compared only
-      # where they exist for the platform; on Linux the screenshots are taken but not compared.
+      # where they exist for the platform; without them the screenshots are taken but not compared.
       - name: Install Chromium for the browser tests
         run: python -m playwright install --with-deps chromium
 
