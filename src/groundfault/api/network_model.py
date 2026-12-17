@@ -33,7 +33,7 @@ import pandas as pd
 
 from .. import i18n
 from ..i18n import tr
-from .core import Step, capture
+from .core import Step, WorkflowSettings, capture
 from .workspace import DEMO_CAMPAIGN, Workspace
 
 __all__ = ["NetworkModelSettings", "NetworkModelWorkflow", "NETWORK_MODEL_STEPS"]
@@ -145,7 +145,7 @@ i18n.register({
 
 
 @dataclass
-class NetworkModelSettings:
+class NetworkModelSettings(WorkflowSettings):
     """What section 1 of the notebook sets, under the names of its variables in lower case, and the factor s_Z, the
     transfer impedance, the form and the voltage at the fault location.
 
@@ -276,8 +276,6 @@ class NetworkModelWorkflow:
         self.settings = settings
         for i, e in enumerate(list(settings.faults) + list(settings.checks)):
             legacy.check_keys("faults" if i < len(settings.faults) else "checks", e, fc.ENTRY_KEYS + ("current",))
-        legacy.check_option("voltage_at", settings.voltage_at, ("busbar", "fault"))
-        legacy.check_option("form", settings.form, ("complex", "magnitude"))
         self.model = None
         self.tests: List[Dict[str, Any]] = []
         self.cross_checks = self.fault_checks = self.verify_table = self.line_table = pd.DataFrame()

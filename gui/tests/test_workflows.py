@@ -114,7 +114,7 @@ async def test_every_workflow_has_a_tab_with_its_settings_and_steps(user: User, 
 async def test_a_measurement_is_shown_as_the_service_layer_computed_it(user: User, folder):
     page, view = await _open(user, folder, "measurement")
     await _run(user, page, "measurement", "transformer_node")
-    expected = _service(Measurement, MeasurementSettings, folder, MEASUREMENT_STEPS[:9])
+    expected = _service(Measurement, MeasurementSettings, folder, MEASUREMENT_STEPS[:10])
     _same_tables(user, "measurement", view, expected)
     assert _element(user, "measurement-rms_trend-figure-rms_values").figure is not None    # a Plotly figure
     # the proposal of the scan for the steady state goes into its input
@@ -166,7 +166,7 @@ async def test_a_text_that_is_no_number_is_shown_at_its_input_and_nothing_runs(u
 
 async def test_only_the_ticked_steps_run_and_a_later_step_runs_on_what_they_found(user: User, folder):
     page, view = await _open(user, folder, "measurement")
-    for key in MEASUREMENT_STEPS[2:9]:                       # keep "open" and "rms_trend"
+    for key in MEASUREMENT_STEPS[2:10]:                       # keep "open" and "rms_trend"
         user.find(marker=f"measurement-run-{key}").click()
     await _run(user, page, "measurement", "rms_trend")
     assert list(view.steps) == ["open", "rms_trend"]
@@ -187,7 +187,7 @@ async def test_only_the_ticked_steps_run_and_a_later_step_runs_on_what_they_foun
 async def test_a_step_is_drawn_when_it_is_opened_and_stays_open_for_the_next_run(user: User, folder, monkeypatch,
                                                                                   caplog):
     page, view = await _open(user, folder, "measurement")
-    for key in MEASUREMENT_STEPS[3:9]:                       # "open", "rms_trend" and "pq"
+    for key in MEASUREMENT_STEPS[3:10]:                       # "open", "rms_trend" and "pq"
         user.find(marker=f"measurement-run-{key}").click()
     user.find(marker="measurement-run").click()
     await _idle(page)

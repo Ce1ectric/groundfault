@@ -22,16 +22,20 @@ Examples
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import functools
 import io
+import typing
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterator, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union
 
 import pandas as pd
 
-from .. import i18n
+from .. import i18n, legacy
 
-__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "capture", "show", "svg"]
+__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "WorkflowSettings", "options", "capture", "show",
+           "svg"]
 
 LEVELS = ("info", "success", "warning", "error")
 """Levels of a [`Message`][groundfault.api.Message], from the plain hint to the error."""
@@ -223,6 +227,71 @@ class Step:
     def ok(self) -> bool:
         """True if the step ran without an error."""
         return not self.skipped and not any(m.level == "error" for m in self.messages)
+
+
+@functools.lru_cache(maxsize=None)
+def options(cls: type) -> Dict[str, Tuple[Any, ...]]:
+    """The fields of a settings class that take named values, with these values.
+
+    A field annotated with ``Literal`` takes its values; ``None`` is added for an optional field and ``False``,
+    ``True`` for a field that also takes a ``bool``.
+
+    Examples
+    --------
+    >>> from groundfault.api import MeasurementSettings, options
+    >>> options(MeasurementSettings)["groundmeas_units"]
+    ('suitable', 'base')
+    >>> options(MeasurementSettings)["groundmeas_export"]
+    ('replace', False, True)
+    """
+    found: Dict[str, Tuple[Any, ...]] = {}
+    for name, hint in typing.get_type_hints(cls).items():
+        parts = typing.get_args(hint) if typing.get_origin(hint) is Union else (hint,)
+        values = tuple(v for p in parts if typing.get_origin(p) is typing.Literal for v in typing.get_args(p))
+        if values:
+            found[name] = values + ((None,) if type(None) in parts else ()) + ((False, True) if bool in parts else ())
+    return found
+
+
+S = TypeVar("S", bound="WorkflowSettings")
+
+
+class WorkflowSettings:
+    """Base of the settings of a workflow: what section 1 of its notebook sets.
+
+    A field is named like the variable of the notebook in lower case. A field that takes named values (see
+    [`options`][groundfault.api.options]) is checked when the settings are made: an unknown value raises at once, and
+    a former value of the predecessor tool names its current one.
+    """
+
+    def __post_init__(self) -> None:
+        for name, allowed in options(type(self)).items():
+            former = legacy.FORMER_OPTION_VALUES.get(name, legacy.FORMER_OPTION_VALUES.get(name.upper(), {}))
+            legacy.check_option(name, getattr(self, name), allowed, former=former)
+
+    @classmethod
+    def from_variables(cls: Type[S], variables: Mapping[str, Any], **changes: Any) -> S:
+        """The settings from the variables of a notebook.
+
+        Parameters
+        ----------
+        variables : mapping
+            The variables, in a notebook ``globals()``: each field takes the variable of its name in upper case
+            (``steady_state`` from ``STEADY_STATE``); a field without one keeps its default.
+        **changes
+            Values that replace those of the variables.
+
+        Examples
+        --------
+        >>> from groundfault.api import MeasurementSettings
+        >>> s = MeasurementSettings.from_variables(dict(FILE="raw/SUB/SUB_0_10_000kHz.cfg", Z_FAULT=2.5, OTHER=1))
+        >>> s.file, s.z_fault, s.steady_state
+        ('raw/SUB/SUB_0_10_000kHz.cfg', 2.5, None)
+        """
+        values = {f.name: variables[f.name.upper()] for f in dataclasses.fields(cls)  # type: ignore[arg-type]
+                  if f.name.upper() in variables}
+        values.update(changes)
+        return cls(**values)
 
 
 @contextlib.contextmanager

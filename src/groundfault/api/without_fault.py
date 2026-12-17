@@ -31,7 +31,7 @@ import pandas as pd
 
 from .. import i18n
 from ..i18n import tr
-from .core import Step, capture
+from .core import Step, WorkflowSettings, capture
 from .workspace import Workspace
 
 __all__ = ["WithoutFaultSettings", "WithoutFault", "WITHOUT_FAULT_STEPS"]
@@ -145,7 +145,7 @@ i18n.register({
 
 
 @dataclass
-class WithoutFaultSettings:
+class WithoutFaultSettings(WorkflowSettings):
     """Network data, recordings and voltages of the forecast without an earth fault (V3).
 
     Network data, rules and limits are yours – the package contains none; unset, the parts that need them are

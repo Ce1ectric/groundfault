@@ -87,7 +87,7 @@ class Flow:
 
 
 FLOWS: Tuple[Flow, ...] = (
-    Flow("measurement", "query_stats", MeasurementSettings, Measurement, MEASUREMENT_STEPS, MEASUREMENT_STEPS[:9],
+    Flow("measurement", "query_stats", MeasurementSettings, Measurement, MEASUREMENT_STEPS, MEASUREMENT_STEPS[:10],
          ("campaign", "file", "measurement", "z_fault", "demo", "steady_state", "pre_fault", "post_fault", "limits",
           "u_tp", "f_factor", "pq_files"), files=True, suggestion="steady_state"),
     Flow("campaign", "summarize", CampaignSettings, Campaign, CAMPAIGN_STEPS, CAMPAIGN_STEPS[:7],

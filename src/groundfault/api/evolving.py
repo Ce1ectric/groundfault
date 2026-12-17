@@ -35,7 +35,7 @@ import pandas as pd
 
 from .. import i18n
 from ..i18n import tr
-from .core import Step, capture
+from .core import Step, WorkflowSettings, capture
 from .measurement import Measurement, MeasurementSettings
 from .workspace import DEMO_CAMPAIGN, Workspace
 
@@ -160,7 +160,7 @@ i18n.register({
 
 
 @dataclass
-class EvolvingFaultSettings:
+class EvolvingFaultSettings(WorkflowSettings):
     """What the evaluation of an evolving fault needs. Thresholds and options have the defaults of the library;
     margins and limits stay the user's.
 

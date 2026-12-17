@@ -54,7 +54,7 @@ def station(work):
 
 def test_the_steps_run_in_the_order_of_the_notebook(substation):
     m, steps = substation
-    assert list(steps) == list(MEASUREMENT_STEPS[:9])
+    assert list(steps) == list(MEASUREMENT_STEPS[:10])
     for key in ("open", "rms_trend", "pq", "evaluate", "voltages", "fault_current"):
         assert steps[key].ok, (key, steps[key].skipped, [x.text for x in steps[key].messages])
     assert steps["open"].has("roles") and steps["open"].has("diagnostics")
@@ -95,6 +95,7 @@ def test_a_step_needs_the_earlier_ones(work):
     with i18n.language("en"):
         assert m.evaluate().skipped.startswith("Open the recording first")
         assert m.station().skipped.startswith("Open the recording first")
+        assert m.station_frequency().skipped.startswith("Open the recording first")
         m.open()
         assert m.evaluate().skipped.startswith("First enter the steady-state interval")
         assert m.voltages().skipped.startswith("Evaluate the recording first")
@@ -114,13 +115,29 @@ def test_without_a_pq_measurement_the_step_is_skipped(work):
 
 def test_the_station_per_frequency_and_the_earthing_measurement(station):
     m, steps = station
-    assert steps["station"].ok and steps["station"].has("station_frequency")
-    assert steps["station"].has("station_frequency") and any(f.name == "station_frequency"
-                                                            for f in steps["station"].figures)
-    assert any("not set" in x.text for x in steps["station"].messages)            # no limits: no extrapolation
+    assert steps["station"].ok and steps["station"].has("station_metrics")
+    assert not steps["station"].has("station_frequency")              # the values per frequency: the next step
+    per_frequency = steps["station_frequency"]
+    assert per_frequency.ok and per_frequency.has("station_frequency")
+    assert any(f.name == "station_frequency" for f in per_frequency.figures)
+    assert any("not set" in x.text for x in per_frequency.messages)              # no limits: no extrapolation
     earthing = steps["earthing"]
     assert earthing.ok and earthing.has("measurements")
     assert m.has_comparison == earthing.has("earthing_comparison")
+
+
+def test_without_a_database_in_the_work_folder_the_one_configured_for_groundmeas(station, work, tmp_path,
+                                                                                  monkeypatch):
+    m, steps = station
+    monkeypatch.setattr(Workspace, "groundmeas_database", lambda self: None)
+    monkeypatch.delenv("GROUNDMEAS_DB", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))                     # no ~/.config/groundmeas/config.json
+    with i18n.language("en"):
+        assert m.earthing().skipped.startswith("groundmeas database not available")
+        monkeypatch.setenv("GROUNDMEAS_DB", str(work.folder / "demo_groundmeas.db"))
+        again = m.earthing()
+    assert again.ok and again.has("measurements") and again.has("earthing_ratio")
+    pd.testing.assert_frame_equal(again.table("earthing_ratio"), steps["earthing"].table("earthing_ratio"))
 
 
 def test_the_transformer_node_with_the_figures_of_the_report_as_svg(work, substation):
@@ -183,11 +200,10 @@ def test_the_groundmeas_entry_is_a_dry_run_by_default(station, work):
 
 
 def test_unknown_steps_and_options_are_errors(work):
-    m = Measurement(work, MeasurementSettings(file=SUB, groundmeas_export="yes"))
     with pytest.raises(ValueError, match="step"):
-        m.step("station_frequency")
-    with pytest.raises(ValueError, match="groundmeas_export"):
-        m.groundmeas_export()
+        Measurement(work, MeasurementSettings(file=SUB)).step("station_spectrum")
+    with pytest.raises(ValueError, match="groundmeas_export"):                   # when the settings are made
+        MeasurementSettings(file=SUB, groundmeas_export="yes")
 
 
 def test_texts_follow_the_language_of_the_call(work):

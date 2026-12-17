@@ -31,13 +31,13 @@ import pandas as pd
 from .. import i18n
 from ..evaluation import Intervals, Settings
 from ..i18n import tr
-from .core import Step, capture
+from .core import Step, WorkflowSettings, capture
 from .workspace import DEMO_CAMPAIGN, Workspace
 
 __all__ = ["MeasurementSettings", "Measurement", "MEASUREMENT_STEPS"]
 
-MEASUREMENT_STEPS = ("open", "rms_trend", "pq", "evaluate", "voltages", "fault_current", "station", "earthing",
-                     "transformer_node", "explorer", "checks", "export", "groundmeas_export")
+MEASUREMENT_STEPS = ("open", "rms_trend", "pq", "evaluate", "voltages", "fault_current", "station", "station_frequency",
+                     "earthing", "transformer_node", "explorer", "checks", "export", "groundmeas_export")
 """Steps of [`Measurement`][groundfault.api.Measurement] in the order of the notebook."""
 
 i18n.register({
@@ -53,9 +53,11 @@ i18n.register({
     "api.measurement.title_fault_current": {
         "en": "Fault current – harmonics per window and statistics over the steady-state interval",
         "de": "Fehlerstrom – Harmonische je Fenster und Statistik über den stationären Bereich"},
-    "api.measurement.title_station": {
-        "en": "Station: earth potential rise, touch voltage and currents, per frequency",
-        "de": "Station: Erdungsspannung, Berührungsspannung und Ströme, je Frequenz"},
+    "api.measurement.title_station": {"en": "Station: earth potential rise, touch voltage and currents",
+                                      "de": "Station: Erdungsspannung, Berührungsspannung und Ströme"},
+    "api.measurement.title_station_frequency": {
+        "en": "Station: earth potential rise and touch voltage per frequency",
+        "de": "Station: Erdungs- und Berührungsspannung je Frequenz"},
     "api.measurement.title_earthing": {"en": "Station: comparison with the earthing measurement (groundmeas)",
                                        "de": "Station: Vergleich mit der Erdungsmessung (groundmeas)"},
     "api.measurement.title_transformer_node": {
@@ -228,14 +230,11 @@ i18n.register({
     "api.measurement.description": {"en": "Description: {text}", "de": "Beschreibung: {text}"},
     "api.measurement.plan_items": {"en": "Values to be entered", "de": "Einzutragende Werte"},
     "api.measurement.plan_overview": {"en": "Overview of the entry", "de": "Übersicht des Eintrags"},
-    "api.measurement.groundmeas_export_option": {
-        "en": "groundmeas_export {value!r} (known: False, True, \"replace\")",
-        "de": "groundmeas_export {value!r} (bekannt: False, True, \"replace\")"},
 })
 
 
 @dataclass
-class MeasurementSettings:
+class MeasurementSettings(WorkflowSettings):
     """What section 1 of the notebook sets, under the names of its variables in lower case.
 
     Limits, margins and factors stay the user's: unset, the parts that need them are skipped with a hint.
@@ -293,7 +292,8 @@ class MeasurementSettings:
     groundmeas_db, groundmeas_location, groundmeas_measurements, groundmeas_export, groundmeas_uncertain,
     groundmeas_units, groundmeas_description, groundmeas_timezone, groundmeas_timestamp
         The earthing measurements in groundmeas and the entry of this measurement, as in the notebook
-        (``groundmeas_db`` default: the database of the work folder).
+        (``groundmeas_db`` default: the database of the work folder, without one the database configured for
+        groundmeas – ``GROUNDMEAS_DB`` or ``~/.config/groundmeas/config.json``).
     """
 
     campaign: str = DEMO_CAMPAIGN
@@ -572,20 +572,26 @@ class Measurement:
         return step
 
     def station(self) -> Step:
-        """The station: earth potential rise, touch voltage, shield and PEN currents, and per frequency with the
-        extrapolation to the limits and the LV network."""
-        from .. import interactive, report
+        """The station: earth potential rise, touch voltage, shield and PEN currents."""
+        from .. import report
         step = Step("station", self._title("station"))
         if not self._needs(step, evaluated=True):
             return step
-        res = self.res
         for name in ("station_metrics", "station_voltages", "station_currents"):
-            if name in res.tables and not res.tables[name].empty:
-                step.add_table(name, res.tables[name], report.table_title(name))
-        if res.tables.get("station_frequency", pd.DataFrame()).empty:
-            if not step.items:
-                step.skip(tr("api.measurement.no_station"))
+            if name in self.res.tables and not self.res.tables[name].empty:
+                step.add_table(name, self.res.tables[name], report.table_title(name))
+        return step if step.items else step.skip(tr("api.measurement.no_station"))
+
+    def station_frequency(self) -> Step:
+        """The station per frequency: earth potential rise and touch voltage with the extrapolation to the limits,
+        the PEN and shield currents and the LV network."""
+        from .. import interactive, report
+        step = Step("station_frequency", self._title("station_frequency"))
+        if not self._needs(step, evaluated=True):
             return step
+        res = self.res
+        if res.tables.get("station_frequency", pd.DataFrame()).empty:
+            return step.skip(tr("api.measurement.no_station"))
         step.add_table("station_frequency", res.table("station_frequency"), report.table_title("station_frequency"))
         if self.settings.limits:
             step.add_table("station_extrapolation", res.table("station_extrapolation"),
@@ -618,9 +624,7 @@ class Measurement:
             return step.skip(tr("api.measurement.no_station"))
         path = s.groundmeas_db or self.workspace.groundmeas_database()
         try:
-            db = earthing.Database(str(path)) if path else None
-            if db is None:
-                raise FileNotFoundError("–")
+            db = earthing.Database(str(path) if path else None)       # None: as configured for groundmeas
         except (FileNotFoundError, ValueError) as ex:
             return step.skip(tr("api.measurement.no_database", error=ex))
         try:
@@ -858,8 +862,6 @@ class Measurement:
         from .. import earthing
         s = self.settings
         step = Step("groundmeas_export", self._title("groundmeas_export"))
-        if s.groundmeas_export not in (False, True, "replace"):
-            raise ValueError(tr("api.measurement.groundmeas_export_option", value=s.groundmeas_export))
         if not self._needs(step, evaluated=True):
             return step
         path = s.groundmeas_db or self.workspace.groundmeas_database()
@@ -898,6 +900,6 @@ class Measurement:
             raise ValueError("step %r (known: %s)" % (key, ", ".join(MEASUREMENT_STEPS)))
         return getattr(self, "assess_pq" if key == "pq" else key)()
 
-    def run(self, steps: Sequence[str] = MEASUREMENT_STEPS[:9]) -> List[Step]:
+    def run(self, steps: Sequence[str] = MEASUREMENT_STEPS[:10]) -> List[Step]:
         """Run several steps in order (default: from opening the file to the transformer node)."""
         return [self.step(k) for k in steps]

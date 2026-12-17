@@ -30,7 +30,7 @@ import pandas as pd
 
 from .. import i18n
 from ..i18n import tr
-from .core import Step, capture
+from .core import Step, WorkflowSettings, capture
 from .workspace import DEMO_CAMPAIGN, Workspace
 
 __all__ = ["CampaignSettings", "Campaign", "CAMPAIGN_STEPS", "demo_measurements", "measurements_from_results"]
@@ -252,9 +252,6 @@ i18n.register({
     "api.campaign.report_basis": {"en": "assessment with {basis} · {figures} figures",
                                   "de": "Bewertung mit {basis} · {figures} Abbildungen"},
     "api.campaign.placeholder": {"en": "to fill in Word: {text}", "de": "in Word zu füllen: {text}"},
-    "api.campaign.groundmeas_export_option": {
-        "en": "groundmeas_export {value!r} (known: False, True, \"replace\")",
-        "de": "groundmeas_export {value!r} (bekannt: False, True, \"replace\")"},
     "api.campaign.demo_name": {"en": "Measurement {n} ({what})", "de": "Messung {n} ({what})"},
 })
 
@@ -294,7 +291,7 @@ def measurements_from_results(workspace: Workspace, campaign: str) -> List[Dict[
 
 
 @dataclass
-class CampaignSettings:
+class CampaignSettings(WorkflowSettings):
     """What section 1 of the notebook sets, under the names of its variables in lower case.
 
     Limits, margins, factors and the earthing impedance stay the user's: unset, the parts that need them are
@@ -326,7 +323,8 @@ class CampaignSettings:
         Limits, margins and factors – defined by you.
     groundmeas_db, groundmeas_export, groundmeas_uncertain, groundmeas_units
         The earthing measurements in groundmeas and the entries of the campaign (``groundmeas_db`` default: the
-        database of the work folder).
+        database of the work folder, without one the database configured for groundmeas – ``GROUNDMEAS_DB`` or
+        ``~/.config/groundmeas/config.json``).
     resistive : dict
         The data of your network for the resistive approach (keys in ``RESISTIVE_KEYS``).
     export_formats : tuple of str
@@ -532,7 +530,7 @@ class Campaign:
     # ------------------------------------------------------------------ 3 equivalent sources
     def equivalent_source(self) -> Step:
         """The fitted and the measured equivalent source per order; ``source`` selects the result."""
-        from .. import equivalent_source, legacy
+        from .. import equivalent_source
         s = self.settings
         step = Step("equivalent_source", tr("api.campaign.title_equivalent_source"))
         self.series = self.measured = self.main = self.other = None
@@ -542,8 +540,6 @@ class Campaign:
                    for m in self.substation]
         if not entries:
             return step.skip(tr("api.campaign.no_series"))
-        legacy.check_option("source", s.source, ("measured", "fitted"))
-        legacy.check_option("source_impedance", s.source_impedance, ("median", "smallest"))
         with capture(step):
             tests = equivalent_source.load_series(entries)
             if len({complex(e["Z"]) for e in entries}) >= 2:
@@ -813,9 +809,7 @@ class Campaign:
         db = None
         path = s.groundmeas_db or self.workspace.groundmeas_database()
         try:
-            if not path:
-                raise FileNotFoundError("–")
-            db = earthing.Database(str(path))
+            db = earthing.Database(str(path) if path else None)       # None: as configured for groundmeas
         except (FileNotFoundError, ValueError) as ex:
             step.info(tr("api.campaign.no_database", error=ex))
         try:
@@ -968,8 +962,6 @@ class Campaign:
         from .. import earthing, sites
         s = self.settings
         step = Step("groundmeas_export", tr("api.campaign.title_groundmeas_export"))
-        if s.groundmeas_export not in (False, True, "replace"):
-            raise ValueError(tr("api.campaign.groundmeas_export_option", value=s.groundmeas_export))
         self.plans = {}
         if not self._needs(step):
             return step
