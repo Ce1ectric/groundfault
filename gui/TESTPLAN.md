@@ -54,6 +54,7 @@ whole plan takes a few minutes; the workflows run on their demo data.
 | U-08 | Options on the command line | language, folder, port, browser; the app listens on 127.0.0.1; `--demo` and `--folder` exclude each other | `test_units.py::test_the_command_line` |
 | U-09 | The texts of the GUI | every text in German and English | `test_units.py::test_both_languages_have_every_text` |
 | U-10 | The rows of a table | numbers stay numbers, codes are translated, headers are the column labels of the library | `test_units.py::test_rows_keep_the_numbers_and_translate_the_codes` |
+| U-11 | A column of numbers and words (an order and a sum row) | the cells are shown as they are, none as "Invalid Number" | `test_units.py::test_a_column_of_numbers_and_words_is_shown_as_it_is` |
 | F-01 | The form of each workflow | one input and one help text for every field of its settings | `test_forms.py::test_every_field_has_an_input_and_a_help_text` |
 | F-02 | The kind of input | follows the type of the field (switch, choice, number, whole number, text, value) | `test_forms.py::test_the_kind_of_input_follows_the_annotation` |
 | F-03 | A field with named options | a choice of exactly these options | `test_forms.py::test_a_text_option_is_a_choice_of_its_values` |

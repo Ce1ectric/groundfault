@@ -46,6 +46,15 @@ def test_typed_text_that_is_no_number(typed):
         parse_number(typed)
 
 
+def test_a_column_of_numbers_and_words_is_shown_as_it_is():
+    """The grid would take the kind of a column from its first row and call a word in it an invalid number."""
+    frame = pd.DataFrame({"order": [5, 7, "I_H"], "name": ["a", "b", "c"], "I_A": [1.0, 2.0, 3.0]})
+    defs = {d["field"]: d for d in column_defs(frame, "de")}
+    assert defs["order"]["cellDataType"] is False and defs["name"]["cellDataType"] is False
+    assert "cellDataType" not in defs["I_A"] and defs["I_A"]["type"] == "numericColumn"
+    assert [r["order"] for r in rows(frame, "de")] == [5, 7, "I_H"]
+
+
 def test_headers_keep_their_longest_word():
     assert header_min_width("Berührungsspannung_V") == 8 * len("Berührungsspannung") + 40
 

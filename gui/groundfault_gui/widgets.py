@@ -144,6 +144,8 @@ def column_defs(frame: pd.DataFrame, language: str, digits: int = DIGITS) -> Lis
         elif pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_complex_dtype(dtype):
             definition["type"] = "numericColumn"
             definition[":valueFormatter"] = number_formatter(locale, digits)
+        else:                                                  # words, or numbers and words (an order and "I_H"):
+            definition["cellDataType"] = False                 # shown as they are, the grid infers no kind
         out.append(definition)
     return out
 
