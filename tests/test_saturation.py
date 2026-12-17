@@ -126,6 +126,37 @@ def test_the_crests_of_a_healthy_phase_are_no_plateaus(tmp_path):
     assert not any("Saturation" in h for h in res.hints) and res.table("saturation").empty
 
 
+
+@pytest.mark.parametrize("phase", [0.0, 60.0, 120.0, 180.0, 240.0, 300.0])
+def test_a_crest_flattened_by_the_third_harmonic_is_no_plateau_but_its_clip_is(phase):
+    """The current in a PEN conductor carries the third harmonic of the LV loads: its crests are flat or have two
+    humps, and a few samples stay in the band below the largest value with little change, as on a plateau. Such a
+    crest enters the band with the slope its curvature gives there; a clipped signal enters it with the slope of its
+    flank."""
+    t = np.arange(int(0.4 * FS)) / FS
+    w = 2 * np.pi * 50.0
+    y = 30 * np.sin(w * t) + 13 * np.sin(3 * w * t + np.radians(phase)) + 4 * np.sin(5 * w * t + 1.0)
+    noise = np.random.default_rng(1).normal(0.0, 0.01, len(t))
+    assert saturation.find_limits(y + noise, FS, both=False) is None
+    lo, hi = 0.85 * y.min(), 0.85 * y.max()
+    assert saturation.find_limits(np.clip(y, lo, hi) + noise, FS) == pytest.approx((lo, hi), abs=0.05)
+
+
+def test_the_pen_currents_of_the_demo_station_have_no_plateau(tmp_path):
+    """The demo campaign's station: the PEN current to the LV feeders with the third harmonic of the loads showed a
+    plateau in the steady state."""
+    cfg = str(tmp_path / "station.cfg")
+    demo.make_station_recording(cfg, duration=8.0, t_on=2.0, t_off=5.5, with_voltages=True,
+                                lv_network=dict(R_LV=4.0, X_LV1=0.4),
+                                r_per_order={1: demo.polar(0.5, -10.0), 3: demo.polar(0.45, -15.0),
+                                             5: demo.polar(0.4, -20.0), 7: demo.polar(0.35, -25.0),
+                                             11: demo.polar(0.3, -30.0)})          # as in demo.make_campaign
+    rec = open_recording(cfg)
+    x = rec.read(0, rec.n)
+    for k, name in enumerate(rec.channel_names):
+        assert saturation.find_limits(x[:, k], rec.fs, both=False) is None, name
+
+
 # ---------------------------------------------------------------- reconstruction
 def test_reconstruction_with_the_earth_potential_rise(evolving, sensors):
     """Two sensors that clip at a quarter of the peak: the current comes back within a few amperes."""
