@@ -7,7 +7,7 @@ Usage::
 
 Starts ``groundfault-gui`` with the demo campaign (English layout and page) on a free port of this computer, opens it
 in Chromium through Playwright and saves ``gui_measurement.png``: the measurement tab with the settings of the demo
-and the steps to run. Needs the GUI (``pip install -e ./gui``) and Playwright with its Chromium
+in their groups. Needs the GUI (``pip install -e ./gui``) and Playwright with its Chromium
 (``python -m playwright install chromium``); ``--chromium`` or ``GROUNDFAULT_GUI_CHROMIUM`` names another Chromium.
 """
 import argparse
@@ -81,7 +81,7 @@ def main(argv=None):
                 page.get_by_role("tab", name="Measurement", exact=True).click()
                 panel = page.locator(".gf-panel-measurement")
                 panel.get_by_role("button", name="Run").wait_for()
-                panel.get_by_text("More settings").first.wait_for()
+                panel.get_by_text("Measurement data").first.wait_for()
                 page.wait_for_timeout(500)                          # fonts and the last layout
                 path = os.path.join(a.out, "gui_measurement.png")
                 page.screenshot(path=path)

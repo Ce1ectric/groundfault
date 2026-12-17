@@ -6,6 +6,46 @@ All notable changes to groundfault are documented in this file. The format is ba
 
 ## [Unreleased]
 
+The forms of `groundfault-gui` for users who do not program, and the errors found when the GUI was tested by hand on
+macOS with the demo campaign.
+
+### Changed
+
+- **Forms of the GUI in words.** Every field has a label with its unit (*Additional impedance Z_F in Ω*) instead of
+  the name of its variable, a help text in German and English on pointing at it, and its place in a group
+  (*Measurement data*, *Analysis intervals*, *Network data* …). Nothing is written in Python notation any more: a
+  range is two numbers, several values are separated by semicolons, values per order or channel and lists of entries
+  are tables with rows to add and delete, options are words. Voltages are entered in kV, apparent power in MVA,
+  shares in %. A few fields for experts (time offset between subsystems, intervals per measurement, settings per
+  stage, sensors, lost channels) keep the notation of the notebook and say so in their help.
+- The steps of a workflow are numbered and set in rows and columns, with *All* and *None*.
+- *Run* checks the form first: required fields, numbers and their ranges, the order of a range, an order entered
+  twice, the recording in the campaign. What is wrong is marked at its field with the reason in words; nothing runs.
+- Choosing a recording takes its additional impedance and its analysis intervals from the register of measurements
+  (in the demo campaign: from the demo) into the form.
+- A step that breaks off gives its reason as a sentence with the labels of the form; the name of the Python error is
+  shown only for an error that was not expected. Results that belong to earlier settings are marked.
+- Tables of the GUI name the unit of a column in words, and a column is as wide as its cells need.
+- A work folder with the demo campaign opens in the demo campaign; *Open* without a path says what is missing.
+- `groundfault.api`: the settings of a workflow refuse numbers outside their range when they are made – a negative
+  additional impedance, a quantile or a share outside 0 … 1, an analysis interval that ends before it starts.
+  `groundfault.api.ranges(cls)` names the ranges.
+
+### Fixed
+
+- GUI on macOS: the export step broke off, because Matplotlib's window backend makes figures in the main thread
+  only. The `JobRunner` switches to the backend without a window when its first job starts.
+- GUI: the demo values of the measurement fit only one of the two demo recordings; the other one broke off with an
+  interval outside the recording. The intervals now follow the chosen recording.
+- GUI: a negative additional impedance was evaluated and exported.
+- GUI: the sum rows of the forecast tables showed "Invalid Number" in the column of the order.
+- GUI: *Run* without a recording started and broke off. In the demo work folder the form was empty after loading the
+  page again, because a later campaign than the demo was chosen.
+
+### Internal
+
+- The GUI tests run on macOS as well as on Linux in the CI, with the Matplotlib backend of the platform.
+
 ## [3.8.0] - 2026-12-17
 
 A minor version with a graphical user interface, a forecast that concentrates on two methods, and saturated sensors of
