@@ -16,8 +16,8 @@ Examples
 >>> step.add_text("one recording")
 >>> step.add_table("values", pd.DataFrame({"I_A": [1.5]}), "Values")
 >>> step.warning("check the clamp")
->>> [type(item).__name__ for item in step.items], step.table("values")["I_A"].iloc[0]
-(['Text', 'Table', 'Message'], np.float64(1.5))
+>>> [type(item).__name__ for item in step.items], step.table("values")["I_A"].tolist()
+(['Text', 'Table', 'Message'], [1.5])
 """
 from __future__ import annotations
 
