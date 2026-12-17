@@ -308,11 +308,15 @@ class EvolvingFault:
     ----------
     rec, roles, corrections, t, signals
         The recording, its channel roles and corrections, the time vector and ``{short name: samples}``.
+    known : dict
+        ``{short name: sensor model}`` of the channels whose sensors the recording describes.
     stage_table, fault_stages, kinds, single
         The ranges of the recording, the [`Stage`][groundfault.stages.Stage] of every range of the fault, their
         kinds and the single-phase stage (None without one).
     rest, zero, free
         Ranges without current before the fault and after the clearance, and the free response of the sensors.
+    fit_start : float
+        Start of the first stage after the single-phase one, in s (None without one).
     scan : pandas.DataFrame
         Saturated ranges and artefacts of every channel.
     measurement : Measurement
@@ -321,8 +325,9 @@ class EvolvingFault:
         The models of the sensors of the fault current.
     methods : dict
         ``{method: array or Reconstruction}`` – the fault current of every method, best evidence first.
-    evidence_table, result, ratios
-        The methods per stage and order, the [`StageResult`][groundfault.stages.StageResult] and the ratios.
+    evidence_table, result, ratios, figure_ratios
+        The methods per stage and order, the [`StageResult`][groundfault.stages.StageResult], the ratios and those
+        of the figure ``{voltage: ratios}``.
     """
 
     def __init__(self, workspace: Workspace, settings: EvolvingFaultSettings) -> None:

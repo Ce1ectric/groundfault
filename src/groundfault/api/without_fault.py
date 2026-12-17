@@ -31,7 +31,7 @@ import pandas as pd
 
 from .. import i18n
 from ..i18n import tr
-from .core import Step, WorkflowSettings, capture
+from .core import Step, WorkflowSettings, assess_pq, capture
 from .workspace import Workspace
 
 __all__ = ["WithoutFaultSettings", "WithoutFault", "WITHOUT_FAULT_STEPS"]
@@ -268,16 +268,21 @@ class WithoutFault:
 
     Attributes
     ----------
-    recs, roles : list
-        The recordings with the corrections of their campaign and their channel roles.
+    files, recs, roles : list
+        The recording files, the recordings with the corrections of their campaign and their channel roles.
     z_hv, z_t, z_up : dict
         ``{order: impedance}`` of the HV network, the transformer and the upstream impedance in Ω.
+    network_table, zt_table, upstream_table, ct_table : pandas.DataFrame
+        The upstream impedance per order, the transformer from the recordings, the check of the upstream impedance
+        and the angle error of the current transformers (None where not found).
     v3_table, v3_pooled : pandas.DataFrame
         V3 per recording (or section) and pooled.
     z_mv : dict
         The pooled MV network ``{order: impedance}``.
     comparison, series, quantiles
         The forecast with the pooled MV network, and per recording with its quantile.
+    pq : groundfault.pq.PQAssessment
+        The PQ measurement of ``pq_files`` (None without one).
     """
 
     def __init__(self, workspace: Workspace, settings: WithoutFaultSettings) -> None:
@@ -464,18 +469,11 @@ class WithoutFault:
         return step
 
     def _voltages(self, step: Step) -> Optional[Dict[int, float]]:
-        from .. import pq
         s = self.settings
         voltages = dict(s.voltages) if s.voltages else None
         self.pq = None
         if s.pq_files:
-            files = [self.path(p) for p in ([s.pq_files] if isinstance(s.pq_files, (str, Path)) else s.pq_files)]
-            self.pq = q = pq.assess(pq.read(files, timezone=s.pq_timezone), quantile=s.pq_quantile,
-                                    **(dict(factors=dict(s.pq_factors)) if s.pq_factors
-                                       else dict(factor=s.pq_safety_factor)))
-            step.add_text(q.summary(), "plain")
-            for h in q.hints:
-                step.info(h)
+            self.pq = q = assess_pq(step, s, self.workspace.folder, s.pq_quantile)
             if q.valid:
                 voltages = q.voltages() if q.reference == "LE" else {m: u / 3 ** 0.5 for m, u in q.voltages().items()
                                                                        if m % 3}

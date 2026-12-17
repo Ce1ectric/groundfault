@@ -30,7 +30,7 @@ import pandas as pd
 
 from .. import i18n, legacy
 from ..i18n import tr
-from .core import Step, WorkflowSettings, capture
+from .core import Step, WorkflowSettings, assess_pq, capture, interactive_figure
 from .workspace import DEMO_CAMPAIGN, DEMO_DATABASE, Workspace
 
 __all__ = ["CampaignSettings", "Campaign", "CAMPAIGN_STEPS", "demo_measurements", "measurements_from_results"]
@@ -409,14 +409,6 @@ class CampaignSettings(WorkflowSettings):
         return cls(**values)
 
 
-def _figure(build, *args, **kwargs):
-    """A Plotly figure of [`groundfault.interactive`], or None without Plotly."""
-    try:
-        return build(*args, **kwargs)
-    except ImportError:
-        return None
-
-
 class Campaign:
     """The evaluation of a campaign, step by step as in the notebook.
 
@@ -433,8 +425,19 @@ class Campaign:
         The loaded results by the name of the measurement.
     series, measured, main, other
         The fitted and the measured equivalent source, the result (``source``) and the comparison.
-    pq, scaling, stations, comparisons, reduction
-        What the later steps found (None or empty until the step ran).
+    loo, mc
+        Leave-one-out and Monte Carlo of the result at Z_E.
+    pq, pq_levels, pq_comparison
+        The PQ assessment, the pre-fault levels of the tests and their place in its distribution.
+    u95, u95_reference, thd95_percent, pq_safety_factor, resistive
+        The scaling inputs: those of the settings, replaced by a valid PQ measurement.
+    scaling, pq_scaling_table
+        The scaling of the residual current at Z_E and its methods with the PQ measurement.
+    stations, comparisons, reduction, plans
+        The station measurements per frequency, their comparison with groundmeas, the reduction factors and the
+        planned (or written) entries in groundmeas.
+
+    Every attribute is None or empty until its step ran.
     """
 
     def __init__(self, workspace: Workspace, settings: CampaignSettings) -> None:
@@ -626,7 +629,7 @@ class Campaign:
                 a, b = main.Z_range
                 step.add_text(tr("api.campaign.within" if a <= abs(s.z_e) <= b else "api.campaign.outside", a=a, b=b),
                               "plain")
-        step.add_figure("source_fit", _figure(interactive.source_fit, main, s.z_e, comparison=self.other),
+        step.add_figure("source_fit", interactive_figure(interactive.source_fit, main, s.z_e, comparison=self.other),
                         tr("api.campaign.source_fit"))
         step.data.update(monte_carlo=self.mc, loo=self.loo)
         return step
@@ -645,15 +648,8 @@ class Campaign:
             return step
         if not s.pq_files:
             return step.skip(tr("api.campaign.no_pq"))
-        files = [self.campaign_folder / p for p in ([s.pq_files] if isinstance(s.pq_files, (str, Path))
-                                                    else s.pq_files)]
+        self.pq = q = assess_pq(step, s, self.campaign_folder, s.pq_quantile)
         with capture(step):
-            self.pq = q = pq.assess(pq.read(files, timezone=s.pq_timezone), quantile=s.pq_quantile,
-                                    **(dict(factors=dict(s.pq_factors)) if s.pq_factors
-                                       else dict(factor=s.pq_safety_factor)))
-            step.add_text(q.summary(), "plain")
-            for h in q.hints:
-                step.info(h)
             step.add_table("pq_quantiles", q.table().query("order >= 2"), tr("api.campaign.pq_quantiles"))
             step.add_table("pq_summary", q.summary_table(), tr("api.campaign.pq_summary"))
             if q.valid:
@@ -745,7 +741,7 @@ class Campaign:
                               "plain")
         if not s.limits:
             step.info(tr("api.campaign.no_limits"))
-        step.add_figure("ires_ze", _figure(interactive.ires_ze, main, s.z_e_max, tuple(s.limits), self.scaling,
+        step.add_figure("ires_ze", interactive_figure(interactive.ires_ze, main, s.z_e_max, tuple(s.limits), self.scaling,
                                            comparison=self.other), tr("api.campaign.ires_ze"))
 
     def _resistive(self, step: Step, campaign) -> None:
@@ -834,7 +830,7 @@ class Campaign:
         s, key = self.settings, slug(n)
         step.add_text("### %s" % n)
         step.add_table("station_frequency_" + key, e.table("station_frequency"))
-        step.add_figure("station_frequency_" + key, _figure(interactive.station_frequency, e),
+        step.add_figure("station_frequency_" + key, interactive_figure(interactive.station_frequency, e),
                         tr("api.campaign.station_figure", name=n))
         if not e.tables.get("station_lv_network", pd.DataFrame()).empty:
             step.add_table("station_lv_network_eff_" + key, e.table("station_lv_network_eff"),
@@ -863,7 +859,7 @@ class Campaign:
         if len(ratio):
             step.add_table("earthing_ratio_" + key, ratio)
         if long_df["source"].isin([earthing.SOURCE_INJECTION, earthing.SOURCE_GROUNDMEAS_FAULT]).any():
-            step.add_figure("earthing_comparison_" + key, _figure(interactive.earthing_comparison, long_df, ratio))
+            step.add_figure("earthing_comparison_" + key, interactive_figure(interactive.earthing_comparison, long_df, ratio))
         rf, rf_eff = earthing.reduction_factor(e, response, reference_current_A=s.reference_current, U_Tp=s.u_tp,
                                                F=s.f_factor, r_typical=s.r_typical)
         not_set = [v for v, c in (("reference_current", "reference_current_A"), ("u_tp", "U_Tp_V"),
@@ -876,11 +872,11 @@ class Campaign:
         if len(rf_eff):
             step.add_table("reduction_factor_eff_" + key, rf_eff, tr("api.campaign.reduction"))
             step.add_table("reduction_factor_" + key, rf)
-            step.add_figure("reduction_factor_" + key, _figure(interactive.reduction_factor, rf, rf_eff))
+            step.add_figure("reduction_factor_" + key, interactive_figure(interactive.reduction_factor, rf, rf_eff))
         if len(lvc):
             step.add_table("lv_network_check_eff_" + key, lvc_eff, tr("api.campaign.lv_check"))
             step.add_table("lv_network_check_" + key, lvc)
-            step.add_figure("lv_network_" + key, _figure(interactive.lv_network, e.table("station_lv_network"), lvc))
+            step.add_figure("lv_network_" + key, interactive_figure(interactive.lv_network, e.table("station_lv_network"), lvc))
         for h in earthing.reduction_hints(rf_eff, lvc):
             step.warning("%s: %s" % (n, h))
 

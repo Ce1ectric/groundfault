@@ -31,7 +31,7 @@ import pandas as pd
 from .. import i18n
 from ..evaluation import Intervals, Settings
 from ..i18n import tr
-from .core import Step, WorkflowSettings, capture
+from .core import Step, WorkflowSettings, assess_pq, capture, interactive_figure
 from .workspace import DEMO_CAMPAIGN, DEMO_DATABASE, Workspace
 
 __all__ = ["MeasurementSettings", "Measurement", "MEASUREMENT_STEPS"]
@@ -364,14 +364,6 @@ class MeasurementSettings(WorkflowSettings):
         return cls(**values)
 
 
-def _figure(build, *args, **kwargs):
-    """A Plotly figure of [`groundfault.interactive`], or None without Plotly."""
-    try:
-        return build(*args, **kwargs)
-    except ImportError:
-        return None
-
-
 class Measurement:
     """The evaluation of one recording, step by step as in the notebook.
 
@@ -384,12 +376,17 @@ class Measurement:
 
     Attributes
     ----------
-    rec, roles, corrections, res, scan, pq
-        What the steps found: the recording, its channel roles and corrections, the result of the evaluation, the
-        scan for disturbed states and the PQ assessment (None until the step ran).
-    comparison, ratio, reduction, reduction_eff, trend, vcurve, plan
-        The comparison with groundmeas and the reduction factor, the fundamental trend and the resonance curve, the
-        planned entry in groundmeas.
+    rec, roles, corrections, site, res, scan, pq
+        What the steps found: the recording, its channel roles and corrections, its measuring site, the result of
+        the evaluation, the scan for disturbed states and the PQ assessment (None until the step ran).
+    evaluation_settings : groundfault.Settings
+        The settings of the evaluation – with the scaling of a valid PQ measurement.
+    comparison, ratio, reduction, reduction_eff, lv_check, lv_check_eff
+        The comparison with groundmeas, the reduction factor and the check of the LV network (also with the
+        effective earthing impedance).
+    signal_explorer, trend, vcurve, plan
+        The signal explorer, the fundamental trend and the resonance curve, the planned (or written) entry in
+        groundmeas.
     """
 
     def __init__(self, workspace: Workspace, settings: MeasurementSettings) -> None:
@@ -485,10 +482,10 @@ class Measurement:
                 step.data["suggestion"] = self.scan.suggestion()
             except ValueError as ex:
                 step.info(str(ex))
-        step.add_figure("rms_values", _figure(interactive.rms_values, self.rec, self.roles, intervals=intervals,
+        step.add_figure("rms_values", interactive_figure(interactive.rms_values, self.rec, self.roles, intervals=intervals,
                                               disturbances=self.scan), tr("api.measurement.rms_figure"))
         if self.settings.show_envelope:
-            step.add_figure("overview", _figure(interactive.overview, self.rec, self.roles, intervals=intervals),
+            step.add_figure("overview", interactive_figure(interactive.overview, self.rec, self.roles, intervals=intervals),
                             tr("api.measurement.envelope_figure"))
         return step
 
@@ -496,21 +493,12 @@ class Measurement:
     def assess_pq(self) -> Step:
         """The PQ measurement of the busbar: quantiles per order and of the THD; with a valid one the harmonic
         content of the evaluation is scaled."""
-        from .. import pq
         s = self.settings
         step = Step("pq", self._title("pq"))
         self.pq = None
         if not s.pq_files:
             return step.skip(tr("api.measurement.no_pq"))
-        files = [self.campaign_folder / p for p in ([s.pq_files] if isinstance(s.pq_files, (str, Path))
-                                                    else s.pq_files)]
-        with capture(step):
-            self.pq = pq.assess(pq.read(files, timezone=s.pq_timezone), quantile=s.pq_quantile,
-                                **(dict(factors=dict(s.pq_factors)) if s.pq_factors
-                                   else dict(factor=s.pq_safety_factor)))
-        step.add_text(self.pq.summary(), "plain")
-        for h in self.pq.hints:
-            step.info(h)
+        self.pq = assess_pq(step, s, self.campaign_folder, s.pq_quantile)
         self.evaluation_settings = s.evaluation()
         if self.pq.valid:
             self.evaluation_settings = replace(self.evaluation_settings, **self.pq.settings())
@@ -560,7 +548,7 @@ class Measurement:
         if "voltage" not in self.res.values:
             return step.skip(tr("api.measurement.no_voltages"))
         step.add_table("voltage_metrics", self.res.table("voltage_metrics"))
-        step.add_figure("voltage_spectrum", _figure(interactive.voltage_spectrum, self.res))
+        step.add_figure("voltage_spectrum", interactive_figure(interactive.voltage_spectrum, self.res))
         return step
 
     def fault_current(self) -> Step:
@@ -571,8 +559,8 @@ class Measurement:
             return step
         if not self.res.roles.has("i_res"):
             return step.skip(tr("api.measurement.no_fault_current"))
-        step.add_figure("window_spectrum", _figure(interactive.window_spectrum, self.res))
-        step.add_figure("harmonics_time", _figure(interactive.harmonics_time, self.res))
+        step.add_figure("window_spectrum", interactive_figure(interactive.window_spectrum, self.res))
+        step.add_figure("harmonics_time", interactive_figure(interactive.harmonics_time, self.res))
         if not self.res.table("coil_currents").empty:
             step.add_table("coil_currents", self.res.table("coil_currents"))
         step.add_table("statistics", self.res.table("statistics"))
@@ -605,7 +593,7 @@ class Measurement:
                            tr("api.measurement.extrapolation"))
         else:
             step.info(tr("api.measurement.no_limits"))
-        step.add_figure("station_frequency", _figure(interactive.station_frequency, res),
+        step.add_figure("station_frequency", interactive_figure(interactive.station_frequency, res),
                         tr("api.measurement.station_figure"))
         if not res.tables.get("station_currents_frequency", pd.DataFrame()).empty:
             step.add_table("station_currents_frequency", res.table("station_currents_frequency"),
@@ -613,7 +601,7 @@ class Measurement:
         if not res.tables.get("station_lv_network", pd.DataFrame()).empty:
             step.add_table("station_lv_network", res.table("station_lv_network"), tr("api.measurement.lv_network"))
             step.add_table("station_lv_network_eff", res.table("station_lv_network_eff"))
-            step.add_figure("lv_network", _figure(interactive.lv_network, res.table("station_lv_network")),
+            step.add_figure("lv_network", interactive_figure(interactive.lv_network, res.table("station_lv_network")),
                             tr("api.measurement.lv_figure"))
         return step
 
@@ -664,7 +652,7 @@ class Measurement:
                 if len(self.ratio):
                     step.add_table("earthing_ratio", self.ratio, tr("api.measurement.ratio"))
                 if self.has_comparison:
-                    step.add_figure("earthing_comparison", _figure(interactive.earthing_comparison, self.comparison,
+                    step.add_figure("earthing_comparison", interactive_figure(interactive.earthing_comparison, self.comparison,
                                                                    self.ratio), tr("api.measurement.comparison_figure"))
                 else:
                     step.info(tr("api.measurement.no_match", location=location))
@@ -680,13 +668,13 @@ class Measurement:
                 if len(self.reduction_eff):
                     step.add_table("reduction_factor_eff", self.reduction_eff, tr("api.measurement.reduction_factor"))
                     step.add_table("reduction_factor", self.reduction, tr("api.measurement.reduction_factor_order"))
-                    step.add_figure("reduction_factor", _figure(interactive.reduction_factor, self.reduction,
+                    step.add_figure("reduction_factor", interactive_figure(interactive.reduction_factor, self.reduction,
                                                                 self.reduction_eff))
                 self.lv_check, self.lv_check_eff = earthing.check_lv_network(res, response)
                 if len(self.lv_check):
                     step.add_table("lv_network_check_eff", self.lv_check_eff, tr("api.measurement.lv_check"))
                     step.add_table("lv_network_check", self.lv_check)
-                    step.add_figure("lv_network_check", _figure(interactive.lv_network,
+                    step.add_figure("lv_network_check", interactive_figure(interactive.lv_network,
                                                                 res.table("station_lv_network"), self.lv_check))
                 for h in earthing.reduction_hints(self.reduction_eff, self.lv_check):
                     step.warning(h)
@@ -730,7 +718,7 @@ class Measurement:
             return step
         with capture(step):
             self.signal_explorer = explorer.explorer(self.rec, self.res, alignment=self.settings.alignment)
-        step.add_figure("overview", _figure(self.signal_explorer.overview), tr("api.measurement.explorer_overview"))
+        step.add_figure("overview", interactive_figure(self.signal_explorer.overview), tr("api.measurement.explorer_overview"))
         step.data.update(times=dict(self.signal_explorer.times), channels=list(self.signal_explorer.defaults))
         return step
 
@@ -742,9 +730,9 @@ class Measurement:
         if self.signal_explorer is None:
             return step.skip(tr("api.measurement.not_open"))
         ex = self.signal_explorer
-        step.add_figure("instantaneous", _figure(ex.instantaneous, t0, t1, channels),
+        step.add_figure("instantaneous", interactive_figure(ex.instantaneous, t0, t1, channels),
                         tr("api.measurement.instantaneous"))
-        step.add_figure("spectrum", _figure(ex.spectrum, t0, t1, channels), tr("api.measurement.spectrum"))
+        step.add_figure("spectrum", interactive_figure(ex.spectrum, t0, t1, channels), tr("api.measurement.spectrum"))
         step.add_table("excerpt", ex.table(t0, t1, channels), tr("api.measurement.excerpt_table"))
         return step
 
@@ -758,7 +746,7 @@ class Measurement:
         self.trend = self.vcurve = None
         if not self._needs(step, evaluated=True):
             return step
-        step.add_figure("frequency_diagnosis", _figure(interactive.frequency_diagnosis, self.rec, self.res),
+        step.add_figure("frequency_diagnosis", interactive_figure(interactive.frequency_diagnosis, self.rec, self.res),
                         tr("api.measurement.frequency_diagnosis"))
         path = self.campaign_folder / s.rms_file if s.rms_file else None
         if path is not None and not path.is_file():
@@ -816,25 +804,25 @@ class Measurement:
                                        str(figures_folder / (name + "_v_curve")), s.export_formats, close=True)
             extra = {}
             if not res.tables.get("station_frequency", pd.DataFrame()).empty:
-                extra[tr("api.measurement.station_figure")] = _figure(interactive.station_frequency, res)
+                extra[tr("api.measurement.station_figure")] = interactive_figure(interactive.station_frequency, res)
             if self.has_comparison:
                 figures += report.save(report.earthing_comparison(self.comparison, self.ratio),
                                        str(figures_folder / (name + "_earthing_comparison")), s.export_formats,
                                        close=True)
-                extra[tr("api.measurement.comparison_figure")] = _figure(interactive.earthing_comparison,
+                extra[tr("api.measurement.comparison_figure")] = interactive_figure(interactive.earthing_comparison,
                                                                          self.comparison, self.ratio)
             if len(self.reduction_eff):
                 figures += report.save(report.reduction_factor(self.reduction, self.reduction_eff),
                                        str(figures_folder / (name + "_reduction_factor")), s.export_formats,
                                        close=True)
-                extra[tr("api.measurement.reduction_factor_order")] = _figure(
+                extra[tr("api.measurement.reduction_factor_order")] = interactive_figure(
                     interactive.reduction_factor, self.reduction, self.reduction_eff)
             if not res.tables.get("station_lv_network", pd.DataFrame()).empty:
                 if len(self.lv_check):
                     figures += report.save(report.lv_network(res.table("station_lv_network"), self.lv_check),
                                            str(figures_folder / (name + "_lv_network_injection")), s.export_formats,
                                            close=True)
-                extra[tr("api.measurement.lv_figure")] = _figure(
+                extra[tr("api.measurement.lv_figure")] = interactive_figure(
                     interactive.lv_network, res.table("station_lv_network"), self.lv_check if len(self.lv_check)
                     else None)
             files = [path] + list(written) + list(figures)

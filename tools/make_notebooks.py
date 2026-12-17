@@ -93,7 +93,7 @@ import numpy as np
 import pandas as pd
 from IPython.display import Markdown, display
 from groundfault import (api, campaign, corrections, demo, diagnostics, disturbances, document, earthing,
-                         equivalent_source, explorer, i18n, interactive, layout, legacy, pq, register, report, rms, sites,
+                         equivalent_source, explorer, i18n, interactive, layout, pq, register, report, rms, sites,
                          transformer)
 ''' + ("from groundfault import forecast as fc\n" if forecast else "") + '''
 i18n.set_language(LANGUAGE)

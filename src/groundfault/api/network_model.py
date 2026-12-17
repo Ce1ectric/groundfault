@@ -33,7 +33,7 @@ import pandas as pd
 
 from .. import i18n, legacy
 from ..i18n import tr
-from .core import Step, WorkflowSettings, capture
+from .core import Step, WorkflowSettings, assess_pq, capture
 from .workspace import DEMO_CAMPAIGN, Workspace
 
 __all__ = ["NetworkModelSettings", "NetworkModelWorkflow", "NETWORK_MODEL_STEPS"]
@@ -269,12 +269,16 @@ class NetworkModelWorkflow:
         The staged fault tests of the calibration.
     cross_checks, fault_checks, verify_table, line_table, comparisons
         The checks and the comparisons (I_H rows) behind the factor s_Z.
+    line_measured : dict
+        ``{check: {order: impedance}}`` – the line measured from the busbar voltages of a check.
     tolerance : ToleranceFactor
         The factor s_Z of the comparisons (None without coverage and confidence).
     forecasts : dict
         ``{place: Forecast}`` at the busbar and behind the line.
     forecast_table : pandas.DataFrame
         The forecast of every place.
+    pq : groundfault.pq.PQAssessment
+        The PQ measurement of ``pq_files`` (None without one).
     """
 
     def __init__(self, workspace: Workspace, settings: NetworkModelSettings) -> None:
@@ -488,19 +492,11 @@ class NetworkModelWorkflow:
     # ------------------------------------------------------------------ 6 forecast
     def _voltages(self, step: Step):
         import groundfault as gf
-        from .. import pq
         s = self.settings
         voltages, reference = s.voltages, s.voltage_reference
         self.pq = None
         if s.pq_files:
-            files = [self.workspace.folder / p for p in ([s.pq_files] if isinstance(s.pq_files, (str, Path))
-                                                         else s.pq_files)]
-            self.pq = q = pq.assess(pq.read(files, timezone=s.pq_timezone), quantile=s.quantile,
-                                    **(dict(factors=dict(s.pq_factors)) if s.pq_factors
-                                       else dict(factor=s.pq_safety_factor)))
-            step.add_text(q.summary(), "plain")
-            for h in q.hints:
-                step.info(h)
+            self.pq = q = assess_pq(step, s, self.workspace.folder, s.quantile)
             if not q.valid:
                 step.warning(tr("api.network_model.pq_invalid"))
             else:

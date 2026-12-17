@@ -28,6 +28,7 @@ import io
 import typing
 import warnings
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union
 
 import pandas as pd
@@ -105,6 +106,14 @@ def svg(figure: Any) -> str:
     finally:
         plt.close(figure)
     return buffer.getvalue()
+
+
+def interactive_figure(build: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """The Plotly figure that ``build`` (a function of [`groundfault.interactive`]) draws, or None without Plotly."""
+    try:
+        return build(*args, **kwargs)
+    except ImportError:
+        return None
 
 
 Item = Union[Text, Message, Table, Figure]
@@ -315,6 +324,27 @@ def capture(step: Step) -> Iterator[Step]:
             for w in caught:
                 if issubclass(w.category, UserWarning):           # the hints of the library (not numpy's
                     step.warning(str(w.message))                  # RuntimeWarning or a DeprecationWarning)
+
+
+def assess_pq(step: Step, settings: Any, folder: Path, quantile: float) -> Any:
+    """The PQ measurement of the busbar from the export files of ``settings.pq_files`` (one path or several,
+    relative to ``folder`` or absolute): quantiles with the factor by its duration (``pq_factors``) or
+    ``pq_safety_factor``; its summary and hints go to ``step``.
+
+    Returns
+    -------
+    groundfault.pq.PQAssessment
+    """
+    from .. import pq
+    s = settings
+    files = [folder / p for p in ([s.pq_files] if isinstance(s.pq_files, (str, Path)) else s.pq_files)]
+    with capture(step):
+        q = pq.assess(pq.read(files, timezone=s.pq_timezone), quantile=quantile,
+                      **(dict(factors=dict(s.pq_factors)) if s.pq_factors else dict(factor=s.pq_safety_factor)))
+    step.add_text(q.summary(), "plain")
+    for h in q.hints:
+        step.info(h)
+    return q
 
 
 def show(step: Step, display: Optional[Callable[[Any], None]] = None) -> None:

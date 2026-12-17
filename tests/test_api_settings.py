@@ -2,28 +2,17 @@
 """The settings of the workflows: a text option names its values in its annotation (``Literal``) – the GUI offers
 them as a choice – and they are the values the library checks; the demo values are those of the notebooks."""
 import dataclasses
-import typing
 
 import pytest
 
 import groundfault as gf
 from groundfault import dsp, earthing, equivalent_source, evaluation, formulas
 from groundfault.api import (CampaignSettings, EvolvingFaultSettings, MeasurementSettings, NetworkModelSettings,
-                             WithoutFaultSettings, demo_measurements)
+                             WithoutFaultSettings, demo_measurements, options)
 from groundfault.forecast import model, network_data
 
 SETTINGS = [MeasurementSettings, CampaignSettings, WithoutFaultSettings, NetworkModelSettings, EvolvingFaultSettings,
             gf.Settings]
-
-
-def _options(annotation):
-    """The values of the ``Literal`` in an annotation, also inside ``Optional``/``Union`` (there with False and True
-    for a ``bool``)."""
-    if typing.get_origin(annotation) is typing.Literal:
-        return tuple(typing.get_args(annotation))
-    args = typing.get_args(annotation)
-    literal = tuple(v for a in args for v in _options(a))
-    return literal + ((False, True) if literal and bool in args else ())
 
 
 def _default(f):
@@ -32,11 +21,10 @@ def _default(f):
 
 @pytest.mark.parametrize("cls", SETTINGS, ids=lambda c: c.__name__)
 def test_every_text_option_names_its_values_and_its_default_is_one_of_them(cls):
-    hints = typing.get_type_hints(cls)
-    named = {f.name: _options(hints[f.name]) for f in dataclasses.fields(cls)}
+    named = options(cls)
     for f in dataclasses.fields(cls):
-        if named[f.name]:
-            assert _default(f) in named[f.name] + (None,), (cls.__name__, f.name)
+        if f.name in named:
+            assert _default(f) in named[f.name], (cls.__name__, f.name)
 
 
 @pytest.mark.parametrize("cls, name, values", [
@@ -56,7 +44,7 @@ def test_every_text_option_names_its_values_and_its_default_is_one_of_them(cls):
     (NetworkModelSettings, "how", model._HOW),
 ])
 def test_the_values_are_those_the_library_checks(cls, name, values):
-    assert set(_options(typing.get_type_hints(cls)[name])) == set(values)
+    assert set(options(cls)[name]) - {None} == set(values)          # None: not set (an optional field)
 
 
 def test_the_demo_of_a_measurement_is_that_of_the_notebook():
