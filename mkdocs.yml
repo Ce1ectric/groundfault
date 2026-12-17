@@ -90,6 +90,7 @@ nav:
       - user-guide/index.md
       - Campaigns, folders and files: user-guide/campaigns.md
       - Notebooks: user-guide/notebooks.md
+      - The GUI: user-guide/gui.md
       - Evaluating a recording: user-guide/evaluation.md
       - Stations and the LV network: user-guide/station.md
       - Earthing measurements (groundmeas): user-guide/earthing.md
@@ -114,7 +115,7 @@ nav:
       - Validation: methods/validation.md
   - Forecast (optional):
       - forecast/index.md
-      - Without an earth fault (V0–V3): forecast/without-fault.md
+      - Without an earth fault (V3): forecast/without-fault.md
       - Network model – equations (V6, V7): forecast/model.md
       - Measurements for the model: forecast/recording.md
       - Working with the network model: forecast/guide.md
@@ -153,6 +154,7 @@ nav:
       - i18n: reference/i18n.md
       - legacy: reference/legacy.md
       - demo: reference/demo.md
+      - api: reference/api.md
   - About:
       - Changelog: about/changelog.md
       - Roadmap: about/roadmap.md

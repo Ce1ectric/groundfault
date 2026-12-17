@@ -38,9 +38,11 @@ groundfault finds the database as groundmeas finds it:
     {"db_path": "~/groundmeas/groundmeas.db"}
     ```
 
-`earthing.default_db_path()` returns this path (or `None`). In the notebooks `GROUNDMEAS_DB = None` means exactly
-this; give a path to use another database – the example notebooks use the demo database `demo_groundmeas.db` of the
-work folder.
+`earthing.default_db_path()` returns this path (or `None`). The notebooks and the [GUI](gui.md) look in the work
+folder first: with `GROUNDMEAS_DB = None` they take the database (`*.db`) of the work folder – the first by name, the
+demo database `demo_groundmeas.db` only if there is no other – and without one the database groundmeas finds
+([`Workspace.groundmeas_database`][groundfault.api.Workspace.groundmeas_database]). Give a path, relative to the work
+folder or absolute, to use another database; the example notebooks use the demo database of the work folder.
 
 **The comparison never changes the database.** `earthing.Database(path)` opens the file through an SQLite URI with
 `mode=ro`; every write attempt would fail. A missing file raises `FileNotFoundError` (“groundmeas database not found:

@@ -12,9 +12,10 @@ exports – at the substation and at secondary substations and computes what is 
 earth-fault current and the earthing systems of a resonant-earthed network: assessment quantities with measurement
 uncertainty, harmonics and voltages, the residual current at any earthing impedance from a series of tests, the earth
 potential rise and touch voltage per frequency, the current into the LV network and the reduction factor compared with
-earthing measurements. All algorithms live in a Python package; Jupyter notebooks serve as the user interface – two
-for the evaluation, two for the optional forecast. Output is available in English and German, and a synthetic demo
-campaign lets everything run without measurement data.
+earthing measurements. All algorithms live in a Python package. Jupyter notebooks – two for the evaluation, two for
+the optional forecast – and a GUI with the look and feel of groundinsight-gui serve as the user interface; both run the
+same steps. Output is available in English and German, and a synthetic demo campaign lets everything run without
+measurement data.
 
 ![Reduction factor over the frequency of the demo station from a staged fault test and an earthing measurement (top)
 and the two compared quantities r·Z_E and Z_E (bottom)](docs/assets/station_reduction_factor.png)
@@ -41,18 +42,29 @@ and the two compared quantities r·Z_E and Z_E (bottom)](docs/assets/station_red
   follows from it. From undisturbed operation: the impedance of the transformer itself (Kirchhoff's voltage law
   across it, with the ratio per tap position) and, for long measurements, phasor files that keep the window phasors
   instead of the samples.
+- **Saturated sensors and evolving faults** – every recording is scanned for saturated ranges and artefacts of every
+  kind of sensor (Rogowski coil, iron-core clamp or current transformer, Hall clamp, divider, probe), with type, range
+  and poles of each sensor from the corrections file; windows with saturated samples are not the reference of the
+  assessment. An earth fault that turns into a double earth fault is divided into stages from the steps of the
+  voltages, the current beyond the range of the sensors is reconstructed from a reference over a linear path (the earth
+  potential rise, the voltage of the faulted phase) or a model of the current, several methods side by side, and every
+  stage is evaluated – also stages of one period.
 - **Units** – recordings in kV, kA, mV or mA are converted to V and A when they are opened, so impedances are in Ω
   whatever the recorder writes.
 - **Forecast (optional)** – `groundfault.forecast`, not loaded by `import groundfault`: the harmonic residual current
-  of a future earth fault from the harmonic voltages of a power-quality measurement, arranged by methods. **Without an
-  earth fault** (V0 to V3): estimates from network data and the MV network measured in undisturbed operation at the
-  transformer, with the HV voltage as instrumental variable – with the angle correction of the current transformers
-  and the share of the HV-driven variation as the check of every recording. **With staged tests and recorded earth
-  faults** (V4 to V7): a network model of the earth-fault loop at a busbar per harmonic order, calibrated with the
-  tests and updated with every earth fault recorded there (busbar voltages; with the coil currents also the fault
-  current per order, by the node rule of the zero sequence), with the harmonic currents that saturating coils and
-  transformers add during the fault separated; it forecasts at the busbar or behind a line and checks itself between
-  the tests, at recorded earth faults and with tests in the network.
+  of a future earth fault from the harmonic voltages of a power-quality measurement, by two methods. **Without an
+  earth fault** (V3): the MV network measured in undisturbed operation at the transformer, with the HV voltage as
+  instrumental variable – with the angle correction of the current transformers, the polarity of the currents from
+  the transformer and the share of the HV-driven variation as the check of every recording, the upstream impedance
+  from R and X of the short-circuit calculation, and the quantile over the recordings of a measuring day. **With
+  staged tests and recorded earth faults** (V4 to V7): a network model of the earth-fault loop at a busbar per
+  harmonic order, calibrated with the tests and updated with every earth fault recorded there (busbar voltages; with
+  the coil currents also the fault current per order, by the node rule of the zero sequence), with the harmonic
+  currents that saturating coils and transformers add during the fault separated; it forecasts at the busbar or
+  behind a line – with the voltage before the fault at the fault location where it was measured – and checks itself
+  between the tests, at recorded earth faults and with tests in the network. A factor s_Z from the one-sided tolerance
+  limit of these comparisons, and the earth potential rise per order with the transfer impedance T_n of a station,
+  complete the forecast.
 - **Secondary substations** – earth potential rise and touch voltage per frequency, as measured and as the
   fault-related component (superposition removes the background present before the fault); PEN currents give the
   current into the LV network and the earthing impedance of the LV network.
@@ -67,6 +79,9 @@ and the two compared quantities r·Z_E and Z_E (bottom)](docs/assets/station_red
   template of your organisation.
 - **Signal explorer** – all channels of a recording with RMS values, harmonics and THD on hover, in the notebook and
   as a single HTML file that opens in any browser.
+- **GUI** – `groundfault-gui` does what the notebooks do, without a notebook, in the browser or a desktop window, with
+  the look and feel of groundinsight-gui; it runs on your computer only and reads the campaign folders where they
+  are.
 - **English and German** – output language and campaign folder layout; the files of the in-house predecessor
   (version 1.x) are read as well.
 - **Validated** – every numerical method is tested against an exact synthetic solution or a second method; on field
@@ -106,6 +121,14 @@ Use a virtual environment for either way. The optional features are grouped as e
 | `dev` | `interactive` + `export` + `mat`, pytest, ruff, nbformat, nbclient, ipykernel | tests, linting, regenerating the notebooks |
 | `docs` | mkdocs-material, mkdocstrings[python], ruff | building the documentation |
 
+The GUI is a distribution of its own in `gui/` with the same version (Python 3.11 or newer); install it together with
+the library:
+
+```bash
+pip install "groundfault[all] @ git+https://github.com/Ce1ectric/groundfault" \
+            "groundfault-gui @ git+https://github.com/Ce1ectric/groundfault#subdirectory=gui"
+```
+
 The [installation guide](https://ce1ectric.github.io/groundfault/getting-started/installation/) shows a setup with
 [uv](https://docs.astral.sh/uv/), the Jupyter kernel and the optional groundmeas database.
 
@@ -129,8 +152,8 @@ print(res.table("assessment_quantities")[["quantity", "measured_value", "assessm
 
 ```text
 Measurement: SUB_0_10_000kHz  (SUB_0_10_000kHz.cfg)
-Max window: 4.300 s  | f1 = 50.0200 Hz (phase)
-IRES = 56.53 A | IG = 32.01 A | Iw = 20.00 A | Iv = 25.00 A | IH = 46.59 A
+Max window: 4.100 s  | f1 = 50.0200 Hz (phase)
+IRES = 56.53 A | IG = 32.02 A | Iw = 20.00 A | Iv = 25.00 A | IH = 46.58 A
   quantity  measured_value  assessment unit
 0     IRES           56.53       56.53    A
 1       Iw           20.00       20.00    A
@@ -146,9 +169,9 @@ signal explorer.
 
 ## Notebooks
 
-Two Jupyter notebooks are the user interface: `evaluate_measurement.ipynb` for one recording and
+Two Jupyter notebooks evaluate the tests: `evaluate_measurement.ipynb` for one recording and
 `evaluate_campaign.ipynb` for a campaign (German: `Messung_auswerten.ipynb`, `Kampagne_auswerten.ipynb`); the optional
-forecast has two more in the sub-folder `forecast/`: `forecast_without_fault.ipynb` (V0 to V3) and
+forecast has two more in the sub-folder `forecast/`: `forecast_without_fault.ipynb` (V3) and
 `network_model_forecast.ipynb` (V6, V7) (German `Prognose/Prognose_ohne_Erdschluss.ipynb`,
 `Prognose/Netzmodell_Prognose.ipynb`). The repository contains them in `notebooks/en/` and `notebooks/de/`,
 configured for the demo campaign, together with reference copies with placeholders for your own campaigns
@@ -165,10 +188,23 @@ jupyter lab
 Run `evaluate_measurement.ipynb` and then `evaluate_campaign.ipynb` with *Run → Run All Cells*: the first creates the
 demo campaign in the folder and evaluates one recording, the second evaluates the whole campaign and writes its Word
 report (section 8, in the report folder of the campaign);
-`forecast/forecast_without_fault.ipynb` evaluates a demo measuring day at the transformer and compares the estimates
-without an earth fault, `forecast/network_model_forecast.ipynb` builds the network model of the demo substation and
-forecasts its harmonic residual current. How to work with
-your own recordings is described in the [user guide](https://ce1ectric.github.io/groundfault/user-guide/notebooks/).
+`forecast/forecast_without_fault.ipynb` evaluates a demo measuring day at the transformer and forecasts V3,
+`forecast/network_model_forecast.ipynb` builds the network model of the demo substation and forecasts its harmonic
+residual current. Section 1 of every notebook holds its settings, every further cell runs one step of the service
+layer `groundfault.api`. How to work with your own recordings is described in the
+[user guide](https://ce1ectric.github.io/groundfault/user-guide/notebooks/).
+
+## GUI
+
+```bash
+groundfault-gui --demo --lang en      # creates the demo campaign in ~/groundfault-demo and opens it
+groundfault-gui --folder <work folder>
+```
+
+The page has one tab per workflow – measurement, campaign, forecast without an earth fault, network model, double earth
+fault – each with the settings of its notebook as a form, the steps to tick and the results per step: texts, hints,
+tables and the interactive figures of the notebook. It writes the same files into the same folders as the notebooks.
+See [The GUI](https://ce1ectric.github.io/groundfault/user-guide/gui/).
 
 ## Languages and folder layouts
 
@@ -181,8 +217,9 @@ which is detected automatically and is independent of the output language.
 ## Documentation
 
 The documentation at **<https://ce1ectric.github.io/groundfault/>** contains the installation guide, a quickstart
-through the whole workflow, the user guide (campaign folders, notebooks, evaluation, stations, earthing measurements,
-corrections, reports, troubleshooting), the methods behind every computed quantity and the API reference.
+through the whole workflow, the user guide (campaign folders, notebooks, the GUI, evaluation, stations, earthing
+measurements, corrections, reports, troubleshooting), the methods behind every computed quantity, the forecast and the
+API reference.
 
 ## Development
 
@@ -192,12 +229,13 @@ In the clone, with the `dev` and `docs` extras (`pip install -e ".[dev,docs]"`):
 pytest -q                     # test suite (synthetic recordings only)
 ruff check
 mkdocs build --strict         # documentation in site/
+pip install -e "./gui[test]" && (cd gui && python -m pytest)   # the GUI and its test plan (gui/TESTPLAN.md)
 ```
 
 The generated notebooks import their modules after a fallback for an uninstalled clone, hence the two rules ignored
 for them in `pyproject.toml`. The continuous integration in `.github/workflows/` runs the same commands: ruff and the
 tests with Python 3.10 to 3.14 on Linux, 3.12 on Windows and 3.13 on macOS, the tests with the lowest declared versions
-of the dependencies on Python 3.10, and the strict documentation build. Conventions for code, messages in both
+of the dependencies on Python 3.10, the test plan of the GUI with Chromium, and the strict documentation build. Conventions for code, messages in both
 languages, docstrings and tests are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Citing

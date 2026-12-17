@@ -6,14 +6,17 @@ or evaluate staged earth-fault tests in compensated (resonant-earthed) medium-vo
 step does, how to read its results and what to do when a check fails. The physics and the numerical methods are
 described in [Methods](../methods/index.md), every function in the [API reference](../reference/index.md).
 
-There are two ways of working, and they give the same results:
+There are three ways of working, and they give the same results:
 
-* **Notebooks** – two Jupyter notebooks are the user interface: `evaluate_measurement.ipynb` for one recording and
+* **Notebooks** – two Jupyter notebooks evaluate the tests: `evaluate_measurement.ipynb` for one recording and
   `evaluate_campaign.ipynb` for all recordings of a campaign. You enter a few settings (campaign, file, analysis
-  intervals) and run them; see [Notebooks](notebooks.md). The optional [forecast](../forecast/index.md) has a notebook
+  intervals) and run them; see [Notebooks](notebooks.md). The optional [forecast](../forecast/index.md) has notebooks
   of its own.
-* **Python** – all computations live in the package; the notebooks only call its functions. Every page of this guide
-  shows the corresponding calls, so you can build your own evaluations.
+* **GUI** – `groundfault-gui` runs the same steps with the same settings in the browser or a desktop window, one tab
+  per workflow; see [The GUI](gui.md).
+* **Python** – all computations live in the package; the notebooks and the GUI run the steps of its service layer
+  [`groundfault.api`](../reference/api.md), which call its functions. Every page of this guide shows the corresponding
+  calls, so you can build your own evaluations.
 
 ## From the recordings to the report
 
@@ -58,8 +61,9 @@ the result files of step 9.
 
 * [Campaigns, folders and files](campaigns.md) – folder layout, the names groundfault relies on (sites, files,
   channels), the register, the sites file, notes and read-me.
-* [Notebooks](notebooks.md) – the two notebooks, all settings, the checklist per recording, regenerating the
-  notebooks.
+* [Notebooks](notebooks.md) – the two notebooks, how they run, all settings, the checklist per recording,
+  regenerating the notebooks.
+* [The GUI](gui.md) – installation, start, the tabs of the workflows, settings, steps and results.
 * [Evaluating a recording](evaluation.md) – opening, channel roles, diagnostics, analysis intervals, `Settings`,
   `evaluate` and its result, the result file.
 * [Stations and the LV network](station.md) – probes and touch voltage, direct and fault-related values, uncertainty,

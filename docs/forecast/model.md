@@ -4,8 +4,8 @@ The forecast describes the earth-fault loop at one MV busbar per harmonic order 
 staged fault tests calibrate it, every earth fault recorded at the busbar updates it, and harmonic voltages measured
 in normal operation drive it. This page derives the equations, explains what the impedances contain and lists the
 assumptions; [Working with the network model](guide.md) shows how to run it, and
-[Measurements for the model](recording.md) what has to be recorded. The estimates without an earth fault (V0 to V3)
-are on [Without an earth fault](without-fault.md).
+[Measurements for the model](recording.md) what has to be recorded. The estimate without an earth fault (V3) is on
+[Without an earth fault](without-fault.md).
 
 ## Symbols and conventions
 
@@ -315,11 +315,19 @@ l \ll \frac{\lambda_m}{4} = \frac{v}{4\,m\,f_1},
 v = \frac{1}{\sqrt{L'_1\,C'_1}},\quad L'_1 = \frac{X'_1}{2\pi f_1}
 \]
 
-and the forecast reports l/(λ_m/4) for the highest order when the capacitance per length is given. The source is the
-voltage of the busbar: the pre-fault voltage at the fault location is taken equal to that of the busbar, which neglects
-the load current and standing waves along the line. In the [limit-case check](#limit-cases-and-plausibility) the shunt
-capacitance of 8 km of cable (4.1 µF) changes the fault current behind it by 0.3 % at 250 Hz, 2 % at 350 Hz and 4 % at
-550 Hz.
+and the forecast reports l/(λ_m/4) for the highest order when the capacitance per length is given. In the
+[limit-case check](#limit-cases-and-plausibility) the shunt capacitance of 8 km of cable (4.1 µF) changes the fault
+current behind it by 0.3 % at 250 Hz, 2 % at 350 Hz and 4 % at 550 Hz.
+
+**The source behind a line.** The source of the loop is the voltage before the fault at the fault location – the
+Thevenin equivalent holds there. By default the forecast takes the voltage of the busbar for it, which neglects the
+load current and the standing waves along the line. A long line and the network behind it change the harmonic
+voltages along the feeder: a large cable island behind a long overhead line forms a series resonance of the line
+inductance with the cable capacitance and can raise them towards its end, and sources in the feeder add their own. The
+current at a remote fault location then comes out too low. Where the voltage at the fault location was measured
+before the fault, give it (`forecast(…, voltage_at="fault")`, notebook `VOLTAGE_AT`); with the busbar voltage and a
+line, a hint says so. The series model above also ends where the line is no longer short against the wavelength
+(reported) and where generation or other sources sit in the feeder between the busbar and the fault location.
 
 **The line from a recorded earth fault.** For a fault behind a line the voltage of the faulted phase at the busbar is
 the voltage drop of the fault current across the line and the fault impedance – zero for a fault at the busbar. With
@@ -334,7 +342,11 @@ the busbar voltages alone measure the line at every harmonic order
 \]
 
 The result contains the fault impedance (e.g. the earthing impedance of a substation) unless it is given; the shunt
-capacitance of the line makes it a few per cent too small (8 km of cable: 2.5 % at 250 Hz, 7 % at 550 Hz).
+capacitance of the line makes it a few per cent too small (8 km of cable: 2.5 % at 250 Hz, 7 % at 550 Hz). The
+equation takes the voltage before the fault at the fault location equal to that of the busbar; where it was measured
+there, `line_from_fault(…, U_pre_location=…)` – phasors of the faulted phase per order, on the phase reference of
+the busbar recording (recorders synchronised in time) – removes the difference of the voltages before the fault along
+the line from the measurement of the line.
 
 **A fault behind a line can carry more current than at the busbar.** With the same source and Z_F = 0, a line of
 length l changes the current of an order by
@@ -390,7 +402,7 @@ U_m, not its phase relative to U_s:
 
 \[
 \lvert\underline{I}_{\text{F},m}\rvert \le
-  \frac{U_m + \lvert\underline{U}_{s,m}\rvert}{\lvert\underline{Z}_{q,m} + \underline{Z}_{qL,m} + Z_\text{F}\rvert}
+  s_Z\,\frac{U_m + \lvert\underline{U}_{s,m}\rvert}{\lvert\underline{Z}_{q,m} + \underline{Z}_{qL,m} + Z_\text{F}\rvert}
   + \Delta I_m
 \]
 
@@ -398,10 +410,23 @@ U_m, not its phase relative to U_s:
   a time series. Per phase given, the largest current of the phases counts (the faulted phase is not known in
   advance). Line-to-line values are divided by √3; they contain no zero sequence, so the orders of the zero sequence
   keep only U_s – line-to-earth values are the better input. For a fault at the busbar U_m is the source of the
-  circuit and already contains the amplification of the HV background and the sources of the MV network.
+  circuit and already contains the amplification of the HV background and the sources of the MV network; behind a
+  line the voltage at the fault location is the source ([above](#fault-behind-a-line), `voltage_at`).
 * **Z_q,m** – the median over the earth faults of the model (component-wise; also the mean or the latest one). A
-  selection by metadata – switching state, time of day – gives the model of one state.
-* **ΔI_m** – a margin per order that you define, e.g. from the checks below. The package contains no margin.
+  selection by metadata – switching state, time of day – gives the model of one state. With `form="magnitude"` the
+  forecast takes the magnitude form, R_q = 0 with |Z_q| kept: a test transferred to another fault resistance without
+  the angle of Z_q, U_q/√(|Z_q|² + R_F²). For R_q ≥ 0 and a fault at the busbar it gives at least the current of the
+  complex form, which contains the term 2·R_q·R_F more; behind a line not necessarily. Where R_q < 0, the magnitude
+  form is used in any case (a hint names the orders).
+* **s_Z** – a factor on the current of the model (`factor`, 1 = none), e.g. the tolerance factor from the comparisons
+  with measured earth faults ([below](#tolerance-factor-from-the-comparisons)).
+* **ΔI_m** – a margin per order that you define (`margin_A`), e.g. from the checks below. The package contains no
+  margin and no factor.
+
+With the transfer impedance T_n of a station per order (`T`, from a measurement or a calculation; no default) the
+table adds |T_n| and the earth potential rise U_E,n = I_n·|T_n| of every order, of the harmonics and of the fundamental
+([Assessment](../methods/assessment.md#earth-potential-rise-per-order)); T_n is not added to the loop – give it in
+`Z_F` (one value per order) to include it.
 
 The harmonic residual current and the residual current follow as
 
@@ -429,19 +454,47 @@ time series of I_H and I_RES, not the root sum of the quantiles per order.
 Each forecast starts from the target's own pre-fault voltage, fault impedance and line, so a drift of the network level
 between the earth faults does not enter. `deviation_A` is forecast − measured: negative values are underestimates.
 The row `I_H` compares the whole harmonic content. The largest underestimate per order over the checks is a basis for
-the margin ΔI_m. Compare currents only over the same windows: the harmonic currents change during a fault, and the
-max window of a test is not the mean of a recorded earth fault.
+the margin ΔI_m, their ratios for the factor s_Z ([below](#tolerance-factor-from-the-comparisons)). Compare currents
+only over the same windows: the harmonic currents change during a fault, and the max window of a test is not the mean
+of a recorded earth fault.
+
+## Tolerance factor from the comparisons
+
+Every comparison of a forecast with a measured current gives a ratio q = I_forecast/I_measured – between the tests
+(`cross_check`), at the recorded earth faults (`fault_check`), with other measurements (`verify`), and of V3 against a
+later earth fault. Taking ln q as normally distributed, the forecast multiplied by
+
+\[
+s_Z(N) = \exp\left(k_N\,s - m\right),
+\qquad
+k_N = \frac{t'_{N-1}\left(\gamma;\ z_p\sqrt{N}\right)}{\sqrt{N}}
+\]
+
+covers the measured current in at least the share p of the cases with the confidence γ – m and s are the mean and the
+standard deviation of ln q over the N ratios, and k_N is the factor of the one-sided tolerance limit of a normal
+distribution: the quantile of the non-central t distribution with N − 1 degrees of freedom and the non-centrality
+z_p·√N, z_p the quantile of the standard normal distribution at p (D. B. Owen 1958; M. G. Natrella, *Experimental
+Statistics*, NBS Handbook 91, 1963, Table A-7; ISO 16269-6). k_N falls towards z_p with every further comparison
+(k_∞ = 1.645 for p = 95 %), so the factor falls with N also when the scatter stays the same, and a forecast that lies
+high on average (m > 0) needs less.
+
+[`tolerance_factor`][groundfault.forecast.tolerance.tolerance_factor] computes s_Z with your coverage p and confidence
+γ – the package contains neither – from ratios of forecasts without margin and factor; the forecast, `cross_check`,
+`verify` and `fault_check` take it as `factor`. The ratios of one network are few;
+[`anonymous_comparisons`][groundfault.forecast.tolerance.anonymous_comparisons] writes the comparisons without the
+names of the network, its tests and earth faults, so that those of several networks can be pooled – whether a pooled
+factor holds for your network is your judgement.
 
 ## Estimates without a calibration
 
-Before a calibration exists, the fault loop comes from network data and – with a recorder at the transformer – from
-undisturbed recordings of the transformer node: the classical estimate
-[`classical_bound`][groundfault.forecast.bounds.classical_bound] with Z_1 = Z_2 = 0 (V0), the resonance bound
-[`resonance_bound`][groundfault.forecast.bounds.resonance_bound] (V1), the loop from network data with an assumed damping
-of the MV network and its envelope (V2) and the loop with the MV network measured in undisturbed operation (V3). Neither
-V0 nor V1 is an upper bound at every order: below the parallel resonance m_r of the busbar Z_1 + Z_2 is inductive and
-partly cancels the capacitive Z_0 – a **series resonance of the fault loop**. For a cable network (C_1 ≈ C_E) with a
-tuned coil it lies at
+Before a calibration exists, the fault loop comes from undisturbed recordings of the transformer node and network data
+(V3): the loop with the MV network measured in undisturbed operation – equations, measurement and an example on
+[Without an earth fault](without-fault.md). The estimates from network data alone – the classical estimate with
+Z_1 = Z_2 = 0 (V0), the resonance bound (V1) and the loop with an assumed damping of the MV network (V2) – are
+deprecated since 3.8.0 and will be removed in 4.0.0; the forecast concentrates on the transformer node and on
+measured earth faults. Neither V0 nor V1 is an upper bound at every order: below the parallel resonance m_r of the
+busbar Z_1 + Z_2 is inductive and partly cancels the capacitive Z_0 – a **series resonance of the fault loop**. For a
+cable network (C_1 ≈ C_E) with a tuned coil it lies at
 
 \[
 m_\text{s} \approx \sqrt{\frac{c\,m_\text{r}^2 + 2}{c + 2}},
@@ -450,8 +503,7 @@ m_\text{s} \approx \sqrt{\frac{c\,m_\text{r}^2 + 2}{c + 2}},
 
 about m ≈ 3 for m_r ≈ 5. There the current exceeds the classical estimate severalfold (in the
 [limit-case check](#limit-cases-and-plausibility) 2.2-fold at 150 Hz). Above m_r both are capacitive and the classical
-estimate lies above the current. The equations, the measurement of the MV network and an example are on
-[Without an earth fault](without-fault.md).
+estimate lies above the current.
 
 ## Limit cases and plausibility
 
@@ -471,7 +523,7 @@ fault, a line as π section):
 | nonlinear coil current with the fault (order 3) | U_s = Z_0·I_Nh/3 | two-source fit exact; node rule exact; 3·ΔU_0/Z_0 and the ratios wrong (therefore not used there) |
 | fault behind 8 km of cable, values per order | nodal solution | exact without shunt capacitance; with it +0.3 % (250 Hz) … −4 % (550 Hz) |
 | line from the recorded fault | Z_qL,m | exact without shunt capacitance; with it 2.5–7 % too small |
-| classical estimate below m_r | series resonance of the loop | not an upper bound (2.2-fold at 150 Hz) |
+| classical estimate (V0, deprecated) below m_r | series resonance of the loop | not an upper bound (2.2-fold at 150 Hz) |
 
 ## Assumptions
 
@@ -492,7 +544,7 @@ when it does not hold.
 | A10 | The orders add by their RMS values; the orders outside the model enter with the content of the tests. | I_H, I_RES | Exact for a stationary periodic current. |
 | A11 | The quantile of a time series is taken from the totals per time step. | Time series | Smaller than the root sum of the quantiles per order, which would overestimate. |
 | A12 | Z_up of the transformer node holds for the HV state of the recording. | Another upstream impedance | Near the parallel resonance of the HV network Z_up is not proportional to m; measure it or model the HV capacitance. |
-| A13 | Line: values of their own at the orders of interest (calculated at m·50 Hz or measured), otherwise resistance constant and reactance ∝ m; no shunt capacitance; busbar voltage at the fault location. | Fault behind a line | The 50-Hz form is not on the safe side by construction (the forecast names the orders that use it); the series model holds for l ≪ λ_m/4 (reported); check with a staged test in the network (`verify`) or derive the line from a recorded fault (`line_from_fault`). |
+| A13 | Line: values of their own at the orders of interest (calculated at m·50 Hz or measured), otherwise resistance constant and reactance ∝ m; no shunt capacitance; the busbar voltage before the fault stands for that at the fault location unless it was measured there (`voltage_at`). | Fault behind a line | The 50-Hz form is not on the safe side by construction (the forecast names the orders that use it); the series model holds for l ≪ λ_m/4 (reported); check with a staged test in the network (`verify`) or derive the line from a recorded fault (`line_from_fault`). |
 | A14 | Node rule: Y_0,net of the tests holds for the recorded earth fault; all coils are recorded in the windows of the voltages (a coil not recorded counts as part of Y_0,net and must be linear). | Recorded earth faults | `fault_check`; with coils in a second recorder the higher orders scatter strongly. |
 | A15 | Tests are evaluated in the max window, recorded earth faults over the mean of the windows; the model aggregates over its earth faults (median). | Calibration, update | The harmonic currents change during a fault; the spread enters the checks. |
 

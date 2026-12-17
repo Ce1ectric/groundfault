@@ -5,7 +5,8 @@ figures – with the **demo campaign** of `groundfault.demo`: synthetic COMTRADE
 measurement data. Every code block continues the previous ones; run them one after the other in a Python session (with
 the `all` extra installed) or in a Jupyter notebook (with the `notebook` extra), see [Installation](installation.md).
 The same steps exist as
-[notebooks](#the-same-with-the-notebooks); the [user guide](../user-guide/index.md) explains every step in detail.
+[notebooks](#the-same-with-the-notebooks) and in the [GUI](#the-same-in-the-gui); the
+[user guide](../user-guide/index.md) explains every step in detail.
 
 ## 1 · Create the demo campaign
 
@@ -316,7 +317,7 @@ explorer](../user-guide/explorer.md)).
 
 ## The same with the notebooks
 
-The repository contains the two notebooks that serve as the user interface, configured for the demo campaign:
+The repository contains the two notebooks of the evaluation, configured for the demo campaign:
 `notebooks/en/evaluate_measurement.ipynb` and `notebooks/en/evaluate_campaign.ipynb` (German:
 `notebooks/de/Messung_auswerten.ipynb`, `Kampagne_auswerten.ipynb`; same code, same variable names), and the
 notebook of the optional [forecast](../forecast/index.md), `notebooks/en/forecast/network_model_forecast.ipynb`
@@ -346,3 +347,34 @@ groundfault 3.8.0 · work folder: /home/user/groundfault-demo · layout: en · f
 
 For your own campaigns use the reference copies in `notebooks/en/templates/` (placeholders instead of the demo
 configuration); how to work with them is described in [Notebooks](../user-guide/notebooks.md).
+
+## The same in the GUI
+
+With the GUI installed ([Installation](installation.md#the-gui)), one command creates the demo campaign in
+`~/groundfault-demo` and opens it:
+
+```bash
+groundfault-gui --demo --lang en
+```
+
+In the demo campaign every tab starts with the values of the example notebooks: *Run* in the tab *Measurement*
+evaluates `SUB_0_10_000kHz.cfg` (steps 2 and 3 above), the tab *Campaign* the series and the station (steps 4 to 7);
+tick *Export* to write the files. [The GUI](../user-guide/gui.md) describes the page.
+
+## The same in a script
+
+The steps of the notebooks and the GUI are those of the service layer [`groundfault.api`](../reference/api.md); a
+script can run them as well:
+
+```python
+from groundfault import api
+
+ws = api.Workspace(base)                                         # the work folder of step 1
+m = api.Measurement(ws, api.MeasurementSettings.demo_values(ws.layout))
+for step in m.run(["open", "evaluate", "fault_current"]):
+    print(step.key, "–", "skipped: " + step.skipped if step.skipped else "%d tables" % len(step.tables))
+print(round(m.res.values["IRES"], 2), "A")
+```
+
+Every step returns a [`Step`][groundfault.api.Step] with its texts, hints, tables and figures; in a notebook
+`api.show(step)` displays it.

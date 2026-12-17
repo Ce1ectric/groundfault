@@ -28,9 +28,9 @@ from ..layout import CampaignLayout
 __all__ = ["Workspace", "DEMO_CAMPAIGN", "DEMO_DATABASE"]
 
 DEMO_CAMPAIGN = "2026-01-15_Demo"
-#: the groundmeas database of the demo in the work folder
-DEMO_DATABASE = "demo_groundmeas.db"
 """Name of the demo campaign ([`groundfault.demo.make_campaign`])."""
+DEMO_DATABASE = "demo_groundmeas.db"
+"""File name of the groundmeas database of the demo in the work folder, written with the demo campaign."""
 
 
 class Workspace:

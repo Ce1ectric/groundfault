@@ -15,14 +15,15 @@ text file; edit it with a spreadsheet program or a text editor. Lines starting w
 ignored. A file with all kinds of entries:
 
 ```text
-file;channel;factor;role;main_channel;distance_m;remark
-SUB_7_5_*;ISp22;10;;;;CT ratio of the coil current set wrongly in the 7.5-Ω test (reads a tenth)
-SUB_*;ISp21;2;;;;clamp encloses only one of two parallel coil cables
-SUB_*;IF?;-1;;;;fault-current clamps connected with reversed polarity
-*;IF3;;ignore;;;spare channel, not connected – do not evaluate
-SUB_*;IF2;;;yes;;main fault-current channel (the CT at the fault location)
-Station_*;UEr;;;;40;remote probe at 40 m (distance not in the channel name)
-Station_*;IPEN1;;i_pen_feeders;;;PEN clamp around the LV feeders
+file;channel;factor;role;main_channel;distance_m;sensor;range;poles;remark
+SUB_7_5_*;ISp22;10;;;;;;;CT ratio of the coil current set wrongly in the 7.5-Ω test (reads a tenth)
+SUB_*;ISp21;2;;;;;;;clamp encloses only one of two parallel coil cables
+SUB_*;IF?;-1;;;;;;;fault-current clamps connected with reversed polarity
+*;IF3;;ignore;;;;;;spare channel, not connected – do not evaluate
+SUB_*;IF2;;;yes;;core;1400;;main fault-current channel (the CT at the fault location, 1 kA RMS without saturation)
+Station_*;UEr;;;;40;;;;remote probe at 40 m (distance not in the channel name)
+Station_*;IPEN1;;i_pen_feeders;;;;;;PEN clamp around the LV feeders
+Station_*;IF1;;;;;rogowski;600;-2.2+5.5j -2.2-5.5j;Rogowski coil, range 600 A peak
 ```
 
 | Column | Meaning |
@@ -33,6 +34,9 @@ Station_*;IPEN1;;i_pen_feeders;;;PEN clamp around the LV feeders
 | `role` | fixes the channel role ([role codes](#role-codes)) or `ignore` – the channel is not evaluated (also accepted: `none`, `off`, `-`) |
 | `main_channel` | `yes` (also `y`, `x`, `1`, `true`): this channel is the main channel of its role, e.g. the fault-current CT the evaluation uses |
 | `distance_m` | probe distance in m (`70`, `1.0`, `70 m`) for earth-potential channels whose name contains none (`UE`, `UEr`); see below |
+| `sensor` | type of the sensor: `rogowski` (Rogowski coil with integrator), `core` (iron-core clamp or current transformer), `hall` (Hall clamp), `divider` (voltage divider), `probe`; German names such as `Rogowskispule`, `Wandler`, `Stromzange`, `Hallwandler`, `Teiler`, `Tastkopf` too; see below |
+| `range` | range of the sensor: the largest instantaneous value it transfers, in the unit of the corrected channel (`600`, `1,4e3`); a rating in RMS values of a sinusoid times √2; for a core the peak value of the largest sinusoidal current without saturation. A range without a type is the input range of the recorder |
+| `poles` | known poles of a Rogowski integrator in 1/s, separated by spaces (`-2.2+5.5j -2.2-5.5j`); empty = found from the recording |
 | `remark` | reason, who, when – shown with every applied correction; it may contain the separator |
 
 Details:
@@ -40,10 +44,12 @@ Details:
 * **Separator, numbers, encoding.** The separator is the one that occurs most often in the header line (`;`, tab or
   `,`). Factors and distances take a decimal point or comma. UTF-8 is expected; files saved by a spreadsheet program
   in Windows-1252 or Mac Roman are read as well.
-* **German headers** (`Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Bemerkung`) and German values (`ignorieren`,
-  `keine`, `aus`; `ja`, `j`, `wahr`) are accepted in either layout, as are files of the predecessor tool. New files
-  are written with the headers of the campaign's [folder layout](language.md#folder-layouts). The column `distance_m`
-  may be missing (older files) and may stand anywhere before `remark`.
+* **German headers** (`Datei;Kanal;Faktor;Rolle;Hauptkanal;Abstand_m;Sensor;Messbereich;Pole;Bemerkung`) and German
+  values (`ignorieren`, `keine`, `aus`; `ja`, `j`, `wahr`) are accepted in either layout, as are files of the
+  predecessor tool. New files are written with the headers of the campaign's
+  [folder layout](language.md#folder-layouts). The columns `distance_m`, `sensor`, `range` and `poles` may be missing
+  (older files) and may stand anywhere before `remark`. A line has as many fields as the header: a line written for
+  an older header, appended to a new file, puts its remark into `sensor` and stops the reading.
 * **RMS files have no sign.** A channel of an RMS export (device suffix `RMS`, or a sampling rate below 200 Hz) gets
   only the magnitude of the factor, with a hint (“… contains RMS values – the sign has no meaning, only |factor| = …
   applied.”); a pure polarity correction does nothing there. So one line with a `SUB_*` pattern serves the
@@ -52,10 +58,19 @@ Details:
   do). It decides whether a probe measures the touch voltage (up to 1.5 m, see
   [Stations and the LV network](station.md#probes-and-touch-voltage)), which probe of an earthing measurement it is
   compared with, and it becomes `measurement_distance_m` in groundmeas.
+* **Type and range of the sensors.** `sensor`, `range` and `poles` describe the measuring chain for the
+  [scan for saturation](evaluation.md#saturated-sensors) of every evaluation and for the reconstruction of a saturated
+  current ([Evolving faults and saturated sensors](../methods/evolving-faults.md#sensors-of-every-kind)). The minimum
+  and maximum of a COMTRADE channel describe the scaling of the export, not the range of the sensor, so the range has
+  to come from the data sheet or the setting of the sensor. Without these columns the limits are found from the
+  plateaus of the recording, which works for a clipped channel but not for a core that saturates. Note the type and
+  range of every current sensor, at least of those of the fault current: it costs a line and makes a saturation
+  visible that the waveform alone does not show. They are written to the result file (`meta` → `sensors`).
 * **Errors** stop the reading with the file name and the line: “corrections.csv, line 5: unknown role 'i_fault'
   (allowed: u_l1e, …, ignore)”, “… factor 0 is not allowed.”, “… factor 'ten' not readable (e.g. 10, 0.1, 1/3, -1)”,
-  “… distance_m 'far' is not a probe distance in m (e.g. 70 or 1.0)” – the column is named as it is written in the
-  file (`Abstand_m` with German headers). A line whose channel does not occur in a matching recording only gives a
+  “… distance_m 'far' is not a probe distance in m (e.g. 70 or 1.0)”, “… range 'big' is not a range (a positive
+  number, e.g. 600 or 1,4e3)”, “… Unknown type of sensor 'coil' – allowed: rogowski, core, hall, divider, probe” – the
+  column is named as it is written in the file (`Abstand_m` with German headers). A line whose channel does not occur in a matching recording only gives a
   hint: “corrections.csv line 9: channel 'ISp99' not in SUB_0_10_000kHz.cfg – check the spelling.”
 
 ## Role codes
@@ -148,17 +163,17 @@ The evaluation notices the reversed polarity by itself (and rotates the current 
 
 ```python
 with open(corrections.path_for(campaign), "a", encoding="utf-8") as f:
-    f.write("SUB_7_5_*;IF?;-1;;;;fault-current clamps connected with reversed polarity (test report)\n")
-    f.write("SUB_7_5_*;ISp22;10;;;;CT ratio of the coil current set wrongly – reads 1/10\n")
+    f.write("SUB_7_5_*;IF?;-1;;;;;;;fault-current clamps connected with reversed polarity (test report)\n")
+    f.write("SUB_7_5_*;ISp22;10;;;;;;;CT ratio of the coil current set wrongly – reads 1/10\n")
 corr = corrections.load(campaign)
-print(corr.table().to_string(index=False))
+print(corr.table()[["line", "file", "channel", "factor", "distance_m", "remark"]].to_string(index=False))
 ```
 
 ```text
- line               file channel  factor role main_channel  distance_m                                                              remark
-   11 Station_Elm_Road_*      UT     1.0                           1.0                                   touch-voltage probe at 1 m (demo)
-   12          SUB_7_5_*     IF?    -1.0                           NaN fault-current clamps connected with reversed polarity (test report)
-   13          SUB_7_5_*   ISp22    10.0                           NaN               CT ratio of the coil current set wrongly – reads 1/10
+ line               file channel  factor  distance_m                                                              remark
+   12 Station_Elm_Road_*      UT     1.0         1.0                                   touch-voltage probe at 1 m (demo)
+   13          SUB_7_5_*     IF?    -1.0         NaN fault-current clamps connected with reversed polarity (test report)
+   14          SUB_7_5_*   ISp22    10.0         NaN               CT ratio of the coil current set wrongly – reads 1/10
 ```
 
 The demo campaign already contains one line: the touch-voltage probe `UT` of the station gets its distance of 1 m.
@@ -167,7 +182,7 @@ Reading the recording again with the corrections, as the measurement notebook do
 ```python
 rec = gf.open_recording(cfg)
 log = corr.apply(rec)                     # once per recording; all values read from now on are corrected
-print(log.to_string(index=False))
+print(log[["channel", "factor", "factor_total", "line", "remark"]].to_string(index=False))
 roles = gf.detect_roles(rec.channel_names, rec.units, corr.role_overrides(rec), corr.main_channel(rec),
                         corr.distances(rec))
 res = gf.evaluate(rec, intervals, roles=roles, z_fault_ohm=7.5)
@@ -179,16 +194,16 @@ print(plausibility[plausibility["check"].str.startswith("Corrections")][["check"
 ```
 
 ```text
-channel  factor  factor_total role main_channel distance_m  line                                                              remark
-    IF1    -1.0          -1.0                         None    12 fault-current clamps connected with reversed polarity (test report)
-    IF2    -1.0          -1.0                         None    12 fault-current clamps connected with reversed polarity (test report)
-  ISp22    10.0          10.0                         None    13               CT ratio of the coil current set wrongly – reads 1/10
+channel  factor  factor_total  line                                                              remark
+    IF1    -1.0          -1.0    13 fault-current clamps connected with reversed polarity (test report)
+    IF2    -1.0          -1.0    13 fault-current clamps connected with reversed polarity (test report)
+  ISp22    10.0          10.0    14               CT ratio of the coil current set wrongly – reads 1/10
 Measurement: SUB_7_5_10_000kHz  (SUB_7_5_10_000kHz.cfg)
 Max window: 3.700 s  | f1 = 50.0200 Hz (phase)
 IRES = 37.69 A | IG = 32.02 A | Iw = 20.00 A | Iv = 25.00 A | IH = 19.89 A
-⚠ Correction applied: IF1 × -1 (notes/corrections.csv, line 12) – fault-current clamps connected with reversed polarity (test report)
-⚠ Correction applied: IF2 × -1 (notes/corrections.csv, line 12) – fault-current clamps connected with reversed polarity (test report)
-⚠ Correction applied: ISp22 × 10 (notes/corrections.csv, line 13) – CT ratio of the coil current set wrongly – reads 1/10
+⚠ Correction applied: IF1 × -1 (notes/corrections.csv, line 13) – fault-current clamps connected with reversed polarity (test report)
+⚠ Correction applied: IF2 × -1 (notes/corrections.csv, line 13) – fault-current clamps connected with reversed polarity (test report)
+⚠ Correction applied: ISp22 × 10 (notes/corrections.csv, line 14) – CT ratio of the coil current set wrongly – reads 1/10
 channel  RMS_A   H1_A  H1_angle_ref_ULL_deg
   ISp21 296.05 296.06               -179.07
   ISp22 246.70 246.72               -179.07
@@ -232,13 +247,15 @@ print(corr.log(rec), roles.capabilities())
 | `corrections.write_template(campaign_folder, layout=None)` | create the file with header and explanation if the campaign has none (returns the path or `None`) |
 | `corrections.template(layout=None)` | the content of a new file |
 | `corrections.parse_factor(text)` | `"1/3"` → 0.333…, `"0,1"` → 0.1, `"−1"` → −1.0, `"x3"` → 3.0, `""` → 1.0 |
-| `Corrections.table()` | all lines: `line`, `file`, `channel`, `factor`, `role`, `main_channel`, `distance_m`, `remark` |
+| `Corrections.table()` | all lines: `line`, `file`, `channel`, `factor`, `role`, `main_channel`, `distance_m`, `sensor`, `range`, `poles`, `remark` |
 | `Corrections.for_file(name)` | the lines that apply to a recording |
 | `Corrections.apply(rec)` | apply the factors; returns the log (`channel`, `factor`, `factor_total`, `role`, `main_channel`, `distance_m`, `line`, `remark`) |
 | `Corrections.log(rec)` | the log without applying anything |
 | `Corrections.role_overrides(rec)` | `{channel name: role or None}` for `detect_roles` |
 | `Corrections.main_channel(rec)` | `{role: channel name}` for `detect_roles` (`i_pen_feeders`/`i_pen_busbar` count as `i_pen`) |
 | `Corrections.distances(rec)` | `{channel name: probe distance in m}` for `detect_roles` |
+| `Corrections.sensors(rec)` | `{channel name: sensor model}` of the columns `sensor`, `range`, `poles` ([`saturation.sensor_model`](../reference/saturation.md)); `apply` sets it as `rec.sensors` |
+| `Corrections.sensor_info(rec)` | the same columns as written, for the result file and the report |
 | `Corrections.hints` | hints of the last `apply` call, on the recording it was applied to (channel not found, sign of RMS values); replaced by every call, the other methods leave it unchanged |
 
 `detect_roles(names, units, overrides, main_channel, distances)` accepts the channels by their full or short name, so

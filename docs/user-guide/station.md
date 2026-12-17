@@ -145,6 +145,17 @@ At 50 Hz the angle of Z (referred to I_F) is expected to lie roughly between −
 “Angle U_E/I_F (…, 50 Hz) = …° – atypical for an earthing impedance …” points to a reversed probe or clamp. The
 magnitudes are not affected by the polarity.
 
+**A current that only passes through.** U/I_F of an earth-potential probe changes slowly with the frequency: with a
+reduction factor that does not depend on it, r·(R_E + j·m·X_E) is linear in the order m. groundfault fits this line
+to the reliable orders 2 to 13 (at least two) and extrapolates it to the fundamental. If the angle at the fundamental
+differs from it by more than `TRANSIT_ANGLE_DEG` (30°), the hint “Station …: the angle of U/I_F at 50 Hz (…°) differs
+by …° from the value extrapolated from the harmonics …” names the likely causes: a current through the earthing system
+that the fault current does not contain – in a compensated network above all the capacitive earth-fault current of the
+cables behind the station, which returns through their shields; at the fundamental, where the coil compensates the
+fault current, it can reach the size of the residual current – or a reduction factor that changes strongly with the
+frequency. The ratio at the fundamental then does not describe the fault. Record the shield currents of all cables of
+the station (role `i_shield`): their shares per order in `station_currents_frequency` tell both causes apart.
+
 ![Earth potential rise and touch voltage per ampere of fault current over the frequency (demo station)](../assets/station_frequency.png)
 
 The figure (`report.station_frequency`) shows per probe the fault-related component (filled, the bar spans the single

@@ -1,7 +1,9 @@
 # Notebooks
 
-Two Jupyter notebooks are the user interface of groundfault. All computations are in the package; the notebooks
-only collect the settings, call the functions and show tables and figures.
+Jupyter notebooks are one of the two user interfaces of groundfault, the [GUI](gui.md) is the other. All
+computations are in the package: a notebook collects the settings in its first section and runs the steps of the
+service layer [`groundfault.api`](../reference/api.md) cell by cell – the same steps the GUI runs –, which show their
+tables and figures in the notebook and keep them for your own analyses.
 
 | Notebook (English / German) | Purpose |
 |---|---|
@@ -10,7 +12,7 @@ only collect the settings, call the functions and show tables and figures.
 
 Two further notebooks belong to the optional [forecast](../forecast/index.md) and are described there, both in the
 sub-folder `forecast/` (German `Prognose/`): `forecast_without_fault.ipynb` / `Prognose_ohne_Erdschluss.ipynb` – the
-estimates without an earth fault (V0 to V3) from network data and undisturbed recordings of the transformer node – and
+estimate without an earth fault (V3) from undisturbed recordings of the transformer node – and
 `network_model_forecast.ipynb` / `Netzmodell_Prognose.ipynb` – the network model of a busbar from staged tests and
 recorded earth faults (V6, V7) and the forecast of the harmonic residual current.
 
@@ -41,7 +43,7 @@ campaigns folder; in a folder without one (a new, empty work folder) the layout 
 line such as
 
 ```text
-groundfault 3.7.0 · work folder: /home/user/earth_fault_tests · layout: en · font of the figures: Liberation Sans
+groundfault 3.8.0 · work folder: /home/user/earth_fault_tests · layout: en · font of the figures: Liberation Sans
 ```
 
 One copy of the measurement notebook is enough for all recordings of a campaign: for the next recording change
@@ -55,6 +57,57 @@ demo recordings with their known intervals and the corrections of the campaign a
 evaluation. The demo changes nothing outside its campaign folder, so it is also safe in a real work folder: the
 database and the register are only created if they do not exist yet – the register only in a work folder without
 other campaigns – and the notebook records no intervals in the register.
+
+## How a notebook runs
+
+Section 1 of every notebook sets exactly the settings of its workflow – one variable per field, in upper case
+(`STEADY_STATE` is the field `steady_state` of [`MeasurementSettings`][groundfault.api.MeasurementSettings]). The first
+cell of section 2 makes the settings and the workflow from them, and every further cell runs one step:
+
+```python
+# the settings of section 1 – after a change, run the notebook again from here
+M = api.Measurement(WS, api.MeasurementSettings.from_variables(globals()))
+api.show(M.step("open"))
+rec, roles, CAMPAIGN_FOLDER = M.rec, M.roles, M.campaign_folder   # for your own analyses
+```
+
+`from_variables` takes each field from the variable of its name in upper case; `api.show` displays what the step
+returns – texts, hints (ℹ ✓ ⚠ ✗), tables in the output language and figures, in this order. A step whose earlier step
+did not run, or which lacks a setting, says so (ℹ) and is skipped. The settings are read once, in that cell: after a
+change in section 1 run the notebook again from there (*Run → Run All Cells* does it). Below each step the cell keeps
+what the step found in variables for your own analyses:
+
+| Notebook | Workflow | Variables kept |
+|---|---|---|
+| measurement | `M` ([`Measurement`][groundfault.api.Measurement]) | `rec`, `roles`, `CAMPAIGN_FOLDER`, `SCAN`, `PQ`, `res`, `COMPARISON`, `RATIO`, `RF`, `RF_EFF`, `EX`, `FT`, `VC`, `PLAN` |
+| campaign | `C` ([`Campaign`][groundfault.api.Campaign]) | `RESULTS`, `CAMPAIGN_FOLDER`, `SERIES`, `MEASURED`, `MAIN`, `OTHER`, `LOO`, `MC`, `PQ`, `PQ_LEVELS`, `PQ_COMPARISON`, `SCALING`, `PQ_SCALING`, `STATIONS`, `COMPARISONS`, `REDUCTION`, `PLANS` |
+| without an earth fault | `W` ([`WithoutFault`][groundfault.api.WithoutFault]) | `Z_HV`, `Z_T`, `Z_UP`, `UPSTREAM_TABLE`, `V3_TABLE`, `V3_POOLED`, `Z_MV`, `FORECAST`, `SERIES`, `QUANTILES` |
+| network model | `N` ([`NetworkModelWorkflow`][groundfault.api.NetworkModelWorkflow]) | `MODEL`, `CROSS_CHECKS`, `FAULT_CHECKS`, `VERIFY`, `LINE_TABLE`, `LINE_MEASURED`, `TOLERANCE`, `FORECASTS`, `FORECAST_TABLE`, `PQ` |
+
+Everything else a step found is an attribute of the workflow (`M.trend`, `C.u95` …, listed in the
+[API reference](../reference/api.md)). The [GUI](gui.md) runs the same steps with the same settings, so a notebook
+and the GUI give the same results and write the same files.
+
+**Values checked at once.** The named values of the settings and the keys of their dictionaries are checked when the
+first cell of section 2 makes the settings – before anything runs. Text values are English: a misspelt value or key,
+or one of the predecessor tool copied from an old notebook (`"mittel"`, `"ersetzen"`, the key `messung` …), stops the
+cell with an error that names the allowed values and the current name instead of being ignored, e.g.
+
+```text
+ValueError: groundmeas_export='ersetzen' is not allowed – allowed: 'replace', False, True ('ersetzen' is the former name of 'replace')
+ValueError: measurements: unknown key 'messung' – allowed: 'name', 'measurement', 'Z', 'location', 'description', 'timestamp' ('messung' is the former name of 'measurement')
+```
+
+The evaluation parameters `SETTINGS = gf.Settings(…)` of the measurement notebook are checked by `gf.Settings` in
+section 1 itself, the other values where they are used.
+
+**Notebooks of version 3.7.** Their working copies keep running: they call the functions of the library, which have
+kept their names (the estimates V0 to V2 of the notebook without an earth fault warn that they will be removed in
+4.0.0). To change to the new notebooks, copy the new reference copy and take over section 1 of your working copy –
+the variables have kept their names, new ones have defaults that change nothing. Own cells that use a variable of a
+former cell take it from the table above; two have new names: the table of the estimates without an earth fault is
+`FORECAST` (formerly `COMPARISON`), and the network-model notebook keeps its forecasts as `FORECASTS` (formerly
+`FORECAST`).
 
 ## The measurement notebook
 
@@ -78,16 +131,8 @@ and run again.” and nothing is exported. What the sections compute is describe
 
 ### Settings in section 1
 
-The configuration cell is divided into blocks. The defaults below are those of the reference copies.
-
-Every value is checked where it is used – by the function it is passed to, or by the notebook itself
-(`GROUNDMEAS_EXPORT`, `RESISTIVE`, `MEASUREMENTS`, `IG_CHOICE`, `SOURCE`, `SOURCE_IMPEDANCE`). Text values are English: a misspelt value or key, or
-one of the predecessor tool copied from an old notebook (`"mittel"`, `"spektral"`, `"ersetzen"`, the key `aus_ll` …),
-stops the cell with an error that names the allowed values and the current name instead of being ignored, e.g.
-
-```text
-ValueError: GROUNDMEAS_EXPORT='ersetzen' is not allowed – allowed: False, True, 'replace' ('ersetzen' is the former name of 'replace')
-```
+The configuration cell is divided into blocks. The defaults below are those of the reference copies; how the values
+are checked is described [above](#how-a-notebook-runs).
 
 **Measurement**
 
@@ -165,7 +210,7 @@ variables apply to the current run only.
 |---|---|---|
 | `SIGNAL_EXPLORER` | `True` | show the [signal explorer](explorer.md) in section 5 |
 | `EXPLORER_HTML` | `True` | also write the explorer as an HTML file that opens in a browser without Python |
-| `GROUNDMEAS_DB` | `None` | path of the groundmeas database; `None` = as groundmeas finds it ([details](earthing.md#where-the-database-is)). The example notebook uses the demo database |
+| `GROUNDMEAS_DB` | `None` | path of the groundmeas database, relative to the work folder or absolute; `None` = the database (`*.db`) in the work folder – the demo database only if there is no other –, without one as groundmeas finds it ([details](earthing.md#where-the-database-is)). The example notebook uses the demo database `demo_groundmeas.db` |
 | `GROUNDMEAS_LOCATION` | `None` | exact location name in groundmeas; `None` = from the sites file, otherwise from the folder name |
 | `GROUNDMEAS_MEASUREMENTS` | `None` | compare only these groundmeas measurement ids, e.g. `[3, 21]`; `None` = all measurements of the location |
 | `GROUNDMEAS_EXPORT` | `False` | `True`: enter the test in groundmeas (after a backup copy); `"replace"`: renew the own entry. Set it back to `False` afterwards |
@@ -257,6 +302,8 @@ MEASUREMENTS = [
 | `METHOD` | `"equation_error"` | estimator of the result: `"equation_error"` (linear) or `"output_error"` (nonlinear); both are always computed for comparison |
 | `SOURCE` | `"measured"` | source of the result (checks, I_RES at Z_E, figures, report table): `"measured"` – the pre-fault voltage of the faulted phase, which carries beyond the tested additional impedances – or `"fitted"` (from the currents); the other one is shown for comparison ([Measured source](campaign.md#measured-source)) |
 | `SOURCE_IMPEDANCE` | `"median"` | Z_q of the measured source: `"median"` over the tests (every test is checked against the model of the others, see `LOO_LIMIT_PCT`) or `"smallest"` (the test with the smallest additional impedance; the others check it) |
+| `SOURCE_VOLTAGE` | `"sequence"` | source level of an order: `"sequence"` – the sequence of the order (positive, negative or zero) – or `"phase"` – the full line-to-earth voltage of the faulted phase, all three sequences, the Thevenin source of a single-phase fault; with `"sequence"` a hint names the orders where the two differ ([Measured source](campaign.md#measured-source)) |
+| `SOURCE_FORM` | `"complex"` | Z_q of the measured source: `"complex"` as measured, or `"magnitude"` – R_q = 0 with \|Z_q\| kept, I = U_q/√(\|Z_q\|² + Z_E²) – which transfers a test to another impedance without the angle of Z_q |
 | `Z_E` | `None` | earthing impedance in Ω at which I_RES is computed – a value of your network (the example notebook uses the demo value 2.5); not set, the notebook skips I_RES at Z_E, the jackknife and the Monte Carlo spread with a note (ℹ) and shows only the figure I_RES(Z_E) |
 | `Z_E_MAX` | `10.0` | end of the impedance axis of the figure I_RES(Z_E) |
 | `IG_CHOICE` | `"max"` | fundamental component I_G: `"max"` (largest measured value, conservative), `"median"` or a number in A |
@@ -358,9 +405,8 @@ What the notebooks take from it:
 ## The forecast notebooks
 
 The forecast notebooks are part of the optional [forecast](../forecast/index.md). `forecast_without_fault.ipynb`
-compares the estimates without an earth fault: from network data and from undisturbed recordings of the transformer
-node, e.g. those of a measuring day (sections and settings in
-[Without an earth fault](../forecast/without-fault.md#the-notebook)). `network_model_forecast.ipynb` builds the network
+gives the estimate without an earth fault (V3) from undisturbed recordings of the transformer node, e.g. those of a
+measuring day (sections and settings in [Without an earth fault](../forecast/without-fault.md#the-notebook)). `network_model_forecast.ipynb` builds the network
 model of one busbar from the result files of the measurement notebook – the staged fault tests of the campaigns and the
 earth faults recorded there – checks it and forecasts the harmonic residual current (sections and settings in
 [Working with the network model](../forecast/guide.md#the-forecast-notebook)). Both are kept once per busbar and save

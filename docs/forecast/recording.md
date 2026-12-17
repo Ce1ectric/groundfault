@@ -81,8 +81,12 @@ needs no earth fault, but recordings of their own:
   angle error parallel to one transformer current, in the same device
   ([`ct_angle_from_reference`][groundfault.transformer.ct_angle_from_reference]) – the correction at the orders of
   interest. Note the CT ratios and the polarity of the current channels.
+* **Generation:** where much generation is connected to the MV network, record also while it feeds in – inverters
+  change the harmonic sources, and their filters and the cables to them shift the resonances of the MV network; a
+  recording plan without them describes another network state.
 * **Write down** the switching state and the settings of the coil controller (I_C, detuning, damping) at the start and
-  at the end, the times, and the harmonic voltages of the busbar of the same day (power-quality measurement).
+  at the end, the times, the infeed of the generation, and the harmonic voltages of the busbar of the same day
+  (power-quality measurement).
 
 ## Staged fault tests
 
@@ -102,8 +106,9 @@ A test at a fault location behind a line checks how the model of the busbar carr
 
 * the substation recorder as above (busbar voltages, coils, transformer currents, if possible the residual current of
   the faulted feeder),
-* a second recorder at the fault location with the fault current (and the voltages there, if available), both on GPS
-  time,
+* a second recorder at the fault location with the fault current and, if possible, the line-to-earth voltages there –
+  before the fault they are the source of the loop behind the line (`voltage_at="fault"`, `U_pre_location`;
+  [the source behind a line](model.md#fault-behind-a-line)) –, both on GPS time,
 * the line from the busbar to the fault location per segment: length, type (cable, overhead line) and the per-length
   values R'_1, X'_1, R'_0, X'_0 and C'_1 at 50 Hz – and at the orders of interest (250 Hz first) the values of that
   frequency from a line-parameter calculation (sheath bonding, soil resistivity), since the 50-Hz values with X ∝ m

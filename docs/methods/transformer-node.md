@@ -431,8 +431,10 @@ their interval
 per order and sequence – the MV network with its damping, without an earth fault.
 [`transformer.mv_network_impedance`](../reference/transformer.md#groundfault.transformer.mv_network_impedance) computes it
 from one or several recordings (undisturbed ranges, e.g. pre- and post-fault intervals or recordings without a fault),
-with a bootstrap range, the correlation between current and HV voltage as the strength of the instrument and the
-polarity of the current transformers from the passivity of the result:
+with a bootstrap range and the correlation between current and HV voltage as the strength of the instrument. The
+polarity of the current transformers follows from Kirchhoff's voltage law across the transformer, which is inductive
+([below](#transformer-impedance-from-undisturbed-operation)); where its reactance is not significant at any order, from
+the passivity of the result, with a hint:
 
 ```python
 from groundfault import demo, transformer
@@ -472,8 +474,8 @@ What to watch:
   variation)/√N. Minutes of undisturbed operation give about ±10 % at the dominant order; seconds are not enough.
   In a measured network about two minutes of undisturbed operation gave Z_down at the resonant order within 2–20 % of
   the values from three staged fault tests (1/Z_1 − 1/Z_up), and the fault current computed from it within 2 A.
-* **HV network.** The MV variations reach the instrument through Z_HV. With `Z_hv` (from S″_k or from the split of
-  Z_up in an earth fault of the same transformer) the instrument becomes the voltage of the HV source,
+* **HV network.** The MV variations reach the instrument through Z_HV. With `Z_hv` (R and X of the HV network from the
+  short-circuit calculation, or from the split of Z_up in an earth fault of the same transformer) the instrument becomes the voltage of the HV source,
   U_HV/(t·e^{±jk·30°}) + Z_HV·I, which they do not change. An inaccurate Z_HV can do more harm than good – compare both
   results.
 * **Angle error of the current transformers.** Near the resonance a few degrees of angle error of the transformer
@@ -566,7 +568,7 @@ an angle error δ of the current transformers turns it – R_T changes by about 
 X_T = 9 Ω, as much as R_T itself), X_T hardly at all. Give the angle error where R_T matters (`ct_angle_deg`, from the
 [reference clamp](../forecast/without-fault.md#angle-error-of-the-current-transformers)); X_T is reliable without it.
 
-With the HV network from S″_k – or measured with the [voltage divider](#upstream-impedance-from-the-fault-related-change)
+With the HV network from the short-circuit calculation – or measured with the [voltage divider](#upstream-impedance-from-the-fault-related-change)
 of an earth fault – it gives the upstream impedance Z_up = Z_T + Z_HV of the
 [forecast without an earth fault](../forecast/without-fault.md#the-transformer-from-the-same-recordings) when the
 nameplate is not at hand, and it checks the nameplate when it is: the tap position shifts X_T by a few percent. The

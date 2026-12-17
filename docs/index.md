@@ -6,9 +6,10 @@ groundfault reads the COMTRADE recordings (IEEE C37.111) of staged earth-fault t
 exports – at the substation and at secondary substations and computes everything that is needed to assess the residual
 earth-fault current and the earthing systems of a resonant-earthed network: assessment quantities with measurement
 uncertainty, harmonics, voltages, the earth potential rise and touch voltage per frequency, the current into the LV
-network and the reduction factor compared with earthing measurements. All algorithms live in a Python package; Jupyter
-notebooks serve as the user interface – two for the evaluation, two for the optional forecast. Tables, hints and
-figures are available in English and German.
+network and the reduction factor compared with earthing measurements. All algorithms live in a Python package.
+Jupyter notebooks – two for the evaluation, two for the optional forecast – and a [GUI](user-guide/gui.md) with the
+look and feel of groundinsight-gui serve as the user interface; both run the same steps. Tables, hints and figures are
+available in English and German.
 
 ![Reduction factor over the frequency from a staged fault test and an earthing measurement of the same station (top)
 and the two compared quantities r·Z_E and Z_E (bottom) – demo station](assets/station_reduction_factor.png)
@@ -34,9 +35,9 @@ and the two compared quantities (bottom).*
     the residual current at any earthing impedance Z_E. With the line currents of the transformer: the **transformer
     node** – power and impedance per harmonic before, during and after the fault, and the upstream impedance of
     transformer and HV network from the fault-related change. Optional: the **forecast** of the
-    harmonic residual current, arranged by methods – without an earth fault from network data and the MV network
-    measured in undisturbed operation at the transformer, with staged tests and recorded earth faults by a network
-    model per harmonic order – from the harmonic voltages of a power-quality measurement, at the busbar or behind a line.
+    harmonic residual current by two methods – without an earth fault from the MV network measured in undisturbed
+    operation at the transformer (V3), with staged tests and recorded earth faults by a network model per harmonic
+    order (V4 to V7) – from the harmonic voltages of a power-quality measurement, at the busbar or behind a line.
 
 -   __Secondary substation__
 
@@ -55,7 +56,9 @@ and the two compared quantities (bottom).*
 
     The **signal explorer** shows all channels of a recording with RMS values, harmonics and THD on hover – in the
     notebook and as a single HTML file that opens in any browser – computed exactly as in the evaluation, so every
-    number can be checked at the measured waveform.
+    number can be checked at the measured waveform. Every recording is **scanned for saturated sensors** of every
+    kind; an earth fault that turns into a **double earth fault** is divided into stages, and the current beyond the
+    range of the sensors is reconstructed ([Evolving faults and saturated sensors](methods/evolving-faults.md)).
 
 -   __Report output__
 
@@ -107,7 +110,7 @@ workflow.
 |---|---|
 | install groundfault, set up Jupyter, run the tests | [Installation](getting-started/installation.md) |
 | see the whole workflow once, with the demo campaign | [Quickstart](getting-started/quickstart.md) |
-| evaluate your own recordings step by step | [User guide](user-guide/index.md) |
+| evaluate your own recordings step by step | [User guide](user-guide/index.md) – with the [notebooks](user-guide/notebooks.md) or the [GUI](user-guide/gui.md) |
 | understand what is computed and why | [Methods](methods/index.md) |
 | look up a function, a parameter or a table column | [API reference](reference/index.md) |
 

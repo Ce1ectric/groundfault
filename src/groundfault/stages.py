@@ -47,11 +47,12 @@ from .i18n import tr
 
 __all__ = ["Stage", "StageResult", "evaluate_stages", "scan_stages", "stage_orders", "STAGE_KINDS", "STAGE_COLUMNS"]
 
-#: types of a range of a recording in [`scan_stages`][groundfault.stages.scan_stages]
 STAGE_KINDS = ("undisturbed", "displacement", "single_phase", "two_phase", "two_phase_earth", "three_phase",
                "de_energized")
-#: columns of [`scan_stages`][groundfault.stages.scan_stages]
+"""Kinds of a range of a recording in [`scan_stages`][groundfault.stages.scan_stages], from the fundamental of the
+three line-to-earth voltages."""
 STAGE_COLUMNS = ("stage", "from_s", "to_s", "duration_ms", "kind", "phases", "U1_pu", "U2_pu", "U0_pu", "description")
+"""Columns of [`scan_stages`][groundfault.stages.scan_stages]."""
 
 i18n.register({
     "stages.order": {

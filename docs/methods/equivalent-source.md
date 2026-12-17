@@ -343,6 +343,16 @@ cent and, for the small currents of the higher orders, in ampere – is yours to
   tests, or a source presumably arises in the fault). With `rq_non_negative` (the setting of the series, default) R_q = 0 is used
   with |Z_q| kept: the current at Z_E = 0 stays the measured one, and for an ohmic Z_E the current becomes
   \(\lvert\underline{U}_q\rvert/\sqrt{\lvert\underline{Z}_q\rvert^2 + Z_\text{E}^2}\) – a bound on the safe side.
+* **Magnitude form by choice:** `form="magnitude"` uses this form for every order, also where R_q ≥ 0 – a test
+  transferred to another earthing impedance without the angle of Z_q
+  ([`magnitude_form`](../reference/formulas.md#groundfault.formulas.magnitude_form)). For an ohmic Z_E it gives at
+  least the current of the complex form, which contains the term 2·R_q·Z_E more in the denominator; with a reactance
+  in series (`ires_over_line`) not necessarily – compare both forms there.
+* **Full line-to-earth voltage:** with `voltage="phase"` (in `fit_equivalent_source` and `measured_source`) the level
+  is the full line-to-earth voltage of the faulted phase before the fault, U_x = U_0 + p_pos·U_pos + p_neg·U_neg
+  (`SourceMeasurement.phase_level`) – the Thevenin source of a single-phase fault, as in the network model – instead
+  of the level of the natural sequence of the order. With the default `voltage="sequence"` a hint names the orders
+  whose full voltage differs from it by more than the magnitude tolerance of the Thevenin check.
 * **Tables and functions:** every method of the series works with it – `ires_at_impedance`, `ires_over_line`,
   `monte_carlo` (which determines Z_q again from the falsified currents and keeps the measured U_q),
   `jackknife_table` and `loo_table` (from two tests on). `single_test_table()` lists Z_q,k of every single test: its

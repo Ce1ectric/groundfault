@@ -175,6 +175,8 @@ current usually arises only during the earth fault.)
 | `METHOD` | `method` | `"equation_error"` | estimator of the result: `"equation_error"` (linear least squares) or `"output_error"` (nonlinear, minimises the current deviation); both are always computed |
 | `SOURCE` | – | `"measured"` | source of the result I_RES(Z_E) in the notebook: `"measured"` ([measured source](#measured-source), `measured_source`) or `"fitted"`; the other one is drawn dashed for comparison |
 | `SOURCE_IMPEDANCE` | `impedance` of `measured_source` | `"median"` | Z_q of the measured source: `"median"` over the tests (each test checked against the others with `loo_table`) or `"smallest"` (the test with the smallest additional impedance; the others check it) |
+| `SOURCE_VOLTAGE` | `voltage` | `"sequence"` | source voltage of both sources: `"sequence"` – the level of the sequence of the order – or `"phase"` – the full line-to-earth voltage of the faulted phase, all three sequences ([below](#measured-source)) |
+| `SOURCE_FORM` | `form` of `measured_source` | `"complex"` | Z_q of the measured source: `"complex"` (as measured) or `"magnitude"` (R_q = 0 with the magnitude of Z_q kept, [below](#measured-source)) |
 | – | `thevenin_tolerance` | `(0.10, 10.0)` | tolerance of the Thevenin check (magnitude, angle in degrees) for the hint that the fitted source deviates from the measured one |
 | – | `rq_non_negative` | `True` | if the free fit gives R_q < 0 (impossible for a passive network), use the boundary solution R_q = 0 |
 | – | `min_current_A`, `min_level_V` | `0.5`, `1.0` | current threshold of the automatic selection; smallest usable level (below: no normalisation for this order) |
@@ -314,7 +316,7 @@ print(c[c["order"] == "I_RES"][["Z_E_Ohm", "I_measured_source_A", "I_fitted_sour
     11       measured  35.022   2.500  -2.200         0.067
     13       measured  25.012   5.002  -2.803         0.081
 Measured source for the orders [5, 7, 11, 13]: U_q = pre-fault voltage of the faulted phase (level of the series), Z_q = median of U_q/I_k − Z_k over the tests
-zero-sequence order: the source arises in the fault, the pre-fault voltage does not drive the current → fitted equivalent source kept
+zero-sequence order: the source is assumed to arise in the fault, the pre-fault voltage is not relevant → fitted equivalent source kept
 Z_E_Ohm  I_measured_source_A  I_fitted_source_A  fitted_to_measured  interpolation
       0               56.561             56.561                 1.0           True
       5               40.428             40.428                 1.0           True
@@ -322,7 +324,22 @@ Z_E_Ohm  I_measured_source_A  I_fitted_source_A  fitted_to_measured  interpolati
 ```
 
 In the demo the network does not change between the tests, so both sources coincide; with a changing network they
-part beyond the tested range ([example](../methods/equivalent-source.md#measured-source)). A campaign with a single
+part beyond the tested range ([example](../methods/equivalent-source.md#measured-source)).
+
+**Which voltage is the source.** The Thevenin source of a single-phase fault is the full line-to-earth voltage of the
+faulted phase before the fault, U_x = U_0 + p_pos·U_pos + p_neg·U_neg – the source of the network model as well. By
+default (`voltage="sequence"`, notebook `SOURCE_VOLTAGE = "sequence"`) the level of the sequence of the order stands
+for it, the natural sequence of the order; where the other sequences are not negligible, the two differ, and a hint
+names the orders whose full voltage differs from it by more than the magnitude tolerance of the Thevenin check
+(`level_table` shows both voltages: `U_phase_pre_V`, `U_phase_post_V`, `phase_vs_sequence_pct`). With
+`voltage="phase"` both sources take the full voltage – fit the series with it (`fit_equivalent_source(…,
+voltage="phase")`), since the measured source keeps the voltage of the fit of its series.
+
+**Magnitude form.** `measured_source(…, form="magnitude")` (notebook `SOURCE_FORM`) sets R_q = 0 and keeps |Z_q|: a
+test is transferred to another earthing impedance without the angle of Z_q, I = U_q/√(|Z_q|² + Z_E²) for an ohmic
+Z_E. For R_q ≥ 0 this is at least the current of the complex form, which contains the term 2·R_q·Z_E more; with a
+reactance in series – a fault behind a line – not necessarily, so compare both forms there. Where R_q < 0 the
+magnitude form is used in any case (`rq_non_negative`). A campaign with a single
 substation test – or only equal additional impedances – has no fitted source; the notebook then computes with the
 measured source alone (`measured_source(load_series(entries))`), and the zero-sequence orders stay in the remainder.
 The campaign notebook shows both: the fitted source with its Thevenin check, the measured source with
@@ -422,7 +439,7 @@ print(r["table"].query("order <= 13")[["order", "category", "part", "I_A", "fact
 {5: 476, 7: 200, 11: 85, 13: 69}
 {3: 1.0, 5: 1.499, 7: 1.26, 11: 1.681, 13: 1.911}
 I_H scaled 48.13 A → I_RES scaled 57.80 A
-['Orders [17, 19, 23, 25] without their own value (no U95 value or no level of at least 1 V in the tests): as measured (factor 1) – give thd95_percent as well if needed', 'Orders of the zero sequence [3, 9, 15, 21] as measured (not scaled) – the zero sequence arises in the earth fault and does not follow the voltage of undisturbed operation.']
+['Orders [17, 19, 23, 25] without their own value (no U95 value or no level of at least 1 V in the tests): as measured (factor 1) – give thd95_percent as well if needed', 'Orders of the zero sequence [3, 9, 15, 21] as measured (not scaled) – assumption: the zero sequence arises in the earth fault and does not follow the voltage of undisturbed operation.']
 THD of the series 2.20 % → the 3rd harmonic (zero sequence) as measured, I_RES scaled 57.80 A
  order category      part    I_A  factor        rule  I_scaled_A
      2     even remainder  0.001   1.000 as measured       0.001

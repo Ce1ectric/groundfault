@@ -33,6 +33,12 @@ at the level of the subpackage (`from groundfault import forecast as fc; fc.Netw
     options:
       show_root_heading: false
 
+## `groundfault.forecast.tolerance`
+
+::: groundfault.forecast.tolerance
+    options:
+      show_root_heading: false
+
 ## `groundfault.forecast.bounds`
 
 ::: groundfault.forecast.bounds

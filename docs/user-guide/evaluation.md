@@ -301,6 +301,44 @@ IRES 69.05 A at 5.3 s
 WARNING
 ```
 
+
+### Saturated sensors
+
+A saturated sensor distorts the fault current, and its RMS value does not show it: a clamp chosen for the residual
+current clips the current of a double earth fault; the discharge at the fault inception can overdrive the integrator
+of a Rogowski coil, which then shows an offset that decays with its cut-off frequency of about 1 Hz and looks like a
+DC component of the current; the core of a current transformer saturates earlier with a DC component or remanence.
+Every evaluation therefore scans every channel over the whole recording
+([`saturation.scan`](../reference/saturation.md)) with the type and range of its sensor from the
+[corrections file](corrections.md) – without them the limits follow from the plateaus of the channel. The table
+`saturation` lists what was found, one row per range (`channel`, `kind`, `from_s`, `to_s`, `duration_ms`, `value`,
+`note`):
+
+| `kind` | Meaning |
+|---|---|
+| `plateau` | the channel stays flat at a limit for at least 0.3 ms; `value` is the limit, `note` the number of plateaus less than a period apart |
+| `offset` | after a saturation the state that an integrator lost, decaying with the time constants of the sensor – compared with the other fault-current channels where there are several |
+| `dc` | a DC component that the other fault-current channels do not show and no saturation explains |
+| `core` | the signs of a saturating core: the secondary current collapses for a part of a half period, at least twice; `value` is the flux in A·s |
+| `jump` | a step of more than half the amplitude within one sample while no other channel changes, e.g. a poor contact of a probe |
+
+The scan for the steady-state interval ([above](#disturbed-states)) starts after a saturation of the fault-current
+channel that begins before it – the plateaus and the offset after them – and says so in its text (*Saturation of IF1
+until … s … – the scan starts after it.*). Inside the steady-state interval a hint names every channel with a saturated
+range, and `Settings.exclude_saturation` (default `True`) leaves the windows with saturated samples of the fault
+current – plateaus, a saturated core, jumps – out of the reference: the harmonics then rest on free samples only (hint
+*Left out of the reference: … of … windows with saturated samples of the fault current*). If every window holds such
+samples, a hint says that the harmonics are not measured ones: reconstruct the current
+([Evolving faults and saturated sensors](../methods/evolving-faults.md)). The result file keeps the table and the
+windows that were left out (section `saturation`); the [Word report](document.md) of the campaign lists the sensors of
+the corrections file and the saturated ranges with what was done with them.
+
+A DC component that has not decayed when the steady-state interval begins – after the inception, or after the
+saturation of an integrator – changes the mean of a channel across the interval. For the channels of the fault current
+and of the probes the hint *The DC component of … changes by … across the steady-state interval* names a change of
+more than 5 % of the amplitude between the first and the last period: let the interval begin later, or use
+`dc="fit"` for a short stage.
+
 ## Settings
 
 [`Settings`](../reference/evaluation.md) holds the parameters of the evaluation. The defaults of the analysis
@@ -320,6 +358,7 @@ parameters are meant to be kept; the limits and margins at the end of the table 
 | `thd_max_order` | `40` | highest order of the THD (orders 2…40 as in IEC 61000-4-7) |
 | `estimate_frequency` | `True` | estimate f1 per interval; `False` = use `f_nominal` |
 | `f1_method` | `"phase"` | frequency estimation: `"phase"` (phase progression of the fundamental) or `"spectral"`; the other method serves as a cross-check |
+| `f1_source` | `"interval"` | f1 of the steady-state interval: estimated in it, or `"pre_fault"` – taken from the pre-fault interval, for a stage of a few periods, which does not determine it well enough |
 | `uncertainty_I` | `0.0` | measurement-uncertainty margin m_I of currents (assessed current = measured · (1 + m_I)), defined by the user; `0.0` = no margin |
 | `uncertainty_U` | `0.0` | measurement-uncertainty margin m_U of voltages (assessed voltage = measured · (1 − m_U)), defined by the user; `0.0` = no margin |
 | `correct_polarity` | `True` | Iw < 0 → rotate the fault-current phasors by 180° |
@@ -338,6 +377,7 @@ parameters are meant to be kept; the limits and margins at the end of the table 
 | `f_factor` | `None` | factor F of the permissible earth potential rise F·U_Tp, defined by the user |
 | `exclude_disturbances` | `True` | leave disturbed states of the steady-state interval (active residual current increase, network change) out of the max window, the statistics and the checks; `False` = only report them ([Disturbed states](#disturbed-states)) |
 | `disturbance_threshold` | `0.05` | smallest step of Iw or Iv (without U0: of \|I_H1\|) that counts as a disturbance, as a share of \|I_H1\| of the undisturbed state (at least 0.5 A) |
+| `exclude_saturation` | `True` | leave the windows with saturated samples of the fault current (plateaus, a saturated core, jumps) out of the reference; `False` = only report them ([Saturated sensors](#saturated-sensors)) |
 
 groundfault contains no limits, safety factors or uncertainty margins. `ires_limits`, `u_tp`, `f_factor`,
 `uncertainty_I`, `uncertainty_U` and `pq_safety_factor` are parameters you define for your network – from the
@@ -347,10 +387,14 @@ voltages are not extrapolated, the relevance of the reduction factor is not dete
 the settings are created: the limits must be currents > 0, `u_tp` and `f_factor` a number > 0 or `None`, a margin
 0 ≤ m < 1 and `pq_safety_factor` a factor > 0.
 
-The text options – `window`, `dc`, `f1_method`, `thd_reference`, `transformer_voltage` – are checked when the settings
-are created (and again by `evaluate`, in case a field was changed afterwards). An unknown value raises a `ValueError`
-with the allowed values; a value of the predecessor tool, copied by hand from an old notebook, is not taken for
-another one but named with its current name:
+`Settings.for_stage(duration_s)` gives the settings of a short stage of a fault – the window of the largest whole
+number of periods that fits into it, a hop of one period, `dc="fit"` and `f1_source="pre_fault"`
+([Evolving faults](../methods/evolving-faults.md#the-single-phase-stage)).
+
+The text options – `window`, `dc`, `f1_method`, `f1_source`, `thd_reference`, `transformer_voltage` – are checked
+when the settings are created (and again by `evaluate`, in case a field was changed afterwards). An unknown value
+raises a `ValueError` with the allowed values; a value of the predecessor tool, copied by hand from an old notebook, is
+not taken for another one but named with its current name:
 
 ```python
 try:

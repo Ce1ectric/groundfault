@@ -333,6 +333,52 @@ R_E,max = 1.2 Ω, r = 1.0 → I_RES,max = 208.3 A
 R_E,max = 1.2 Ω, r = 0.5 → I_RES,max = 416.7 A
 ```
 
+## Earth potential rise per order
+
+The limit above takes the earthing impedance of the fundamental for every order. The transfer impedance
+T_n = U_E,n/I_F,n of a station – the earth potential rise per ampere of the fault current of order n, the reduction
+factor included – changes with the frequency: the reduction factor of cable screens falls with it, the inductive part
+of an extended earthing system and of the earth wires of overhead lines rises. With T_n per order the orders of the
+residual current add as RMS values of their earth potential rises,
+
+\[
+U_\text{E} = \sqrt{\sum_n \bigl(\lvert\underline{T}_n\rvert\,I_n\bigr)^2}
+= T_1\,\sqrt{I_\text{G}^2 + \sum_{n\geq 2}\bigl(\tau_n\,I_{\text{H},n}\bigr)^2},
+\qquad
+\tau_n = \frac{\lvert\underline{T}_n\rvert}{\lvert\underline{T}_1\rvert}
+\]
+
+([`earth_potential_rise`](../reference/formulas.md#groundfault.formulas.earth_potential_rise),
+[`transfer_weights`](../reference/formulas.md#groundfault.formulas.transfer_weights),
+[`weighted_residual_current`](../reference/formulas.md#groundfault.formulas.weighted_residual_current)): the weighted
+residual current compared with I_lim = F·U_Tp/T_1 is the earth potential rise compared with F·U_Tp. With τ_n = 1 it is
+the residual current itself and the limit of the previous section with T_1 = r·R_E. T_n comes from a measurement of
+the station ([`earthing.frequency_response`](../reference/earthing.md#groundfault.earthing.frequency_response)) or a
+calculation (e.g. groundinsight); groundfault has no default, and an order without its T_n is an error, not τ_n = 1.
+The forecasts take it as `T`
+([`NetworkModel.forecast`](../reference/forecast.md#groundfault.forecast.model.NetworkModel.forecast),
+[`estimates_without_fault`](../reference/forecast.md#groundfault.forecast.bounds.estimates_without_fault)) and add
+|T_n| and U_E,n to their tables; `Forecast.earth_potential_rise` and `Forecast.weighted_IRES` give them per time step
+of a series. T_n is not part of the fault loop there: for the largest current it is better left out (T_n = 0 is the
+safe side, and a probe measurement captures only part of it); give it in `Z_F` to include it.
+
+```python
+from groundfault import formulas as fml
+
+T = {1: 1.2, 5: 0.9, 7: 1.5}                                 # illustrative values in Ω – measure or calculate yours
+tau = fml.transfer_weights(T)
+print(tau)
+print("U_E,n:", fml.earth_potential_rise({1: 30.0, 5: 25.0, 7: 16.0}, T))
+print("weighted I_RES = %.1f A (unweighted %.1f A)"
+      % (fml.weighted_residual_current(30.0, {5: 25.0, 7: 16.0}, tau), (30.0 ** 2 + 25.0 ** 2 + 16.0 ** 2) ** 0.5))
+```
+
+```text
+{1: 1.0, 5: 0.75, 7: 1.25}
+U_E,n: {1: 36.0, 5: 22.5, 7: 24.0}
+weighted I_RES = 40.6 A (unweighted 42.2 A)
+```
+
 ## Resistive approach
 
 The resistive approach of the VDE Impuls on the residual earth-fault current ([VDE Impuls](#references)) estimates for a

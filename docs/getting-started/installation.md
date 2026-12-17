@@ -61,6 +61,22 @@ Further features need optional dependencies, grouped as extras in `pyproject.tom
 
 Extras can be combined, e.g. `pip install -e ".[dev,docs]"`.
 
+## The GUI
+
+The [GUI](../user-guide/gui.md), `groundfault-gui`, is a distribution of its own in the folder `gui/` of the
+repository, released with the library under the same version. It needs Python 3.11 or newer (NiceGUI 4.0). Install it
+together with the library, in one call:
+
+```bash
+pip install "groundfault[all] @ git+https://github.com/Ce1ectric/groundfault" \
+            "groundfault-gui @ git+https://github.com/Ce1ectric/groundfault#subdirectory=gui"
+groundfault-gui --demo        # try it with the demo campaign
+```
+
+In a clone: `pip install -e ".[all]" -e ./gui` (with uv: `uv pip install --python <environment python> -e ".[notebook]"
+-e ./gui`, so that one environment serves the notebooks and the GUI). The extra `native` of the GUI
+(`-e "./gui[native]"`) opens a desktop window instead of a browser tab.
+
 ## Recommended setup with uv
 
 For daily work with the notebooks we recommend [uv](https://docs.astral.sh/uv/), a fast installer that also provides
@@ -173,7 +189,7 @@ pytest -q
 ```text
 …
 SKIPPED [1] tests/test_units.py:63: could not import 'groundmeas.core.units': No module named 'groundmeas'
-862 passed, 1 skipped
+1116 passed, 1 skipped
 ```
 
 It takes a few minutes. `pytest -k station` runs a subset. The skipped test compares the unit handling directly with
@@ -186,6 +202,9 @@ pip install "groundmeas @ git+https://github.com/Ce1ectric/groundmeas@v1.6.1"
 
 groundfault itself never needs groundmeas: it reads the database with the Python standard library and reproduces the
 unit rules of groundmeas 1.6.1 (see [below](#the-groundmeas-database-optional)).
+
+The GUI has a test suite of its own in `gui/`, with its extra `test`: `cd gui && python -m pytest` – the browser cases
+need Playwright with Chromium ([The GUI](../user-guide/gui.md#for-developers-the-test-plan)).
 
 The code is checked with ruff; its rules, including the exceptions for the generated notebooks, are in
 `pyproject.toml`:
@@ -201,7 +220,7 @@ All checks passed!
 The continuous integration (`.github/workflows/`) runs the same two commands on the platforms and Python versions
 above (with groundmeas 1.6.1 for the cross-check on Python 3.14 under Linux), the tests once more after
 `uv pip install --resolution lowest-direct -e ".[dev]"` – the lowest declared version of every direct dependency – on
-Python 3.10, and the strict documentation build.
+Python 3.10, the tests of the GUI with its browser cases on Linux (Python 3.13), and the strict documentation build.
 
 ## Building the documentation
 
@@ -213,7 +232,8 @@ mkdocs build --strict  # static site in site/, stops on every warning
 ```
 
 The API reference is generated from the docstrings of the package. The figures in `docs/assets/` come from the demo
-campaign and are regenerated with `python docs/scripts/make_figures.py`.
+campaign and are regenerated with `python docs/scripts/make_figures.py`; the pictures of the GUI with
+`python docs/scripts/make_gui_screens.py` (needs the GUI and Playwright with Chromium).
 
 ## The groundmeas database (optional)
 
@@ -225,6 +245,9 @@ groundmeas finds it:
 2. the entry `db_path` in `~/.config/groundmeas/config.json`, e.g. `{"db_path": "~/groundmeas/groundmeas.db"}`
    (Windows: `C:\Users\<name>\.config\groundmeas\config.json`).
 
+The notebooks and the GUI look in the work folder first: a database (`*.db`) there is taken before these two – the
+demo database `demo_groundmeas.db` only if there is no other.
+
 Check which file is found:
 
 ```bash
@@ -233,5 +256,5 @@ python -c "from groundfault import earthing; print(earthing.default_db_path())"
 
 `None` means that neither is set. Set the variable for one terminal session with `export GROUNDMEAS_DB=…`
 (PowerShell: `$env:GROUNDMEAS_DB = "…"`) or permanently in your shell profile (Windows: `setx GROUNDMEAS_DB "…"`, then
-open a new terminal). In the notebooks, `GROUNDMEAS_DB = "…"` overrides both; the example notebooks use the demo
-database `demo_groundmeas.db`. Details: [Earthing measurements](../user-guide/earthing.md#where-the-database-is).
+open a new terminal). In the notebooks, `GROUNDMEAS_DB = "…"` (relative to the work folder or absolute) overrides
+all of them; the example notebooks use the demo database `demo_groundmeas.db`. Details: [Earthing measurements](../user-guide/earthing.md#where-the-database-is).

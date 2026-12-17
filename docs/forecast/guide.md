@@ -8,7 +8,7 @@ it is loaded by `import groundfault`:
 from groundfault import forecast as fc
 ```
 
-The estimates without an earth fault (V0 to V3) have a notebook of their own:
+The forecast without an earth fault (V3) has a notebook of their own:
 [Without an earth fault](without-fault.md#the-notebook).
 
 ```text
@@ -40,8 +40,8 @@ python tools/make_notebooks.py --out <folder> --forecast-only    # only the fore
 | 2 · Calibration with the staged fault tests | check the impedances per test and order and the model per order |
 | 3 · Checks between the tests | read the deviations; the largest underestimate per order is a basis for your margin |
 | 4 · Recorded earth faults | Z_q of every recorded earth fault, its estimated fault current and the forecast at each of them |
-| 5 · Checks with other measurements | e.g. a staged test in the network |
-| 6 · Forecast | I_H and I_RES per order and in total, at the busbar and behind `LINE` |
+| 5 · Checks with other measurements | e.g. a staged test in the network; the factor s_Z from the comparisons (one-sided tolerance limit) |
+| 6 · Forecast | I_H and I_RES per order and in total, at the busbar and behind `LINE`; with `TRANSFER_IMPEDANCE` the earth potential rise |
 | 7 · Save the model and export the tables | the model file and the tables in the forecast folder |
 
 With `DEMO = True` the example notebook creates the demo campaign (if missing), a recording of the busbar voltages and
@@ -58,7 +58,11 @@ coil currents as a recorded earth fault, and the result files of all of them. Th
 | `VOLTAGES`, `VOLTAGE_REFERENCE`, `CSV_OPTIONS`, `QUANTILE` | harmonic voltages of the forecast (values per order or a CSV time series), line-to-earth or line-to-line, the quantile |
 | `PQ_FILES`, `PQ_TIMEZONE`, `PQ_SERIES`, `PQ_FACTORS`, `PQ_SAFETY_FACTOR` | export(s) of a power-quality measurement of the busbar instead of `VOLTAGES`: the quantile `QUANTILE` per order (line-to-earth, largest phase) × your factor – or with `PQ_SERIES = True` every 10-min value per phase – for the orders of the positive or negative sequence; the zero sequence and the even orders keep the pre-fault voltage of the tests (`MODEL.test_voltages()`, not scaled). A measurement shorter than every duration of `PQ_FACTORS` (gapless values) is not valid and gives no voltages ([Power-quality measurements](../user-guide/pq.md)) |
 | `Z_F`, `LINE` | fault impedance and fault location of the forecast (`LINE = None`: at the busbar) |
-| `MARGIN_A`, `FUNDAMENTAL_A`, `LIMITS` | margin per order, fundamental residual current, limits – defined by you; groundfault contains none |
+| `VOLTAGE_AT` | where `VOLTAGES` were measured before the fault: `"busbar"` (default) or `"fault"` – the fault location behind `LINE` ([the source behind a line](model.md#fault-behind-a-line)) |
+| `FORM` | Z_q of the model: `"complex"` (default) or `"magnitude"` (R_q = 0 with the magnitude of Z_q kept) |
+| `TRANSFER_IMPEDANCE` | `{order: T_n}` in Ω of a station, measured or calculated – its earth potential rise per order; no default |
+| `MARGIN_A`, `FACTOR`, `FUNDAMENTAL_A`, `LIMITS` | margin per order, factor s_Z on the current of the model (a number, or `"tolerance"` for s_Z of section 5), fundamental residual current, limits – defined by you; groundfault contains none |
+| `TOLERANCE_COVERAGE`, `TOLERANCE_CONFIDENCE` | coverage p and confidence γ of the one-sided tolerance limit (both or none) |
 
 The entries of `TESTS`, `FAULTS` and `CHECKS` take the optional keys `name`, `meta` (free metadata, e.g. load or
 switching state), `transformer` (the transformer recording of the same earth fault by a second recorder) and `line`
@@ -146,7 +150,35 @@ model.cross_check(mode="chain")       # Z_0 of one test, the update with a secon
 
 Read the negative deviations: they are the underestimates. The orders of the pre-fault source should agree within a
 few percent; larger deviations point to a state that differs between the tests (a switched feeder, a changed coil) or
-to the voltage transformers. The largest underestimate per order is a basis for the margin you add (`margin_A`).
+to the voltage transformers. The largest underestimate per order is a basis for the margin you add (`margin_A`), the
+ratios of all comparisons for a factor (below).
+
+## Factor s_Z from the comparisons
+
+The ratios q = I_forecast/I_measured of the checks – between the tests, at the recorded earth faults, with other
+measurements – give a factor on the forecast with a stated coverage: the one-sided tolerance limit
+s_Z = exp(k_N·s − m) ([Model and equations](model.md#tolerance-factor-from-the-comparisons)). Coverage and confidence
+are yours:
+
+```python
+from groundfault import forecast as fc
+
+q = [0.92, 1.05, 0.88, 1.10, 0.97, 1.02, 0.85, 1.07]                 # illustrative ratios forecast/measurement
+for n in (4, 8):
+    t = fc.tolerance_factor(q[:n], coverage=0.95, confidence=0.90)  # coverage and confidence: yours
+    print("N = %d: s_Z = %.3f (k_N = %.3f, m = %.3f, s = %.3f)" % (t.n, t.factor, t.k, t.mean_ln, t.std_ln))
+```
+
+```text
+N = 4: s_Z = 1.546 (k_N = 3.957, m = -0.017, s = 0.106)
+N = 8: s_Z = 1.328 (k_N = 2.754, m = -0.022, s = 0.095)
+```
+
+The same scatter gives a smaller factor with more comparisons. `model.forecast(…, factor=t)` multiplies the current of
+the model before the margin is added (the table shows `factor`); `cross_check`, `verify` and `fault_check` take it as
+well. Take the ratios of forecasts without factor and margin, per order or of I_H – the notebook uses the rows `I_H` of
+the checks of sections 3 to 5. `fc.anonymous_comparisons(checks, "A")` writes them without the names of the network,
+its tests and earth faults, to pool them with those of other networks.
 
 ## Recorded earth faults
 
@@ -203,16 +235,27 @@ line = fc.Line(LINE["segments"], LINE["name"], loop=loop)
 
 The forecast names the orders that still use the 50-Hz values (`f.hints`). `line_from_fault` takes the fault current
 from the node rule (coil currents) or from the zero-sequence voltage – not at the orders of a source in the fault – and
-returns Z_qL,m + Z_F with Z_F = 0 unless given (the earthing impedance of the station is part of it).
+returns Z_qL,m + Z_F with Z_F = 0 unless given (the earthing impedance of the station is part of it). It takes the
+voltages before the fault as equal at both ends of the line; with the voltage before the fault measured at the fault
+location (`U_pre_location={order: phasor}`, on the phase reference of the busbar recording) it removes their
+difference.
 
 ## Forecast
 
 ```python
 f = model.forecast({5: U5, 7: U7, 11: U11, 13: U13, 3: U3}, Z_F=0.0, margin_A=…)    # at the busbar
 g = model.forecast(voltages, line=LINE)                                           # behind a line
-f.table()                 # per order: U_V, Us_V, |Z_q + Z_qL + Z_F|, I_A, margin_A, I_forecast_A; I_rest, I_H, I_1, I_RES
+h = model.forecast(voltages_at_location, line=LINE, voltage_at="fault")           # voltages measured there
+f.table()                 # per order: U_V, Us_V, |Z_q + Z_qL + Z_F|, I_A, factor, margin_A, I_forecast_A; I_rest, I_H, I_1, I_RES
 f.IH, f.IRES              # totals
+e = model.forecast(U, factor=t, T={1: T1, 3: T3, 5: T5, 7: T7})                 # s_Z and the earth potential rise
+e.earth_potential_rise()  # U_E per order (and time step); e.weighted_IRES(tau) – the residual current weighted with τ_n
 ```
+
+`factor` is a number, `{order: factor}` or the result of `tolerance_factor`; `T` the transfer impedance of a station
+per order – one for every forecast order, from a measurement or a calculation, no default
+([earth potential rise per order](../methods/assessment.md#earth-potential-rise-per-order)). `form="magnitude"` takes
+the magnitude form of Z_q ([Forecast](model.md#forecast)).
 
 | Input | Example |
 |---|---|
@@ -239,7 +282,8 @@ model = fc.NetworkModel.load("…/demo_substation_network_model.json")
 | `model.table()` | `name`, `kind` (`test`/`fault`), `time`, `faulted_phase`, `Z_F_Ohm`, `line_name` (tests in the network), `order`, magnitude and angle of `Z0`, `Z1`, `Z2`, `Zq`, `U_q_V`, `dU0_V`, `I_measured_A`, `I_estimated_A`, `I_estimated_method`; with coil currents `Y0_net_S`; with the transformer node `Z_up_…`, `Z_down_…`, `G_down_S`, `B_down_S` |
 | `model.source_table()` | `order`, `kind` (`pre_fault`, `two_source`, `constant`), `Zq_Ohm`, `Zq_angle_deg`, `Us_V`, `Us_angle_deg`, `I_constant_A`, `n`, `residual_pct`, `calibrations` |
 | `cross_check()`, `fault_check()`, `verify()` | `mode`, `target`, `model`, `Z_F_Ohm`, `order`, `kind`, `I_measured_A`, `I_forecast_A`, `deviation_A`, `ratio` (`fault_check` also `I_estimated_method`) |
-| `forecast.table()` | `order`, `kind`, `U_V`, `Us_V`, `Z_line_Ohm` (with a line), `Zq_ZF_Ohm`, `I_A`, `margin_A`, `I_forecast_A` and the rows `I_rest`, `I_H`, `I_1`, `I_RES` |
+| `forecast.table()` | `order`, `kind`, `U_V`, `Us_V`, `Z_line_Ohm` (with a line), `Zq_ZF_Ohm`, `I_A`, `factor`, `margin_A`, `I_forecast_A` (= factor·I_A + margin_A), with `T` also `T_Ohm` and `U_E_V`; the rows `I_rest`, `I_H`, `I_1`, `I_RES` and with `T` also `U_E_H`, `U_E_1`, `U_E` |
+| `fc.anonymous_comparisons(checks)` | `network`, `case`, `mode`, `Z_F_Ohm`, `order`, `kind`, `I_measured_A`, `I_forecast_A`, `ratio`, `ln_ratio` – no names |
 
 German column names and codes come with [`i18n.localize`](../user-guide/language.md), as for every table of
 groundfault; importing `groundfault.forecast` registers them.

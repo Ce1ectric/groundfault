@@ -26,8 +26,8 @@ complex RMS phasors, English column names and language-neutral codes in all tabl
 | [evaluation](evaluation.md) | evaluation of one recording (assessment quantities, voltages, station, transformer) |
 | [disturbances](disturbances.md) | disturbed states during the fault (active residual current increase, network change) – not the reference of the assessment |
 | [station](station.md) | station per frequency: earth potential rise and touch voltage, direct and fault-related (superposition), PEN and shield currents, current into the LV network and Z_E of the LV network |
-| [stages](stages.md) | evolving faults: phasors, peaks and ratios per stage (single-phase earth fault, double earth fault), also for stages of one period |
-| [saturation](saturation.md) | saturated current sensors: sensor model, clipped ranges, reconstruction of the current beyond the range with a reference channel |
+| [stages](stages.md) | evolving faults: stages found from the steps of the voltages with the type of the fault, phasors, peaks and ratios per stage (single-phase earth fault, double earth fault), also for stages of one period |
+| [saturation](saturation.md) | saturated sensors of every kind (Rogowski coil, iron core, Hall clamp, divider, probe): sensor models, the scan of a recording for saturated ranges and artefacts, reconstruction of the current beyond the range from a reference or a model of the current, several methods side by side |
 | [transformer](transformer.md) | transformer node: power, apparent and upstream impedance (transformer + HV network) per order and sequence before, during and after the fault |
 | [earthing](earthing.md) | groundmeas: read earthing measurements, compare them with the staged fault test (reduction factor, LV network in parallel) and enter the fault test |
 | [equivalent_source](equivalent_source.md) | equivalent-source method (active two-terminal equivalent per harmonic order) |
@@ -39,7 +39,13 @@ complex RMS phasors, English column names and language-neutral codes in all tabl
 
 | Module | Content |
 |---|---|
-| [forecast](forecast.md) | network model of the earth-fault loop per harmonic order at a busbar (`model`), its input from result files and other tools (`data`), lines to fault locations in the network (`line`), campaigns of a work folder (`campaigns`), estimates without an earth fault (`bounds`) and their impedances from network data (`network_data`) |
+| [forecast](forecast.md) | network model of the earth-fault loop per harmonic order at a busbar (`model`), its input from result files and other tools (`data`), lines to fault locations in the network (`line`), campaigns of a work folder (`campaigns`), the factor s_Z from comparisons with measured earth faults (`tolerance`), estimates without an earth fault (`bounds`) and their impedances from network data (`network_data`) |
+
+**Service layer (optional, not loaded by `import groundfault`)**
+
+| Module | Content |
+|---|---|
+| [api](api.md) | the workflows of the notebooks as steps for the notebooks and the [GUI](../user-guide/gui.md): work folder (`Workspace`), settings named like the notebook variables, a `Step` with texts, hints, tables, figures and files per step, jobs with progress and cancel |
 
 **Building blocks**
 
@@ -85,17 +91,18 @@ complex RMS phasors, English column names and language-neutral codes in all tabl
 | compare with earthing measurements | [`earthing.Database`](earthing.md#groundfault.earthing.Database), [`frequency_response`](earthing.md#groundfault.earthing.frequency_response), [`compare`](earthing.md#groundfault.earthing.compare), [`reduction_factor`](earthing.md#groundfault.earthing.reduction_factor), [`check_lv_network`](earthing.md#groundfault.earthing.check_lv_network) |
 | enter a test in groundmeas | [`earthing.export_to_groundmeas`](earthing.md#groundfault.earthing.export_to_groundmeas) |
 | evaluate a campaign | [`campaign.overview`](campaign.md#groundfault.campaign.overview), [`consistency`](campaign.md#groundfault.campaign.consistency), [`resistive_approach`](campaign.md#groundfault.campaign.resistive_approach) |
-| earth fault that turns into a double earth fault | [`saturation.fit_sensor`](saturation.md#groundfault.saturation.fit_sensor), [`saturation.reconstruct`](saturation.md#groundfault.saturation.reconstruct) → [`stages.evaluate_stages`](stages.md#groundfault.stages.evaluate_stages), [`report.stage_waveforms`](report.md#groundfault.report.stage_waveforms), [`report.reconstructed_current`](report.md#groundfault.report.reconstructed_current), [`report.stage_ratio`](report.md#groundfault.report.stage_ratio) |
+| earth fault that turns into a double earth fault | [`stages.scan_stages`](stages.md#groundfault.stages.scan_stages), [`saturation.scan`](saturation.md#groundfault.saturation.scan), [`saturation.fit_sensor`](saturation.md#groundfault.saturation.fit_sensor), [`saturation.reconstruct`](saturation.md#groundfault.saturation.reconstruct) → [`stages.evaluate_stages`](stages.md#groundfault.stages.evaluate_stages), [`report.stage_waveforms`](report.md#groundfault.report.stage_waveforms), [`report.reconstructed_current`](report.md#groundfault.report.reconstructed_current), [`report.stage_ratio`](report.md#groundfault.report.stage_ratio) |
 | transformer node | tables `transformer_node`, `transformer_impedance` of [`evaluate`](evaluation.md#groundfault.evaluation.evaluate), [`transformer.power_overview`](transformer.md#groundfault.transformer.power_overview), [`report.transformer_impedance`](report.md#groundfault.report.transformer_impedance) |
 | MV network from undisturbed operation (V3) | [`transformer.mv_network_impedance`](transformer.md#groundfault.transformer.mv_network_impedance), angle error of the current transformers with [`transformer.ct_angle_from_reference`](transformer.md#groundfault.transformer.ct_angle_from_reference) |
-| forecast without an earth fault (V0–V3) | [`forecast.classical_bound`](forecast.md#groundfault.forecast.bounds.classical_bound), [`resonance_bound`](forecast.md#groundfault.forecast.bounds.resonance_bound), [`network_data_estimate`](forecast.md#groundfault.forecast.bounds.network_data_estimate), [`network_data_envelope`](forecast.md#groundfault.forecast.bounds.network_data_envelope), [`network_estimate`](forecast.md#groundfault.forecast.bounds.network_estimate) |
-| forecast with staged tests and recorded earth faults (V4–V7) | [`forecast.build_model`](forecast.md#groundfault.forecast.campaigns.build_model) → [`NetworkModel`](forecast.md#groundfault.forecast.model.NetworkModel) |
+| forecast without an earth fault (V3) | [`transformer.mv_network_series`](transformer.md#groundfault.transformer.mv_network_series) → [`forecast.network_estimate`](forecast.md#groundfault.forecast.bounds.network_estimate), [`network_estimate_series`](forecast.md#groundfault.forecast.bounds.network_estimate_series), [`estimates_without_fault`](forecast.md#groundfault.forecast.bounds.estimates_without_fault) |
+| forecast with staged tests and recorded earth faults (V4–V7) | [`forecast.build_model`](forecast.md#groundfault.forecast.campaigns.build_model) → [`NetworkModel`](forecast.md#groundfault.forecast.model.NetworkModel); factor s_Z with [`forecast.tolerance_factor`](forecast.md#groundfault.forecast.tolerance.tolerance_factor) |
 | equivalent sources | [`equivalent_source.load_series`](equivalent_source.md#groundfault.equivalent_source.load_series), [`fit_equivalent_source`](equivalent_source.md#groundfault.equivalent_source.fit_equivalent_source), [`ires_at_impedance`](equivalent_source.md#groundfault.equivalent_source.ires_at_impedance), [`monte_carlo`](equivalent_source.md#groundfault.equivalent_source.monte_carlo) |
 | figures and tables for the report | [`report.all_figures`](report.md#groundfault.report.all_figures), [`report.report_tables`](report.md#groundfault.report.report_tables), [`report.export_tables`](report.md#groundfault.report.export_tables) |
 | signal explorer | [`explorer.explorer`](explorer.md#groundfault.explorer.explorer), [`explorer.explorer_html`](explorer.md#groundfault.explorer.explorer_html) |
 | output language | [`i18n.set_language`](i18n.md#groundfault.i18n.set_language), [`i18n.localize`](i18n.md#groundfault.i18n.localize) |
 | folder layout and work folder | [`layout.find_work_folder`](layout.md#groundfault.layout.find_work_folder), [`layout.detect_layout`](layout.md#groundfault.layout.detect_layout) |
 | demo data | [`demo.make_campaign`](demo.md#groundfault.demo.make_campaign) |
+| a workflow of the notebooks in a script | [`api.Workspace`](api.md#groundfault.api.Workspace) → [`api.Measurement`](api.md#groundfault.api.Measurement), [`api.Campaign`](api.md#groundfault.api.Campaign) … with their settings; [`api.show`](api.md#groundfault.api.show) |
 
 The [user guide](../user-guide/index.md) shows these functions at work; the [quickstart](../getting-started/quickstart.md)
 uses most of them in one session.
