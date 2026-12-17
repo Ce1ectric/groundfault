@@ -6,9 +6,18 @@ All notable changes to groundfault are documented in this file. The format is ba
 
 ## [Unreleased]
 
-For a staged earth fault that turns into another fault: an earth fault in a station that becomes a double earth fault
-after some tenths of a second leaves short stages and saturated current sensors. The numbers of earlier evaluations do
-not change.
+## [3.8.0] - 2026-12-17
+
+A minor version with a graphical user interface, a forecast that concentrates on two methods, and saturated sensors of
+every kind. `groundfault-gui` does what the notebooks do, with the look and feel of groundinsight-gui; the GUI and the
+notebooks run the same steps of the new service layer `groundfault.api`. The forecast concentrates on the transformer
+node (V3) and on measured earth faults (V4 to V7): V3 takes R and X of the short-circuit calculation, gives its
+forecast per recording with a quantile and checks the upstream impedance; V0 to V2 are deprecated and will be removed
+in 4.0.0. A factor s_Z from the tolerance limit of comparisons with measured earth faults and the earthing impedance
+per order (T_n, τ_n) enter the forecasts. Every evaluation scans every channel for saturation, and an earth fault that
+turns into a double earth fault is evaluated stage by stage, with its current reconstructed from saturated sensors.
+Results change for recordings with an empty start, for windows with saturated samples of the fault current in the
+steady-state interval and for V3 recordings whose polarity the passivity of the estimate decided (see *Changed*).
 
 ### Added
 
@@ -45,6 +54,8 @@ not change.
   artefacts of every channel over the whole recording (`SCAN_COLUMNS`): plateaus at a limit, also on one side only
   where a DC component drives the sensor there; the offset after a plateau that decays with the time constants of the
   sensor; a DC component that the redundant channels do not show; the signs of a saturating core; jumps of a probe.
+  A plateau counts only where the signal enters it with a kink against its curvature, so the crests of a healthy
+  phase at √3 times its voltage and those of a current flattened by the third harmonic are no plateaus.
   `evidence` sets the same current from several methods side by side per stage, the best evidence first, with the
   basis of each (`measured`, `reference`, `model`) and the share of reconstructed samples.
 - **Type, range and poles of every sensor** in the corrections file (optional columns `sensor`, `range`, `poles`,
@@ -133,13 +144,35 @@ not change.
   recordings and result files (`Workspace.demo` creates the demo campaign); every step of a workflow returns a `Step`
   – texts, hints, tables with English column names, Plotly figures and the files written, in the order of the
   notebook –, which `api.show` displays in a notebook; `JobRunner` runs long steps off the caller's thread with
-  progress, cooperative cancel and the output language of the caller.
+  progress, cooperative cancel and the output language of the caller. Five workflows: `Measurement`, `Campaign`,
+  `WithoutFault` (V3), `NetworkModelWorkflow` (V4 to V7) and `EvolvingFault`. Their settings are data classes named
+  like the variables of the notebooks (`WorkflowSettings.from_variables(globals())` takes them from a notebook, and
+  `demo_values()` gives those of the demo campaign); named values and keys are checked when the settings are made, and
+  a former value names the current one. Without a groundmeas database in the work folder the one configured for
+  groundmeas is used, as in the notebooks. `groundfault.Settings` names the values of its text options (`Literal`),
+  so that a front end can offer them as a choice.
 - **groundfault-gui** (`gui/`, a distribution of its own with the same version): every function of the notebooks
   without a notebook, with the look and feel of groundinsight-gui (NiceGUI 4.0, toolbar, colours, light and dark
-  appearance, German and English). It runs on this computer only and reads the campaign folders where they are.
+  appearance, German and English). It runs on this computer only and reads the campaign folders where they are. One
+  tab per workflow with a form of its settings, the chosen steps as one job with progress and cancel, and the results
+  per step; tested with NiceGUI's simulated user and in Chromium against a test plan (`gui/TESTPLAN.md`).
+- **Documentation**: pages "The GUI" and `groundfault.api`; "Without an earth fault" for V3 alone, with a measuring
+  day as example and the check of the upstream impedance; the earth potential rise per order, the factor s_Z and the
+  source of a fault behind a line on their pages; saturated sensors in every evaluation, sensors of every kind, the
+  best evidence first and the protection of the measurement against a double earth fault.
 
 ### Changed
 
+- **The notebooks run the steps of the service layer.** Section 1 sets exactly the settings of the workflow, one
+  variable per field in upper case; the first cell of section 2 makes the workflow from them, and every further cell
+  runs one step (`api.show(M.step("open"))`) and keeps what it gives as variables for your own analyses (e.g.
+  `rec, roles, CAMPAIGN_FOLDER = M.rec, M.roles, M.campaign_folder`). The cells keep their ids. The notebook without
+  an earth fault keeps V3 only: the HV network as `R_HV` and `X_HV` from the short-circuit calculation with the rule
+  `RESISTANCE` (instead of `S_K` and an assumed R/X), new `R_T`, `SECTIONS_S`, `UPSTREAM_RECORDINGS`,
+  `ZERO_SEQUENCE_A`, `TRANSFER_IMPEDANCE` and `QUANTILE`; its result is `FORECAST` (formerly `COMPARISON`). The
+  network-model notebook gets `FACTOR` with `TOLERANCE_COVERAGE` and `TOLERANCE_CONFIDENCE`, `VOLTAGE_AT`, `FORM` and
+  `TRANSFER_IMPEDANCE`; its results are `FORECASTS` and `FORECAST_TABLE` (formerly `FORECAST`). The campaign notebook
+  gets `SOURCE_VOLTAGE` and `SOURCE_FORM`.
 - **Word report of a campaign with different recordings**: recorders with different sampling rates are named with their
   places (so far the highest rate stood for all), and tests evaluated with another DC removal, another window or a fixed
   fundamental frequency are named with these settings below the processing steps; the range of the fundamental frequency
@@ -194,6 +227,8 @@ not change.
 - Deprecated pandas calls (`dayofweek`, enlarging a frame with `.at`) replaced; pandas 3 warned about them.
 - The network frequency of a short clean section (a few periods) no longer counts as implausible for a weak 50-Hz
   peak: the reference band of the prominence (`dsp.f1_spectral`) is now wider than the main lobe of the window.
+- The interactive RMS values (`interactive.rms_values`, `interactive.overview`) name the analysis intervals in the top
+  panel only; the lower panels showed Plotly's placeholder "new text".
 
 ## [3.7.0] - 2026-11-20
 
@@ -1067,6 +1102,7 @@ available.
   returns I_operating − I_resonance, so `formulas.detuning` and `formulas.sqrt2_method` give the sign of the angle
   method; the resonance-curve formulas of the predecessor used the opposite sign.
 
+[3.8.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.8.0
 [3.7.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.7.0
 [3.6.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.6.0
 [3.5.0]: https://github.com/Ce1ectric/groundfault/releases/tag/v3.5.0
