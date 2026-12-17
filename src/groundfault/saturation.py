@@ -684,7 +684,7 @@ def _dead(y: np.ndarray, fs: float, f1: float, min_ms: float, tolerance: float,
 
 # ---------------------------------------------------------------- clipping
 def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.01,
-                both: bool = True) -> Optional[Tuple[float, float]]:
+                both: bool = True, f1: float = 50.0) -> Optional[Tuple[float, float]]:
     """Limits of a channel from its plateaus: the signal stays within ``tolerance`` of its largest (smallest) value for
     at least ``min_ms``.
 
@@ -692,7 +692,11 @@ def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.0
     flattens the crest of a network voltage. A plateau therefore only counts if the signal enters it with a kink – the
     slope before it is at least five times the slope inside – and stays flat: the median step between two samples in
     it is at most 0.1 % of the limit (the noise of a clipped channel; a crest at 50 Hz and 10 kHz changes by about
-    0.2 % per sample).
+    0.2 % per sample). A crest that only just reaches the band passes both tests, as a sine changes little near its
+    peak – noise and harmonics let a few crests of a healthy phase do so in a fault. The signal must therefore enter
+    the band steeply as well: by a step of at least twice the one with which a sine of the fundamental and of the
+    height of the plateau enters it, 2·√(2·tolerance)·2π·f1/fs times the height. A sensor clipped by 4 % of its peak
+    or more enters that steeply; a shallower clip changes the signal by less than that.
 
     Parameters
     ----------
@@ -707,6 +711,8 @@ def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.0
     both : bool, optional
         True (default): both sides must show a plateau. False: one side is enough if it shows at least two – a DC
         component drives a sensor to one of its limits only –; the other limit is then ±inf.
+    f1 : float, optional
+        Fundamental frequency in Hz.
 
     Returns
     -------
@@ -715,7 +721,8 @@ def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.0
     """
     y = np.asarray(recorded, float)
     n = max(3, int(round(min_ms * 1e-3 * fs)))
-    (lo, n_lo), (hi, n_hi) = _plateaus(y, n, -1.0, tolerance), _plateaus(y, n, 1.0, tolerance)
+    entry = 2.0 * np.sqrt(2.0 * tolerance) * 2.0 * np.pi * f1 / fs
+    (lo, n_lo), (hi, n_hi) = _plateaus(y, n, -1.0, tolerance, entry), _plateaus(y, n, 1.0, tolerance, entry)
     if n_lo and n_hi:
         return lo, hi
     if both or max(n_lo, n_hi) < 2:
@@ -723,8 +730,9 @@ def find_limits(recorded, fs: float, min_ms: float = 0.3, tolerance: float = 0.0
     return (lo if n_lo else -np.inf), (hi if n_hi else np.inf)
 
 
-def _plateaus(y: np.ndarray, n: int, sign: float, tolerance: float) -> Tuple[float, int]:
-    """Largest (``sign`` = 1) or smallest value (−1) of ``y`` and the number of plateaus at it."""
+def _plateaus(y: np.ndarray, n: int, sign: float, tolerance: float, entry: float) -> Tuple[float, int]:
+    """Largest (``sign`` = 1) or smallest value (−1) of ``y`` and the number of plateaus at it; ``entry``: the
+    smallest step into a plateau as a share of its height."""
     v = sign * y
     top = float(np.nanmax(v))
     count = 0
@@ -734,7 +742,8 @@ def _plateaus(y: np.ndarray, n: int, sign: float, tolerance: float) -> Tuple[flo
             continue
         before = float(np.max(np.abs(np.diff(w))))
         inside = float(np.median(np.abs(np.diff(v[a:b])))) if b - a > 2 else 0.0
-        count += before > 5 * inside and before > top * tolerance / 2 and inside <= 1e-3 * top
+        count += (before > 5 * inside and before > top * tolerance / 2 and before >= entry * top
+                  and inside <= 1e-3 * top)
     return sign * top, int(count)
 
 
@@ -1402,7 +1411,7 @@ def scan(t, signals: Mapping[str, Any], sensors: Optional[Mapping[str, Any]] = N
             busy[max(0, a - k_step):b + 1] = True
         inner = s.at_limiter(y, fs) if isinstance(s, SensorModel) else y
         lim = s.limits if isinstance(s, SensorModel) and s.limits else \
-            None if isinstance(s, CoreSensor) else find_limits(inner, fs, min_ms, both=False)
+            None if isinstance(s, CoreSensor) else find_limits(inner, fs, min_ms, both=False, f1=f1)
         top = max(abs(x) for x in lim if np.isfinite(x)) if lim else 0.0
         runs = [(a, b) for a, b in _runs(saturated(inner, fs, lim, tolerance, 0.0, 0.0)) if b - a >= n_min
                 and np.median(np.abs(np.diff(inner[a:b]))) <= 1e-3 * top] if lim else []

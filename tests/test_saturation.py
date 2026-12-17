@@ -106,6 +106,26 @@ def test_limits_and_saturated_samples(evolving):
     assert abs(z.min() + 590.0) > 2.0                                            # the plateaus of the output droop
 
 
+def test_the_crests_of_a_healthy_phase_are_no_plateaus(tmp_path):
+    """In the fault the voltage of a healthy phase rises by √3; noise and harmonics let a few of its crests reach the
+    band below the largest value for a few samples, where a sine changes little from sample to sample. A sine enters
+    that band slowly, a clipped signal steeply: such crests are no plateaus. (The demo test at 0 Ω showed a plateau of
+    V2 in the steady-state interval.)"""
+    from groundfault import Intervals, evaluate
+    cfg = str(tmp_path / "SUB_0_10_000kHz.cfg")
+    w = demo.make_substation_recording(cfg, 0.0)
+    rec = open_recording(cfg)
+    x = rec.read(0, rec.n)
+    for k, name in enumerate(rec.channel_names):
+        assert saturation.find_limits(x[:, k], rec.fs, both=False) is None, name
+    t = np.arange(rec.n) / rec.fs
+    table = saturation.scan(t, {n: x[:, k] for k, n in enumerate(rec.channel_names)}, rest=(0.2, 1.8), f1=50.0)
+    assert "plateau" not in set(table["kind"])
+    b = w["intervals"]
+    res = evaluate(rec, Intervals(tuple(b["steady_state"]), tuple(b["pre_fault"]), tuple(b["post_fault"])))
+    assert not any("Saturation" in h for h in res.hints) and res.table("saturation").empty
+
+
 # ---------------------------------------------------------------- reconstruction
 def test_reconstruction_with_the_earth_potential_rise(evolving, sensors):
     """Two sensors that clip at a quarter of the peak: the current comes back within a few amperes."""

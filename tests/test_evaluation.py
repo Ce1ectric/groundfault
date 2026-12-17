@@ -198,7 +198,8 @@ def test_result_file_round_trip(demo_results, tmp_path):
     assert d["format"] == "groundfault-result" and d["version"] == 4
     e = load_result(path)
     assert e.values["IRES"] == pytest.approx(res.values["IRES"])
-    assert set(res.tables) <= set(e.tables) | {"voltage_pre_fault", "voltage_fault", "voltage_post_fault"}
+    kept = {t for t, df in res.tables.items() if not df.empty}       # the file keeps the tables with rows
+    assert kept <= set(e.tables) | {"voltage_pre_fault", "voltage_fault", "voltage_post_fault"}
     assert e.z_fault_ohm == 5.0
     bw = e.tables["assessment_quantities"].set_index("quantity")
     assert bw.at["IH5", "measured_value"] == pytest.approx(res.table("assessment_quantities").set_index("quantity").at["IH5", "measured_value"])
