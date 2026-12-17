@@ -29,7 +29,7 @@ import dataclasses
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from nicegui import ui
 
@@ -187,6 +187,9 @@ class FlowView:
         The workflow of the last run; it keeps what its steps found.
     steps : dict
         ``{step: Step}`` of the workflow, in the order they ran.
+    opened : set
+        The steps whose results are open; the others are drawn when they are opened, so that a run of many steps
+        does not hold up the browser.
     """
 
     def __init__(self, page: Any, flow: Flow) -> None:
@@ -196,6 +199,7 @@ class FlowView:
         self.settings: Any = None
         self.workflow: Any = None
         self.steps: Dict[str, Step] = {}
+        self.opened: Set[str] = set()
         self.form: Optional[SettingsForm] = None
         self.kept: Optional[Dict[str, Any]] = None
 
@@ -278,20 +282,31 @@ class FlowView:
     @ui.refreshable_method
     def results(self) -> None:
         """One expansion per step that ran, in the order of the workflow."""
-        flow = self.flow
-        with ui.column().classes("w-full gap-2").mark(f"{flow.key}-results"):
+        with ui.column().classes("w-full gap-2").mark(f"{self.flow.key}-results"):
             if not self.steps:
                 ui.label(self.t("no_results")).classes("text-gray-500 italic px-2")
                 return
-            for key in flow.steps:
-                step = self.steps.get(key)
-                if step is None:
-                    continue
-                with ui.expansion(step.title or step_title(flow.key, key, self.page.language), icon=_step_icon(step),
-                                  value=True).classes("w-full bg-white rounded shadow-sm gf-step").mark(
-                        f"{flow.key}-step-{key}"):
+            for key in self.flow.steps:
+                if key in self.steps:
+                    self._step(self.steps[key])
+
+    def _step(self, step: Step) -> None:
+        """A step in an expansion; its tables and figures are drawn the first time it is open."""
+        flow, key = self.flow, step.key
+        with ui.expansion(step.title or step_title(flow.key, key, self.page.language), icon=_step_icon(step),
+                          value=key in self.opened).classes(f"w-full bg-white rounded shadow-sm gf-step gf-step-{key}"
+                                                            ).mark(f"{flow.key}-step-{key}") as expansion:
+            content = ui.column().classes("w-full gap-2")
+
+        def show() -> None:
+            (self.opened.add if expansion.value else self.opened.discard)(key)
+            if expansion.value and not content.default_slot.children:
+                with content:
                     step_view(step, self.page.language, f"{flow.key}-{key}", no_rows=self.t("no_rows"))
                     self._extras(step)
+
+        expansion.on_value_change(show)
+        show()
 
     def _extras(self, step: Step) -> None:
         """The proposal of a step for a field, and the files the step wrote."""
@@ -359,6 +374,11 @@ class FlowView:
         def done(steps: List[Step]) -> None:
             if workflow is self.workflow:
                 self.steps.update({s.key: s for s in steps})
+                # a step that broke off is shown open; without an open step, the last one that had work to do
+                self.opened.update(s.key for s in steps if any(m.level == "error" for m in s.messages))
+                worked = [s.key for s in steps if not s.skipped]
+                if worked and not self.opened & set(self.steps):
+                    self.opened.add(worked[-1])
                 self.results.refresh()
 
         self.page.submit(work, label=self.t(f"title_{self.flow.key}"), on_done=done)

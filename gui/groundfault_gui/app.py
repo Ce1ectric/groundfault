@@ -325,10 +325,10 @@ class Page:
             for flow in FLOWS:
                 ui.tab(flow.key, label=self.t(f"tab_{flow.key}"), icon=flow.icon).mark(f"tab-{flow.key}")
         with ui.tab_panels(self.tabs, value=self.tab).classes("gf-panels w-full bg-transparent"):
-            with ui.tab_panel("recordings").classes("gap-2"):
+            with ui.tab_panel("recordings").classes("gap-2 gf-panel-recordings"):
                 self._recordings_panel()
             for flow in FLOWS:
-                with ui.tab_panel(flow.key).classes("gap-2"):
+                with ui.tab_panel(flow.key).classes(f"gap-2 gf-panel-{flow.key}"):
                     self.views[flow.key].panel()
 
     def _recordings_panel(self) -> None:

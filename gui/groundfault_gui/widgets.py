@@ -196,9 +196,9 @@ def grid(frame: pd.DataFrame, language: str, marker: Optional[str] = None, no_ro
     ui.aggrid
         The grid.
     """
-    element = ui.aggrid(grid_options(frame, language, no_rows)).classes("w-full")
-    if len(frame) > 15:
-        element.classes("h-96")
+    # NiceGUI gives a grid a fixed height: a short table takes the height of its rows, a long one scrolls
+    element = ui.aggrid(grid_options(frame, language, no_rows)).classes(
+        "w-full " + ("h-96" if len(frame) > 15 else "h-auto"))
     return element.mark(marker) if marker else element
 
 

@@ -65,10 +65,13 @@ async def _open(user: User, folder, flow: str):
 
 
 async def _run(user: User, page, flow: str, last: str):
-    """Run the chosen steps, wait until the job has ended and see the result of step ``last``."""
+    """Run the chosen steps, wait until the job has ended, see the result of step ``last`` and open every step (its
+    tables and figures are drawn when it is opened)."""
     user.find(marker=f"{flow}-run").click()
     await _idle(page)
     await user.should_see(marker=f"{flow}-step-{last}")
+    for key in page.views[flow].steps:
+        _element(user, f"{flow}-step-{key}").set_value(True)
 
 
 def _service(workflow, settings_cls, folder, steps):
@@ -179,6 +182,39 @@ async def test_only_the_ticked_steps_run_and_a_later_step_runs_on_what_they_foun
     await _run(user, page, "measurement", "evaluate")
     assert view.workflow is not workflow and list(view.steps) == ["evaluate"]
     assert view.steps["evaluate"].skipped                                  # nothing was opened
+
+
+async def test_a_step_is_drawn_when_it_is_opened_and_stays_open_for_the_next_run(user: User, folder, monkeypatch,
+                                                                                  caplog):
+    page, view = await _open(user, folder, "measurement")
+    for key in MEASUREMENT_STEPS[3:9]:                       # "open", "rms_trend" and "pq"
+        user.find(marker=f"measurement-run-{key}").click()
+    user.find(marker="measurement-run").click()
+    await _idle(page)
+    await user.should_see(marker="measurement-step-pq")
+    assert view.opened == {"pq"}                             # a first run: its last step that had work to do
+    await user.should_not_see(marker="measurement-open-table-roles")
+    _element(user, "measurement-step-open").set_value(True)
+    await user.should_see(marker="measurement-open-table-roles")
+    _element(user, "measurement-step-pq").set_value(False)
+    assert view.opened == {"open"}
+    user.find(marker="measurement-run").click()
+    await _idle(page)
+    assert view.opened == {"open"}                           # what is open stays open, and is drawn again
+    await user.should_see(marker="measurement-open-table-roles")
+    await user.should_not_see(marker="measurement-rms_trend-figure-rms_values")
+
+    def broken(key):
+        raise RuntimeError("Testfehler")
+
+    monkeypatch.setattr(view.workflow, "step", broken)
+    _element(user, "measurement-step-open").set_value(False)
+    user.find(marker="measurement-run").click()
+    await _idle(page)
+    assert view.opened == {"open"}                           # a step that broke off is shown open
+    await user.should_see("Testfehler")
+    assert [r.exc_info[1].args for r in caplog.records if r.levelname == "ERROR"] == [("Testfehler",)]
+    caplog.clear()                                           # the log of the broken step was expected
 
 
 async def test_the_files_a_step_writes_are_listed(user: User, folder):
