@@ -2,6 +2,7 @@
 """The workflow "forecast without an earth fault" (V3) of the service layer: the upstream impedance from R and X of
 the short-circuit calculation and the rating plate, the MV network from the demo measuring day, the estimate and its
 quantile over the recordings – with the numbers of the library."""
+import copy
 import doctest
 import importlib
 import os
@@ -12,7 +13,7 @@ import pandas as pd
 import pytest
 
 from groundfault import forecast as fc
-from groundfault import i18n, transformer
+from groundfault import demo, i18n, transformer
 from groundfault.api import WITHOUT_FAULT_STEPS, WithoutFault, WithoutFaultSettings, Workspace
 
 TRUTH_MV = {m: 1 / complex(g, m * 2 * np.pi * 50.0 * 65e-6) for m, g in ((5, 0.07), (7, 0.09))}   # of the demo
@@ -102,15 +103,86 @@ def test_without_the_rule_of_the_resistance_v3_is_skipped(work, demo_run):
     assert steps["estimate"].skipped == "V3 is missing (step “v3”)."
 
 
-def test_the_transformer_from_the_recordings(work, demo_run):
+def test_the_transformer_from_the_recordings_and_v3_in_the_other_sequence(work, demo_run):
     run, _ = demo_run
-    settings = replace(run.settings, z_t_from_recordings=True, demo=False)
+    settings = replace(run.settings, z_t_from_recordings=True, v3_sequence="other", demo=False,
+                       upstream_recordings=None)
     with i18n.language("en"):
         other = WithoutFault(work, settings)
-        step = other.network_data()
+        steps = {s.key: s for s in other.run(("network_data", "v3", "estimate"))}
+    step = steps["network_data"]
+    assert all(s.ok for s in steps.values())
     assert step.has("transformer") and any(t.text.startswith("X_T from the nameplate") for t in step.texts)
     for m in (5, 7):                                   # the demo transformer: 0.05 + j·1.8·m
         assert other.z_t[m].imag == pytest.approx(1.8 * m, rel=0.05)
+        assert other.z_up[m] == pytest.approx(other.z_t[m] + other.z_hv[m])
+    zt = other.zt_table                                # the load of the demo varies: the fundamental as well
+    assert other.z_t and zt[zt.natural_sequence].reliable.all() and (zt.ranges == 6).all()
+    assert not other.v3_table.natural_sequence.any() and other.comparison is not None
+
+
+def _with(run, **changes):
+    """``run`` with other settings, for the steps after those the changes concern (each step sets what it gives)."""
+    other = copy.copy(run)
+    other.settings = replace(run.settings, **changes)
+    return other
+
+
+def test_the_angle_error_of_the_current_transformers_from_the_reference_clamp(demo_run):
+    _, steps = demo_run
+    ct = steps["v3"].table("ct_angle").set_index("order")
+    assert ct.loc[5, "angle_deg"] == pytest.approx(2.0, abs=0.05)          # the demo: 2.0° and 2.8°
+    assert ct.loc[7, "angle_deg"] == pytest.approx(2.8, abs=0.05)
+
+
+def test_with_a_least_share_of_the_hv_side_only_the_recordings_it_drives_are_pooled(demo_run):
+    run, _ = demo_run
+    other = _with(run, min_hv_share=0.25)
+    with i18n.language("en"):
+        assert other.v3().ok
+    pooled = other.v3_pooled.set_index("order")
+    assert pooled.loc[5, "recordings"] == 4 and pooled.loc[7, "recordings"] == 3
+    table = other.v3_table
+    assert not table[table.hv_share < 0.25].reliable.any()
+    for m, z in TRUTH_MV.items():                     # the MV network of the demo within 6 %
+        assert abs(other.z_mv[m] / z - 1) < 0.06
+
+
+def test_the_voltages_from_a_pq_export(demo_run, tmp_path):
+    """The quantile per order × factor of a PQ export replaces the voltages of the settings."""
+    run, _ = demo_run
+    w = demo.make_pq_export(str(tmp_path / "pq_export.csv"), days=8.0)
+    other = _with(run, pq_files=(w["path"],), pq_safety_factor=1.25)
+    with i18n.language("en"):
+        assert other.estimate().ok
+    u = other.pq.voltages()
+    assert other.pq.valid and u[5] == pytest.approx(1.25 * w["quantiles"][0.95][5], rel=1e-4)
+    s = run.settings
+    expected = fc.estimates_without_fault({m: u[m] for m in s.orders}, s.i_c, s.u_le, run.z_up, Z_F=s.z_f,
+                                          I_L=s.i_l, d=s.d, Z_mv=run.z_mv, v0_to_v2=False,
+                                          fundamental_A=s.fundamental_a)
+    pd.testing.assert_frame_equal(other.comparison, expected)
+
+
+def test_x_t_with_the_rated_voltage_of_the_mv_winding(work, demo_run):
+    """X_T = u_k·U_rT²/S_rT with the rated voltage of the transformer's MV winding, without it the nominal voltage
+    of the network."""
+    run, _ = demo_run
+    with i18n.language("en"):
+        other = WithoutFault(work, replace(run.settings, u_rt=21e3, recordings=None, demo=False))
+        other.network_data()
+    assert other.z_t[5].imag == pytest.approx(5 * 0.18 * 21e3 ** 2 / 40e6)
+
+
+def test_the_damping_of_the_zero_sequence_as_a_parallel_conductance(demo_run):
+    """As a parallel conductance the damping hardly acts at the orders: a little more current than in series."""
+    run, _ = demo_run
+    other = _with(run, z0_damping="parallel")
+    with i18n.language("en"):
+        assert other.estimate().ok
+    computed = ~run.comparison["given"]                # not the fundamental you give
+    series, parallel = run.comparison[computed].V3_A, other.comparison[computed].V3_A
+    assert (parallel > series).all() and (parallel < 1.1 * series).all()
 
 
 def test_the_demo_in_the_german_layout(tmp_path):

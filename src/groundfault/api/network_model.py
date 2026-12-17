@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Union
 
 import pandas as pd
 
-from .. import i18n
+from .. import i18n, legacy
 from ..i18n import tr
 from .core import Step, WorkflowSettings, capture
 from .workspace import DEMO_CAMPAIGN, Workspace
@@ -226,6 +226,14 @@ class NetworkModelSettings(WorkflowSettings):
     fundamental_a: Optional[float] = None
     limits: Sequence[float] = ()
 
+    def __post_init__(self) -> None:
+        from ..forecast import ENTRY_KEYS
+        super().__post_init__()
+        if isinstance(self.factor, str):                      # or a number
+            legacy.check_option("factor", self.factor, ("tolerance",))
+        for i, e in enumerate(list(self.faults) + list(self.checks)):
+            legacy.check_keys("faults" if i < len(self.faults) else "checks", e, ENTRY_KEYS + ("current",))
+
     @classmethod
     def demo_values(cls, layout: Any = "en", **changes: Any) -> "NetworkModelSettings":
         """The demo of the notebook in the folder layout ``layout``: the demo campaign, a recorded earth fault and a
@@ -270,12 +278,8 @@ class NetworkModelWorkflow:
     """
 
     def __init__(self, workspace: Workspace, settings: NetworkModelSettings) -> None:
-        from .. import forecast as fc
-        from .. import legacy
         self.workspace = workspace
         self.settings = settings
-        for i, e in enumerate(list(settings.faults) + list(settings.checks)):
-            legacy.check_keys("faults" if i < len(settings.faults) else "checks", e, fc.ENTRY_KEYS + ("current",))
         self.model = None
         self.tests: List[Dict[str, Any]] = []
         self.cross_checks = self.fault_checks = self.verify_table = self.line_table = pd.DataFrame()
@@ -328,11 +332,16 @@ class NetworkModelWorkflow:
         from .. import forecast as fc
         s, ws = self.settings, self.workspace
         step = Step("calibration", tr("api.network_model.title_calibration"))
+        self.model, self.tests = None, []
         with capture(step):
             if s.demo:
                 self._make_demo()
-            self.tests = list(s.tests) if s.tests is not None else [
-                t for c in s.campaigns for t in fc.campaign_tests(str(ws.folder), c, layout=ws.layout)]
+            try:
+                self.tests = list(s.tests) if s.tests is not None else [
+                    t for c in s.campaigns for t in fc.campaign_tests(str(ws.folder), c, layout=ws.layout)]
+            except (FileNotFoundError, ValueError) as ex:          # no register, or a campaign not in it
+                step.error(str(ex))
+                return step
             step.add_table("tests", pd.DataFrame(self.tests), tr("api.network_model.tests"))
             self.model = fc.NetworkModel(s.network)
             for msg in fc.add_entries(self.model, str(ws.folder), self.tests, "test", orders=s.orders,

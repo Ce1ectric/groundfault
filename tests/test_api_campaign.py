@@ -77,6 +77,37 @@ def test_the_pq_measurement_replaces_the_values_of_the_settings(evaluated):
     assert steps["pq_scaling"].has("pq_scaling")
 
 
+def test_the_tests_in_the_distribution_of_the_pq_measurement_and_the_scaling_methods(evaluated):
+    """The tests with an additional impedance are placed in the distribution of the PQ measurement (positive and
+    negative sequence); at Z_E the residual current with each scaling method, per order with its rule."""
+    c, steps = evaluated
+    tests = c.pq_comparison
+    assert set(tests["test"]) == {m["name"] for m in c.settings.measurements if m["Z"] is not None}
+    assert tests["order"].map(lambda m: m % 3 != 0).all() and tests["window"].str.contains("±").all()
+    table = c.pq_scaling_table.set_index("method")["IRES_A"]
+    assert len(table) == 4
+    none, per_order, series = table.iloc[0], table.iloc[1], table.iloc[2]
+    assert per_order > none and series <= per_order * (1 + 1e-6)          # equal for orders that rise together
+    assert steps["residual_current"].data["ires_at_ze"]["IRES_scaled"] == pytest.approx(per_order)
+    per = steps["residual_current"].table("ires_at_ze").set_index("order")
+    assert per.loc[3, "rule"] == "as measured" and per.loc[5, "rule"] == "own voltage"
+    assert set(per["part"]) == {"model", "remainder"} and (per.loc[per["category"] == "even", "factor"] == 1.0).all()
+
+
+def test_an_invalid_pq_measurement_scales_nothing(work, evaluated):
+    """A PQ measurement shorter than every duration of ``pq_factors`` is not valid: the values of the settings
+    stay (here none) and nothing is scaled."""
+    settings = CampaignSettings(measurements=demo_measurements("en"), z_e=2.5, pq_files=(PQ_FILE,),
+                                pq_factors={1000.0: 1.0})
+    with i18n.language("en"):
+        c = Campaign(work, settings)
+        steps = {s.key: s for s in c.run(("load", "equivalent_source", "pq", "residual_current", "pq_scaling"))}
+    assert not c.pq.valid and c.u95 is None and c.scaling is None and c.pq_scaling_table is None
+    assert any(m.level == "warning" and m.text.startswith("The PQ measurement is not valid")
+               for m in steps["pq"].messages)
+    assert steps["pq_scaling"].skipped.startswith("No PQ scaling at Z_E – the PQ measurement is not valid")
+
+
 def test_the_station_with_the_earthing_measurement(evaluated):
     c, steps = evaluated
     step = steps["stations"]
@@ -90,6 +121,9 @@ def test_the_station_with_the_earthing_measurement(evaluated):
 def test_the_export_and_the_dry_run_of_groundmeas(evaluated, work):
     c, steps = evaluated
     assert steps["export"].files and all(os.path.isfile(f) for f in steps["export"].files)
+    assert {"pq_quantiles", "pq_summary", "pq_tests", "pq_scaling"} <= {t.name for t in steps["export"].tables}
+    names = {os.path.basename(f) for f in steps["export"].files}
+    assert {"pq_series.png", "pq_duration.png", "pq_profile.png"} <= names
     plans = steps["groundmeas_export"].data["plans"]
     assert set(plans) == set(c.results) and not any(p["written"] for p in plans.values())
 
@@ -99,6 +133,7 @@ def test_the_report_names_its_file(evaluated):
     if not document.docx_available():
         pytest.skip("python-docx missing")
     assert steps["report"].files[0].endswith(".docx") and os.path.isfile(steps["report"].files[0])
+    assert len(steps["report"].data["report"]["placeholders"]) == 4     # three photos and the recommendation
 
 
 def test_without_the_earthing_impedance_the_parts_at_z_e_are_skipped(work, evaluated):
@@ -117,6 +152,9 @@ def test_a_step_needs_the_results(work):
         c = Campaign(work, CampaignSettings(measurements=demo_measurements("en")))
         assert c.equivalent_source().skipped == "Load the results first (step “load”)."
         assert Campaign(work, CampaignSettings()).load().skipped == "No measurements given (measurements)."
+        none = Campaign(work, CampaignSettings(measurements=[dict(name="M", measurement="not_evaluated", Z=0.0)]))
+        assert none.load().messages[0].text.startswith("missing: ")
+        assert none.export().skipped == "None of the measurements has a result yet – evaluate them first."
 
 
 def test_unknown_keys_and_steps_are_errors(work):

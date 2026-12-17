@@ -51,10 +51,10 @@ def _demo_folder(layout: Any = None) -> str:
 
 i18n.register({
     "api.without_fault.title_network_data": {"en": "Network data – upstream impedance at the orders",
-                                             "de": "Netzdaten – vorgelagerte Impedanz bei den Ordnungen"},
+                                             "de": "Netzdaten – die Vorimpedanz bei den Ordnungen"},
     "api.without_fault.title_upstream": {
         "en": "Check of the upstream impedance – a variation driven from the MV side",
-        "de": "Kontrolle der vorgelagerten Impedanz – eine vom MS-Netz getriebene Schwankung"},
+        "de": "Kontrolle der Vorimpedanz – eine vom MS-Netz getriebene Schwankung"},
     "api.without_fault.title_v3": {"en": "V3 – the MV network from undisturbed recordings",
                                    "de": "V3 – das MS-Netz aus ungestörten Aufzeichnungen"},
     "api.without_fault.title_estimate": {"en": "Forecast without an earth fault (V3)",
@@ -70,21 +70,21 @@ i18n.register({
                                                   "Trafo)"},
     "api.without_fault.x_t_compare": {
         "en": "X_T from the nameplate {plate:.3f} Ω, from the recordings {rec:.3f} Ω ({dev:+.1f} %)",
-        "de": "X_T vom Typenschild {plate:.3f} Ω, aus den Aufzeichnungen {rec:.3f} Ω ({dev:+.1f} %)"},
+        "de": "X_T vom Typschild {plate:.3f} Ω, aus den Aufzeichnungen {rec:.3f} Ω ({dev:+.1f} %)"},
     "api.without_fault.network_table": {
         "en": "Upstream impedance per order: HV network from R and X of the short-circuit calculation (rule of the "
               "resistance: {rule}), transformer from {source}",
-        "de": "Vorgelagerte Impedanz je Ordnung: Hochspannungsnetz aus R und X der Kurzschlussrechnung (Regel des "
-              "Widerstands: {rule}), Trafo {source}"},
-    "api.without_fault.from_plate": {"en": "the nameplate", "de": "vom Typenschild"},
+        "de": "Vorimpedanz je Ordnung: HS-Netz aus R und X der Kurzschlussrechnung (Regel der Resistanz: {rule}), "
+              "Trafo {source}"},
+    "api.without_fault.from_plate": {"en": "the nameplate", "de": "vom Typschild"},
     "api.without_fault.from_recordings": {"en": "the recordings", "de": "aus den Aufzeichnungen"},
     "api.without_fault.not_set": {"en": "Not set: {names} – the parts that need them are left out.",
                                   "de": "Nicht gesetzt: {names} – die Teile, die sie brauchen, entfallen."},
     "api.without_fault.no_upstream": {
         "en": "The upstream impedance is missing – it needs r_hv, x_hv, resistance and the transformer (u_k, s_rt "
               "or the recordings).",
-        "de": "Die vorgelagerte Impedanz fehlt – sie braucht r_hv, x_hv, resistance und den Trafo (u_k, s_rt oder "
-              "die Aufzeichnungen)."},
+        "de": "Die Vorimpedanz fehlt – sie braucht r_hv, x_hv, resistance und den Trafo (u_k, s_rt oder die "
+              "Aufzeichnungen)."},
     "api.without_fault.no_upstream_recordings": {
         "en": "No recordings for the check selected (upstream_recordings) – choose those in which the MV side drives "
               "the variation (small hv_share of step “v3”).",
@@ -92,7 +92,7 @@ i18n.register({
               "MS-Netz die Schwankung treibt (kleiner hv_share in Schritt „V3“)."},
     "api.without_fault.upstream_table": {
         "en": "Upstream impedance Z_up and HV network Z_HV from the variation, against the network data",
-        "de": "Vorgelagerte Impedanz Z_up und Hochspannungsnetz Z_HV aus der Schwankung, gegen die Netzdaten"},
+        "de": "Vorimpedanz Z_up und HS-Netz Z_HV aus der Schwankung, gegen die Netzdaten"},
     "api.without_fault.ct_table": {"en": "Angle error of the current transformers against the reference clamp",
                                    "de": "Winkelfehler der Stromwandler gegen die Referenzzange"},
     "api.without_fault.per_recording": {
@@ -546,7 +546,8 @@ class WithoutFault:
         for zf in self.series:
             tables["forecast_v3_series_%g" % zf] = self.series[zf]
             tables["forecast_v3_quantile_%g" % zf] = self.quantiles[zf]
-        tables = {k: v for k, v in tables.items() if v is not None and len(v) and v.notna().any().any()}
+        tables = {k: v for k, v in tables.items() if v is not None and len(v)       # with a value besides the orders
+                  and v.drop(columns=["order", "f_Hz"], errors="ignore").notna().any().any()}
         if not tables:
             return step.skip(tr("api.without_fault.nothing"))
         with capture(step):

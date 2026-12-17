@@ -32,7 +32,7 @@ from .. import i18n
 from ..evaluation import Intervals, Settings
 from ..i18n import tr
 from .core import Step, WorkflowSettings, capture
-from .workspace import DEMO_CAMPAIGN, Workspace
+from .workspace import DEMO_CAMPAIGN, DEMO_DATABASE, Workspace
 
 __all__ = ["MeasurementSettings", "Measurement", "MEASUREMENT_STEPS"]
 
@@ -218,9 +218,9 @@ i18n.register({
                                      "de": "vor dem Eintragen prüfen: {warning}"},
     "api.measurement.entered": {
         "en": "{action} in groundmeas: measurement {id} at the location “{location}” (location {location_id}) – "
-              "backup copy: {backup}",
+              "backup copy: {backup} – now set groundmeas_export back to False.",
         "de": "in groundmeas {action}: Messung {id} am Ort „{location}“ (Ort {location_id}) – Sicherungskopie: "
-              "{backup}"},
+              "{backup} – jetzt groundmeas_export wieder auf False stellen."},
     "api.measurement.renewed": {"en": "renewed", "de": "erneuert"},
     "api.measurement.entered_new": {"en": "entered", "de": "eingetragen"},
     "api.measurement.not_entered": {"en": "Not entered: {reason}", "de": "Nicht eingetragen: {reason}"},
@@ -292,8 +292,9 @@ class MeasurementSettings(WorkflowSettings):
     groundmeas_db, groundmeas_location, groundmeas_measurements, groundmeas_export, groundmeas_uncertain,
     groundmeas_units, groundmeas_description, groundmeas_timezone, groundmeas_timestamp
         The earthing measurements in groundmeas and the entry of this measurement, as in the notebook
-        (``groundmeas_db`` default: the database of the work folder, without one the database configured for
-        groundmeas – ``GROUNDMEAS_DB`` or ``~/.config/groundmeas/config.json``).
+        (``groundmeas_db`` relative to the work folder or absolute; default: the database of the work folder,
+        without one the database configured for groundmeas – ``GROUNDMEAS_DB`` or
+        ``~/.config/groundmeas/config.json``).
     """
 
     campaign: str = DEMO_CAMPAIGN
@@ -351,12 +352,14 @@ class MeasurementSettings(WorkflowSettings):
     @classmethod
     def demo_values(cls, layout: Any = "en", **changes: Any) -> "MeasurementSettings":
         """The demo of the notebook in the folder layout ``layout``: the substation test at 0 Ω of the demo campaign
-        with its analysis intervals and the PQ export of the busbar – a start for your own."""
+        with its analysis intervals, the PQ export of the busbar and the demo database of groundmeas in the work
+        folder – a start for your own."""
         from ..layout import get_layout
         lay = get_layout(layout)
         sub, pq_name = ("SUB", "SUB_PQ_export.csv") if lay.language == "en" else ("UW", "UW_PQ_Export.csv")
         values = dict(file="/".join((lay.raw, sub, sub + "_0_10_000kHz.cfg")), demo=True, steady_state=(2.6, 4.4),
-                      pre_fault=(0.2, 1.8), post_fault=(7.0, 8.8), pq_files=("/".join((lay.raw, "PQ", pq_name)),))
+                      pre_fault=(0.2, 1.8), post_fault=(7.0, 8.8), pq_files=("/".join((lay.raw, "PQ", pq_name)),),
+                      groundmeas_db=DEMO_DATABASE)
         values.update(changes)
         return cls(**values)
 
@@ -384,6 +387,9 @@ class Measurement:
     rec, roles, corrections, res, scan, pq
         What the steps found: the recording, its channel roles and corrections, the result of the evaluation, the
         scan for disturbed states and the PQ assessment (None until the step ran).
+    comparison, ratio, reduction, reduction_eff, trend, vcurve, plan
+        The comparison with groundmeas and the reduction factor, the fundamental trend and the resonance curve, the
+        planned entry in groundmeas.
     """
 
     def __init__(self, workspace: Workspace, settings: MeasurementSettings) -> None:
@@ -395,6 +401,7 @@ class Measurement:
         self.comparison = self.ratio = None
         self.reduction = self.reduction_eff = self.lv_check = self.lv_check_eff = pd.DataFrame()
         self.trend = self.vcurve = None
+        self.plan: Optional[Dict[str, Any]] = None
 
     # ------------------------------------------------------------------ paths
     @property
@@ -622,7 +629,7 @@ class Measurement:
         res = self.res
         if res.tables.get("station_frequency", pd.DataFrame()).empty:
             return step.skip(tr("api.measurement.no_station"))
-        path = s.groundmeas_db or self.workspace.groundmeas_database()
+        path = self.workspace.groundmeas_database(s.groundmeas_db)
         try:
             db = earthing.Database(str(path) if path else None)       # None: as configured for groundmeas
         except (FileNotFoundError, ValueError) as ex:
@@ -862,9 +869,10 @@ class Measurement:
         from .. import earthing
         s = self.settings
         step = Step("groundmeas_export", self._title("groundmeas_export"))
+        self.plan = None
         if not self._needs(step, evaluated=True):
             return step
-        path = s.groundmeas_db or self.workspace.groundmeas_database()
+        path = self.workspace.groundmeas_database(s.groundmeas_db)
         try:
             with capture(step):
                 plan = earthing.export_to_groundmeas(
@@ -890,7 +898,7 @@ class Measurement:
             step.add_text(tr("api.measurement.dry_run"))
         step.add_text(tr("api.measurement.description", text=plan["measurement"]["description"]), "plain")
         step.add_table("plan_items", earthing.plan_items(plan), tr("api.measurement.plan_items"))
-        step.data["plan"] = plan
+        step.data["plan"] = self.plan = plan
         return step
 
     # ------------------------------------------------------------------ all steps

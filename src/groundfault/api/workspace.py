@@ -25,9 +25,11 @@ import pandas as pd
 from .. import layout as layout_
 from ..layout import CampaignLayout
 
-__all__ = ["Workspace", "DEMO_CAMPAIGN"]
+__all__ = ["Workspace", "DEMO_CAMPAIGN", "DEMO_DATABASE"]
 
 DEMO_CAMPAIGN = "2026-01-15_Demo"
+#: the groundmeas database of the demo in the work folder
+DEMO_DATABASE = "demo_groundmeas.db"
 """Name of the demo campaign ([`groundfault.demo.make_campaign`])."""
 
 
@@ -139,8 +141,13 @@ class Workspace:
         folder = self.campaign_folder(campaign) / self.layout.results
         return sorted(Path(p) for p in glob.glob(str(folder / "*" / ("*" + self.layout.result_suffix))))
 
-    def groundmeas_database(self) -> Optional[Path]:
-        """The groundmeas database of the work folder (``*.db`` in it, the demo database last), or None."""
+    def groundmeas_database(self, path: Union[str, os.PathLike, None] = None) -> Optional[Path]:
+        """The groundmeas database: ``path`` (relative to the work folder or absolute), else the one of the work
+        folder (``*.db`` in it, the demo database last), else None – the one configured for groundmeas
+        (``GROUNDMEAS_DB`` or ``~/.config/groundmeas/config.json``)."""
+        if path:
+            p = Path(path)
+            return p if p.is_absolute() else self.folder / p
         found = sorted(Path(p) for p in glob.glob(str(self.folder / "*.db")))
-        found.sort(key=lambda p: p.name == "demo_groundmeas.db")
+        found.sort(key=lambda p: p.name == DEMO_DATABASE)
         return found[0] if found else None

@@ -7,12 +7,15 @@ import importlib
 import os
 from dataclasses import replace
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from groundfault import Intervals, demo, evaluate, open_recording
 from groundfault import forecast as fc
 from groundfault import i18n
 from groundfault.api import NETWORK_MODEL_STEPS, NetworkModelSettings, NetworkModelWorkflow, Workspace
+from groundfault.formulas import harmonic_category
 
 
 @pytest.fixture(scope="module")
@@ -100,6 +103,123 @@ def test_the_magnitude_form_and_the_voltage_at_the_fault_location(work, demo_run
     assert steps["forecast"].ok and "U_E_V" in table.columns
     hints = " ".join(m.text for m in steps["forecast"].messages)
     assert "voltage_at" not in hints                     # with the voltage at the fault location no such hint
+
+
+def _with(run, **changes):
+    """A workflow with other settings and the model of ``run`` (for the steps after the calibration)."""
+    other = NetworkModelWorkflow(run.workspace, replace(run.settings, demo=False, **changes))
+    other.model = run.model
+    return other
+
+
+def test_a_transformer_recording_of_the_same_test_gives_its_upstream_impedance(work, demo_run, tmp_path):
+    """A transformer recording of a test by a second recorder (key ``transformer``) adds its upstream impedance;
+    one that is not there is named in a hint, and the test enters without it."""
+    run, _ = demo_run
+    cfg = str(tmp_path / "TR_0_10_000kHz.cfg")
+    b = demo.make_transformer_recording(cfg)["intervals"]
+    result = evaluate(open_recording(cfg), Intervals(tuple(b["steady_state"]), tuple(b["pre_fault"]),
+                                                     tuple(b["post_fault"])))
+    result.save_json(work.layout.result_path(work.campaign_folder(run.tests[0]["campaign"]), "TR_0_10_000kHz"))
+    tests = [dict(t) for t in run.tests]
+    tests[0]["transformer"], tests[1]["transformer"] = "TR_0_10_000kHz", "missing"
+    with i18n.language("en"):
+        other = NetworkModelWorkflow(work, replace(run.settings, tests=tests, demo=False))
+        step = other.calibration()
+    first, second = other.model.tests[:2]
+    assert step.ok and any(e.Z_up is not None for e in first.orders.values())
+    assert all(e.Z_up is None for e in second.orders.values())
+    assert any(m.text.startswith(second.name) and "missing" in m.text for m in step.messages)
+
+
+def test_a_check_with_the_fault_current_of_another_recording_and_its_line(demo_run):
+    """A check takes the busbar voltages of one recording and the fault current of another; with its line the
+    impedance of the line is measured from the busbar voltages – near zero for a test at the busbar."""
+    run, _ = demo_run
+    test = run.tests[2]
+    other = _with(run, checks=[dict(campaign=test["campaign"], measurement=test["measurement"], Z=5.0,
+                                    current=test["measurement"], line=run.settings.line)])
+    with i18n.language("en"):
+        step = other.checks()
+    v = other.verify_table
+    assert step.ok and set(v["mode"]) == {"verify"} and (v[v.order != "I_H"].deviation_A < 0).any()
+    lt = other.line_table
+    assert len(lt) and (lt["Z_measured_Ohm"] < 0.01 * lt["Z_line_Ohm"]).all()
+    assert set(other.line_measured) == {lt["target"].iloc[0]}
+
+
+def test_the_voltages_as_a_time_series_in_a_csv_file(demo_run, tmp_path):
+    """A CSV file of the voltages per order gives a forecast per time step and its quantile."""
+    run, _ = demo_run
+    rng = np.random.default_rng(3)
+    df = pd.DataFrame({"U_H%d" % m: rng.uniform(0.5, 1.0, 300) * u for m, u in
+                       ((3, 30.0), (5, 250.0), (7, 130.0), (11, 40.0), (13, 30.0))},
+                      index=pd.date_range("2026-02-01", periods=300, freq="10min"))
+    df.to_csv(tmp_path / "pq.csv", sep=";", decimal=",")
+    other = _with(run, voltages=str(tmp_path / "pq.csv"), factor=1.0)
+    with i18n.language("en"):
+        step = other.forecast()
+    f = other.forecasts["busbar"]
+    assert step.ok and len(f.currents) == 300
+    t = other.forecast_table
+    table = t[t["location"] == "busbar"].set_index("order")
+    assert table.loc["I_RES", "I_forecast_A"] == pytest.approx(float(f.IRES.quantile(0.95)))
+
+
+@pytest.fixture(scope="module")
+def pq_export(work):
+    return str(work.campaign_folder("2026-01-15_Demo") / "raw" / "PQ" / "SUB_PQ_export.csv")
+
+
+def test_the_voltages_from_the_pq_export(demo_run, pq_export):
+    """The PQ export gives the quantile per order × factor in the positive and negative sequence; the zero sequence
+    and the even orders keep the voltages before the fault of the tests (not scaled)."""
+    run, _ = demo_run
+    other = _with(run, pq_files=(pq_export,), pq_safety_factor=1.25, voltages=None, factor=1.0)
+    with i18n.language("en"):
+        step = other.forecast()
+    q, f = other.pq, other.forecasts["busbar"]
+    assert step.ok and q.valid and q.factor == 1.25 and len(f.currents) == 1
+    used = f.voltages.iloc[0]
+    for m, u in q.voltages().items():
+        if m in used.index and harmonic_category(m) == "pos_neg":
+            assert used[m] == pytest.approx(u)
+    kept = run.model.test_voltages()
+    assert used[3] == pytest.approx(kept[3]) and kept[3] != pytest.approx(q.voltages()[3])
+    assert any(t.text.startswith("Zero sequence and even orders – pre-fault voltage of the tests") and
+               ("3: %.1f V" % kept[3]) in t.text for t in step.texts)
+
+
+def test_every_10_min_value_of_the_pq_export(demo_run, pq_export):
+    """With ``pq_series`` every 10-min value is forecast: the quantile of I_RES(t) is not above I_RES of the
+    quantiles."""
+    run, _ = demo_run
+    common = dict(pq_files=(pq_export,), voltages=None, factor=1.0)
+    one, many = _with(run, **common), _with(run, pq_series=True, **common)
+    with i18n.language("en"):
+        one.forecast()
+        step = many.forecast()
+    assert step.ok and len(many.forecasts["busbar"].currents) == len(many.pq.data.harmonics)
+    i = [w.forecast_table.set_index(["location", "order"]).loc[("busbar", "I_RES"), "I_forecast_A"]
+         for w in (one, many)]
+    assert i[1] <= i[0] * (1 + 1e-6)
+
+
+def test_a_pq_measurement_shorter_than_every_duration_gives_no_voltages(demo_run, pq_export):
+    run, _ = demo_run
+    other = _with(run, pq_files=(pq_export,), pq_factors={1000.0: 1.0}, voltages=None, factor=1.0)
+    with i18n.language("en"):
+        step = other.forecast()
+    assert not other.pq.valid and step.skipped and other.forecast_table is None
+    assert any(m.level == "warning" for m in step.messages)
+
+
+def test_without_the_register_the_calibration_names_it(tmp_path):
+    with i18n.language("en"):
+        other = NetworkModelWorkflow(Workspace(tmp_path, layout="en"), NetworkModelSettings(campaigns=["c"]))
+        step = other.calibration()
+        assert not step.ok and step.messages[0].text.startswith("register not found")
+        assert other.cross_checks_step().skipped == "The model is missing (step “calibration”)."
 
 
 def test_options_are_checked(work):

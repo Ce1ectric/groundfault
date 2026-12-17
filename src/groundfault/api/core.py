@@ -266,8 +266,7 @@ class WorkflowSettings:
 
     def __post_init__(self) -> None:
         for name, allowed in options(type(self)).items():
-            former = legacy.FORMER_OPTION_VALUES.get(name, legacy.FORMER_OPTION_VALUES.get(name.upper(), {}))
-            legacy.check_option(name, getattr(self, name), allowed, former=former)
+            legacy.check_option(name, getattr(self, name), allowed)
 
     @classmethod
     def from_variables(cls: Type[S], variables: Mapping[str, Any], **changes: Any) -> S:

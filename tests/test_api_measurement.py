@@ -129,7 +129,7 @@ def test_the_station_per_frequency_and_the_earthing_measurement(station):
 def test_without_a_database_in_the_work_folder_the_one_configured_for_groundmeas(station, work, tmp_path,
                                                                                   monkeypatch):
     m, steps = station
-    monkeypatch.setattr(Workspace, "groundmeas_database", lambda self: None)
+    monkeypatch.setattr(Workspace, "groundmeas_database", lambda self, path=None: None)
     monkeypatch.delenv("GROUNDMEAS_DB", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))                     # no ~/.config/groundmeas/config.json
     with i18n.language("en"):

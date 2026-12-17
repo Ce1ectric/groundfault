@@ -20,12 +20,12 @@ from .measurement import MEASUREMENT_STEPS, Measurement, MeasurementSettings
 from .jobs import JobCancelled, JobContext, JobFailed, JobHandle, JobRunner, JobStatus, Progress
 from .network_model import NETWORK_MODEL_STEPS, NetworkModelSettings, NetworkModelWorkflow
 from .without_fault import WITHOUT_FAULT_STEPS, WithoutFault, WithoutFaultSettings
-from .workspace import DEMO_CAMPAIGN, Workspace
+from .workspace import DEMO_CAMPAIGN, DEMO_DATABASE, Workspace
 
 __all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "WorkflowSettings", "options", "capture", "show",
            "svg",
            "JobCancelled", "JobFailed", "Progress", "JobStatus", "JobContext", "JobHandle", "JobRunner",
-           "Workspace", "DEMO_CAMPAIGN", "MeasurementSettings", "Measurement", "MEASUREMENT_STEPS",
+           "Workspace", "DEMO_CAMPAIGN", "DEMO_DATABASE", "MeasurementSettings", "Measurement", "MEASUREMENT_STEPS",
            "CampaignSettings", "Campaign", "CAMPAIGN_STEPS", "demo_measurements", "measurements_from_results",
            "WithoutFaultSettings", "WithoutFault", "WITHOUT_FAULT_STEPS",
            "NetworkModelSettings", "NetworkModelWorkflow", "NETWORK_MODEL_STEPS",

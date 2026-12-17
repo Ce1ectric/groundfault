@@ -830,7 +830,8 @@ def check_option(option: str, value: Any, allowed: Sequence[Any], *, aliases: It
     aliases : iterable, optional
         Further accepted spellings (not named in the message).
     former : mapping, optional
-        Former values of the predecessor tool → current value (default: ``FORMER_OPTION_VALUES[option]``).
+        Former values of the predecessor tool → current value (default: ``FORMER_OPTION_VALUES`` of the option, also
+        under the name of its notebook variable – ``"GROUNDMEAS_EXPORT"`` for ``"groundmeas_export"``).
 
     Returns
     -------
@@ -854,7 +855,8 @@ def check_option(option: str, value: Any, allowed: Sequence[Any], *, aliases: It
     aliases = tuple(aliases)
     if _contains(allowed, value) or _contains(aliases, value):
         return value
-    table = FORMER_OPTION_VALUES.get(option, {}) if former is None else former
+    table = FORMER_OPTION_VALUES.get(option, FORMER_OPTION_VALUES.get(option.upper(), {})) if former is None \
+        else former
     raise ValueError(tr("legacy.invalid_option", option=option, value=_shown(value),
                         allowed=", ".join(_shown(v) for v in allowed),
                         former=_former(table, value, tuple(allowed) + aliases)))
@@ -873,7 +875,8 @@ def check_keys(option: str, mapping: Mapping[str, Any], allowed: Sequence[str], 
     allowed : sequence of str
         Allowed keys.
     former : mapping, optional
-        Former keys of the predecessor tool → current key (default: ``FORMER_OPTION_KEYS[option]``).
+        Former keys of the predecessor tool → current key (default: ``FORMER_OPTION_KEYS`` of the option, also under
+        the name of its notebook variable – ``"MEASUREMENTS"`` for ``"measurements"``).
 
     Raises
     ------
@@ -881,7 +884,7 @@ def check_keys(option: str, mapping: Mapping[str, Any], allowed: Sequence[str], 
         For the first unknown key: the message names the allowed keys and, for a former key of the predecessor tool,
         its current name.
     """
-    table = FORMER_OPTION_KEYS.get(option, {}) if former is None else former
+    table = FORMER_OPTION_KEYS.get(option, FORMER_OPTION_KEYS.get(option.upper(), {})) if former is None else former
     for key in mapping:
         if key not in allowed:
             raise ValueError(tr("legacy.unknown_key", option=option, name=_shown(key),

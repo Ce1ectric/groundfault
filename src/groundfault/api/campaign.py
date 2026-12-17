@@ -28,10 +28,10 @@ from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple,
 import numpy as np
 import pandas as pd
 
-from .. import i18n
+from .. import i18n, legacy
 from ..i18n import tr
 from .core import Step, WorkflowSettings, capture
-from .workspace import DEMO_CAMPAIGN, Workspace
+from .workspace import DEMO_CAMPAIGN, DEMO_DATABASE, Workspace
 
 __all__ = ["CampaignSettings", "Campaign", "CAMPAIGN_STEPS", "demo_measurements", "measurements_from_results"]
 
@@ -73,6 +73,8 @@ i18n.register({
                                 "de": "Zuerst die Ergebnisse laden (Schritt „Laden“)."},
     "api.campaign.no_measurements": {"en": "No measurements given (measurements).",
                                      "de": "Keine Messungen angegeben (measurements)."},
+    "api.campaign.none_loaded": {"en": "None of the measurements has a result yet – evaluate them first.",
+                                 "de": "Noch keine der Messungen hat ein Ergebnis – zuerst auswerten."},
     "api.campaign.missing": {"en": "missing: {path} → evaluate it first (evaluate one measurement)",
                              "de": "fehlt: {path} → zuerst auswerten (Messung auswerten)"},
     "api.campaign.overview": {"en": "Overview of the measurements", "de": "Übersicht der Messungen"},
@@ -239,7 +241,9 @@ i18n.register({
                                     "de": "{name}: Erdungs- und Berührungsspannung je Frequenz"},
     "api.campaign.files_written": {"en": "{tables} table files in {out} · {figures} figure files in {fig}",
                                    "de": "{tables} Tabellen-Dateien in {out} · {figures} Abbildungsdateien in {fig}"},
-    "api.campaign.entered": {"en": "entered – backup copy: {backup}", "de": "eingetragen – Sicherungskopie: {backup}"},
+    "api.campaign.entered": {"en": "entered – backup copy: {backup} – now set groundmeas_export back to False.",
+                             "de": "eingetragen – Sicherungskopie: {backup} – jetzt groundmeas_export wieder auf False "
+                                   "stellen."},
     "api.campaign.dry_run": {
         "en": "Dry run – enter with groundmeas_export = True (the values per measurement in step.data[\"plans\"]).",
         "de": "Trockenlauf – eintragen mit groundmeas_export = True (die Werte je Messung in step.data[\"plans\"])."},
@@ -247,7 +251,6 @@ i18n.register({
     "api.campaign.no_report": {"en": "No report – report is None.", "de": "Kein Bericht – report ist None."},
     "api.campaign.no_docx": {"en": "No report – python-docx is missing: pip install 'groundfault[export]'",
                              "de": "Kein Bericht – python-docx fehlt: pip install 'groundfault[export]'"},
-    "api.campaign.no_results": {"en": "No report – no results.", "de": "Kein Bericht – keine Ergebnisse."},
     "api.campaign.report": {"en": "report: {path}{pdf}", "de": "Bericht: {path}{pdf}"},
     "api.campaign.report_basis": {"en": "assessment with {basis} · {figures} figures",
                                   "de": "Bewertung mit {basis} · {figures} Abbildungen"},
@@ -322,9 +325,9 @@ class CampaignSettings(WorkflowSettings):
     limits, u_tp, f_factor, reference_current, uncertainty_i, uncertainty_u, loo_limit_pct, loo_limit_a, r_typical
         Limits, margins and factors – defined by you.
     groundmeas_db, groundmeas_export, groundmeas_uncertain, groundmeas_units
-        The earthing measurements in groundmeas and the entries of the campaign (``groundmeas_db`` default: the
-        database of the work folder, without one the database configured for groundmeas – ``GROUNDMEAS_DB`` or
-        ``~/.config/groundmeas/config.json``).
+        The earthing measurements in groundmeas and the entries of the campaign (``groundmeas_db`` relative to the
+        work folder or absolute; default: the database of the work folder, without one the database configured for
+        groundmeas – ``GROUNDMEAS_DB`` or ``~/.config/groundmeas/config.json``).
     resistive : dict
         The data of your network for the resistive approach (keys in ``RESISTIVE_KEYS``).
     export_formats : tuple of str
@@ -377,11 +380,19 @@ class CampaignSettings(WorkflowSettings):
     report_styles: Optional[Dict[str, str]] = None
     report_pdf: bool = False
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if isinstance(self.ig_choice, str):                   # or a number in A
+            legacy.check_option("ig_choice", self.ig_choice, ("max", "median"))
+        for m in self.measurements:                           # known keys only (a misspelt key would be ignored)
+            legacy.check_keys("measurements", m, MEASUREMENT_KEYS)
+        legacy.check_keys("resistive", self.resistive, RESISTIVE_KEYS)
+
     @classmethod
     def demo_values(cls, layout: Any = "en", **changes: Any) -> "CampaignSettings":
         """The demo of the notebook in the folder layout ``layout``: the four measurements of the demo campaign, the
-        earthing impedance and the PQ export of the busbar, and the title page of the report (invented names) – a
-        start for your own."""
+        earthing impedance, the PQ export of the busbar, the demo database of groundmeas in the work folder and the
+        title page of the report (invented names) – a start for your own."""
         from ..layout import get_layout
         lay = get_layout(layout)
         if lay.language == "en":
@@ -393,7 +404,7 @@ class CampaignSettings(WorkflowSettings):
                 network="20-kV-Netz des Demo-Umspannwerks", authors=["Demo-Bearbeitung"], expansion=True,
                 places={"UW": "Demo-Umspannwerk", "Station_Elm_Road": "Station Elm Road"})
         values = dict(demo=True, measurements=demo_measurements(lay.language), z_e=2.5,
-                      pq_files=("/".join((lay.raw, "PQ", pq_name)),), report=report)
+                      pq_files=("/".join((lay.raw, "PQ", pq_name)),), report=report, groundmeas_db=DEMO_DATABASE)
         values.update(changes)
         return cls(**values)
 
@@ -427,12 +438,8 @@ class Campaign:
     """
 
     def __init__(self, workspace: Workspace, settings: CampaignSettings) -> None:
-        from .. import legacy
         self.workspace = workspace
         self.settings = settings
-        for m in settings.measurements:                   # known keys only (a misspelt key would be ignored)
-            legacy.check_keys("measurements", m, MEASUREMENT_KEYS)
-        legacy.check_keys("resistive", settings.resistive, RESISTIVE_KEYS)
         self.results: Dict[str, Any] = {}
         self.loaded = False
         self.series = self.measured = self.main = self.other = self.mc = self.loo = None
@@ -472,6 +479,9 @@ class Campaign:
     def _needs(self, step: Step, main: bool = False) -> bool:
         if not self.loaded:
             step.skip(tr("api.campaign.not_loaded"))
+            return False
+        if not self.results:
+            step.skip(tr("api.campaign.none_loaded"))
             return False
         if main and self.main is None:
             step.skip(tr("api.campaign.no_main"))
@@ -739,7 +749,6 @@ class Campaign:
                                            comparison=self.other), tr("api.campaign.ires_ze"))
 
     def _resistive(self, step: Step, campaign) -> None:
-        from .. import legacy
         s, rs = self.settings, self.resistive
         not_set = [k for k in ("U_thd95_V", "R_E_max", "R1_km", "R0_km") if rs.get(k) is None]
         if rs.get("I_res_max") is None:                           # otherwise I_RES,max = F·U_Tp/(r·R_E,max)
@@ -749,8 +758,6 @@ class Campaign:
                 n if n in ("u_tp", "f_factor") else "resistive[%r]" % n for n in not_set)))
             return
         ig_all = [e.values["IG"] for e in self.results.values() if np.isfinite(e.values.get("IG", np.nan))] or [0.0]
-        if isinstance(s.ig_choice, str):
-            legacy.check_option("ig_choice", s.ig_choice, ("max", "median"))
         ig = max(ig_all) if s.ig_choice == "max" else float(np.median(ig_all)) if s.ig_choice == "median" \
             else float(s.ig_choice)
         values = campaign.resistive_approach(rs["U_thd95_V"], ig, rs["R_E_max"], rs["R1_km"], rs["R0_km"],
@@ -807,7 +814,7 @@ class Campaign:
             site_file = sites.Sites()
             step.warning(str(ex))
         db = None
-        path = s.groundmeas_db or self.workspace.groundmeas_database()
+        path = self.workspace.groundmeas_database(s.groundmeas_db)
         try:
             db = earthing.Database(str(path) if path else None)       # None: as configured for groundmeas
         except (FileNotFoundError, ValueError) as ex:
@@ -965,7 +972,7 @@ class Campaign:
         self.plans = {}
         if not self._needs(step):
             return step
-        path = s.groundmeas_db or self.workspace.groundmeas_database()
+        path = self.workspace.groundmeas_database(s.groundmeas_db)
         backup: Union[bool, str] = True
         with capture(step):
             for m in s.measurements:
@@ -1012,8 +1019,6 @@ class Campaign:
             return step.skip(tr("api.campaign.no_report"))
         if not document.docx_available():
             return step.skip(tr("api.campaign.no_docx"))
-        if not self.results:
-            return step.skip(tr("api.campaign.no_results"))
         with capture(step):
             out = document.campaign_report(
                 self.results, info=s.report, measurements=s.measurements, campaign_folder=str(self.campaign_folder),

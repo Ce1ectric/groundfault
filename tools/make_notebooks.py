@@ -37,6 +37,7 @@ only if they do not exist yet (own changes are kept) unless ``--overwrite`` is g
 """
 import argparse
 import os
+import re
 
 import nbformat as nbf
 
@@ -64,7 +65,9 @@ def keyed(key, cell):
     return cell
 
 
-def setup(lang):
+def setup(lang, forecast=False):
+    """The first code cell of every notebook: groundfault (installed or from the source folder of a clone), the
+    language, the work folder ``WS`` and the display options; ``forecast`` also imports ``groundfault.forecast``."""
     t = (lambda en, de: en if lang == "en" else de)
     return '''%matplotlib inline
 import sys
@@ -89,17 +92,17 @@ except ImportError:            ''' + t("# not installed: use the source folder o
 import numpy as np
 import pandas as pd
 from IPython.display import Markdown, display
-from groundfault import (campaign, corrections, demo, diagnostics, disturbances, document, earthing,
+from groundfault import (api, campaign, corrections, demo, diagnostics, disturbances, document, earthing,
                          equivalent_source, explorer, i18n, interactive, layout, legacy, pq, register, report, rms, sites,
                          transformer)
-
+''' + ("from groundfault import forecast as fc\n" if forecast else "") + '''
 i18n.set_language(LANGUAGE)
 ''' + t("# work folder = this folder or the first folder above it with a campaigns folder (\"campaigns\" or\n"
         "# \"01_Messkampagnen\"); its name gives the folder layout, without one the layout of LANGUAGE is used",
         "# Arbeitsordner = dieser Ordner oder der erste Ordner darüber mit einem Kampagnenordner („01_Messkampagnen“\n"
         "# oder „campaigns“); dessen Name gibt die Ordnerstruktur, ohne ihn gilt die Ordnerstruktur von LANGUAGE") + '''
-WORK_FOLDER, LAYOUT = layout.find_work_folder(Path.cwd(), default=LANGUAGE)
-WORK_FOLDER = Path(WORK_FOLDER)
+WS = api.Workspace(Path.cwd(), LANGUAGE)
+WORK_FOLDER, LAYOUT = WS.folder, WS.layout
 pd.set_option("display.max_columns", 60); pd.set_option("display.width", 220)
 pd.set_option("display.float_format", lambda x: "%.4g" % x)
 report.activate_style()        ''' + t("# notebook preview = typeface of the exported figures",
@@ -144,8 +147,8 @@ STEADY_STATE = (2.6, 4.4)   # stationärer Erdschluss – nach dem Einschwingen 
 PRE_FAULT    = (0.2, 1.8)   # erdschlussfreier Betrieb vor dem Fehler
 POST_FAULT   = (7.0, 8.8)   # nach dem Abklingen der Verlagerungsspannung''')
         rms_file = "None"
-        db = 'str(WORK_FOLDER / "demo_groundmeas.db")   ' + t("# demo database (written with the demo campaign)",
-                                                              "# Demo-Datenbank (mit der Demo-Kampagne angelegt)")
+        db = '"demo_groundmeas.db"   ' + t("# demo database in the work folder (written with the demo campaign)",
+                                            "# Demo-Datenbank im Arbeitsordner (mit der Demo-Kampagne angelegt)")
         pq_files = t('''["raw/PQ/SUB_PQ_export.csv"]   # demo: PQ export of the demo busbar (written with the demo campaign)''',
                      '''["1_Rohdaten/PQ/UW_PQ_Export.csv"]   # Demo: PQ-Export der Demo-Sammelschiene (mit der Demo-Kampagne angelegt)''')
     else:
@@ -170,8 +173,8 @@ STEADY_STATE = None   # (t0, t1) stationärer Erdschluss – nach dem Einschwing
 PRE_FAULT    = None   # (t0, t1) erdschlussfreier Betrieb vor dem Fehler
 POST_FAULT   = None   # (t0, t1) nach dem Abklingen der Verlagerungsspannung''')
         rms_file = "None"
-        db = "None   " + t("# None = as groundmeas (environment variable GROUNDMEAS_DB or ~/.config/groundmeas/config.json)",
-                           "# None = wie groundmeas (Umgebungsvariable GROUNDMEAS_DB bzw. ~/.config/groundmeas/config.json)")
+        db = "None   " + t("# None = the *.db in the work folder, else as groundmeas (GROUNDMEAS_DB or ~/.config/groundmeas/config.json)",
+                           "# None = die *.db im Arbeitsordner, sonst wie groundmeas (GROUNDMEAS_DB bzw. ~/.config/groundmeas/config.json)")
         pq_files = t('''None    # export(s) of a PQ instrument at the busbar, e.g. ["…/Export.csv"] (relative to the campaign folder or absolute; None = no scaling)''',
                      '''None    # Export(e) eines PQ-Messgeräts an der Sammelschiene, z. B. ["…/Export.csv"] (relativ zum Kampagnenordner oder absolut; None = keine Skalierung)''')
     notes = "notes/corrections.csv" if lang == "en" else "0_Notizen/Korrekturen.csv"
@@ -388,30 +391,11 @@ richtige **Hauptkanal** des Fehlerstroms markiert (✓)? Meldet die Diagnose Sä
 abweichende Zeitbasis oder einen Zeitversatz zwischen Spannungs- und Stromkanälen?
 Die Korrekturen der Kampagne werden hier angewendet und als Tabelle angezeigt.
 ''')),
-        code('''CAMPAIGN_FOLDER = WORK_FOLDER / LAYOUT.campaigns / CAMPAIGN
-if DEMO and not CAMPAIGN_FOLDER.exists():
-    demo.make_campaign(str(WORK_FOLDER), CAMPAIGN, layout=LAYOUT.language)
-CFG = CAMPAIGN_FOLDER / FILE
-SITE = sites.site_from_path(FILE)
-CORR = corrections.load(CAMPAIGN_FOLDER) if APPLY_CORRECTIONS else corrections.Corrections.empty()
-rec = gf.open_recording(str(CFG), fs_override=FS_OVERRIDE)
-corrections_log = CORR.apply(rec)        ''' + t("# CT factors per channel – contained in all values from here on",
-                                               "# Wandlerfaktoren je Kanal – ab hier in allen Werten enthalten") + '''
-roles = gf.detect_roles(rec.channel_names, rec.units, {**CORR.role_overrides(rec), **ROLE_OVERRIDES},
-                        {**CORR.main_channel(rec), **MAIN_CHANNEL}, CORR.distances(rec))
-MEASUREMENT = MEASUREMENT or CFG.stem
-if len(corrections_log):
-    display(Markdown("''' + t("**Corrections of the campaign** (contained in all following values)",
-                              "**Korrekturen der Kampagne** (in allen folgenden Werten enthalten)") + '''"))
-    show(corrections_log)
-for h in CORR.hints:
-    print("⚠", h)
-kind = "+".join(str(i18n.value_label("measurement_kind", k)) for k in roles.measurement_kind().split("+"))
-print(rec, "| ''' + t("start (cfg)", "Start (cfg)") + ''':", rec.t_start, "| ''' + t("kind of measurement", "Messart") + ''':", kind)
-show(roles.table())
-dg = diagnostics.diagnose(rec, roles)
-print(dg.text())
-show(dg.channels)'''),
+        code(t("# the settings of section 1 – after a change, run the notebook again from here",
+               "# die Einstellungen aus Abschnitt 1 – nach einer Änderung das Notebook ab hier neu ausführen") + '''
+M = api.Measurement(WS, api.MeasurementSettings.from_variables(globals()))
+api.show(M.step("open"))
+rec, roles, CAMPAIGN_FOLDER = M.rec, M.roles, M.campaign_folder   ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         md(t('''
 ## 3 · RMS trend – read the analysis intervals
 
@@ -443,78 +427,21 @@ Spulenverstellung ist keine Störung. Eine Trafoaufzeichnung ohne Fehlerstromkan
 dem Gegenstrom des Trafos geschätzten Fehlerstrom durchsucht; dafür in der Auswertung auch einen Vorfehlerbereich
 eintragen.
 ''')),
-        code('''INTERVALS = gf.Intervals(STEADY_STATE, PRE_FAULT, POST_FAULT)
-SCAN = None
-if roles.has("i_res") or roles.capabilities()["transformer"]:
-    try:
-        SCAN = disturbances.scan(rec, roles, SETTINGS)     ''' + t("# disturbed states in the whole fault, suggestion",
-                                                           "# gestörte Zustände im ganzen Fehler, Vorschlag") + '''
-        print(SCAN.text())
-    except ValueError as ex:
-        print("ℹ", ex)
-interactive.rms_values(rec, roles, intervals=INTERVALS, disturbances=SCAN).show()
-if SHOW_ENVELOPE:
-    interactive.overview(rec, roles, intervals=INTERVALS).show()'''),
+        code('''api.show(M.step("rms_trend"))
+SCAN = M.scan                          ''' + t("# disturbed states in the whole fault, suggestion", "# gestörte Zustände im ganzen Fehler, Vorschlag")),
         md(t("## 4 · Evaluation", "## 4 · Auswertung")),
-        keyed("pq-scaling", code('''PQ = None
-if PQ_FILES:                           ''' + t("# PQ measurement of the busbar: quantiles per order and of the THD, factor of the scaling (SETTINGS)",
-                                           "# PQ-Messung der Sammelschiene: Quantile je Ordnung und des THD, Faktor der Skalierung (SETTINGS)") + '''
-    from dataclasses import replace
-    files = [CAMPAIGN_FOLDER / p for p in ([PQ_FILES] if isinstance(PQ_FILES, (str, Path)) else PQ_FILES)]
-    PQ = pq.assess(pq.read(files, timezone=PQ_TIMEZONE), quantile=PQ_QUANTILE,
-                   **(dict(factors=PQ_FACTORS) if PQ_FACTORS else dict(factor=PQ_SAFETY_FACTOR)))
-    print(PQ.summary())
-    for h in PQ.hints:
-        print("ℹ", h)
-    if PQ.valid:
-        SETTINGS = replace(SETTINGS, **PQ.settings())
-        print(i18n.format_text("''' + t("Factor {:g} · THD quantile (largest line-to-line loop per interval) {:.3f} % → U_95 = {:.3f} % · quantiles per order: {}",
-                                         "Faktor {:g} · THD-Quantil (größte Leiter-Leiter-Schleife je Intervall) {:.3f} % → U_95 = {:.3f} % · Quantile je Ordnung: {}") + '''",
-                               PQ.factor, PQ.thd95(), PQ.thd95(True),
-                               ", ".join(i18n.format_text("{}: {:.1f} V", m, u) for m, u in PQ.u95().items())))
-    else:
-        print("''' + t("⚠ The PQ measurement is not valid for the assessment (gapless values shorter than every duration of PQ_FACTORS) – no scaling.",
-                       "⚠ Die PQ-Messung ist für die Bewertung nicht gültig (lückenlose Werte kürzer als jede Dauer von PQ_FACTORS) – keine Skalierung.") + '''")''')),
-        code('''res = None
-if STEADY_STATE is None:
-    display(Markdown("''' + t("**➜ First enter `STEADY_STATE` (and `PRE_FAULT`/`POST_FAULT`) in section 1 and run again.**",
-                              "**➜ Zuerst `STEADY_STATE` (und `PRE_FAULT`/`POST_FAULT`) in Abschnitt 1 eintragen und erneut ausführen.**") + '''"))
-else:
-    res = gf.evaluate(rec, INTERVALS, SETTINGS, roles, alignment=ALIGNMENT, name=MEASUREMENT, z_fault_ohm=Z_FAULT,
-                      metadata=dict(campaign=CAMPAIGN, site=SITE))
-    print(res.summary())
-    display(Markdown("''' + t("**Assessment quantities** – measured value and assessment value with the measurement-uncertainty margins of section 1",
-                              "**Bewertungsgrößen** – Messwert und Bewertung mit den Messunsicherheitszuschlägen aus Abschnitt 1") + '''"))
-    show(res.table("assessment_quantities"))
-    if "harmonic_scaling" in res.tables:
-        display(Markdown("''' + t("**Scaling per order** – positive/negative sequence with its own quantile (`own voltage`), without one with the THD; zero sequence and even orders as measured (`IH_other`: content without an order, as measured)",
-                                  "**Skalierung je Ordnung** – Mit-/Gegensystem mit dem eigenen Quantil (`eigene Spannung`), ohne eines mit dem THD; Nullsystem und gerade Ordnungen wie gemessen (`IH_sonstige`: Anteil ohne Ordnung, wie gemessen)") + '''"))
-        show(res.table("harmonic_scaling"))
-    display(Markdown("''' + t("**Plausibility checks**", "**Plausibilitätsprüfungen**") + '''"))
-    show(res.table("plausibility"))
-    if res.disturbances is not None and res.disturbances.found:
-        display(Markdown("''' + t("**States in the steady-state interval** – disturbed states are not part of the reference (`used`)",
-                                  "**Zustände im stationären Bereich** – gestörte Zustände sind nicht Teil der Referenz (`verwendet`)") + '''"))
-        show(res.table("steady_state_segments"))'''),
+        keyed("pq-scaling", code('''api.show(M.step("pq"))
+PQ = M.pq                              ''' + t("# scales the harmonic content of the evaluation (a valid PQ measurement)", "# skaliert den Oberschwingungsgehalt der Auswertung (gültige PQ-Messung)"))),
+        code('''api.show(M.step("evaluate"))
+res = M.res                            ''' + t("# the result: tables, values, summary", "# das Ergebnis: Tabellen, Werte, Zusammenfassung")),
         md(t("### Voltages before, during and after the fault", "### Spannungen vor, im und nach dem Fehler")),
-        code('''if res is not None and "voltage" in res.values:
-    show(res.table("voltage_metrics"))
-    interactive.voltage_spectrum(res).show()'''),
+        code('''api.show(M.step("voltages"))'''),
         md(t("### Fault current – harmonics per window and statistics over the steady-state interval",
              "### Fehlerstrom – Harmonische je Fenster und Statistik über den stationären Bereich")),
-        code('''if res is not None and res.roles.has("i_res"):
-    interactive.window_spectrum(res).show()
-    interactive.harmonics_time(res).show()
-    if not res.table("coil_currents").empty:
-        show(res.table("coil_currents"))
-    show(res.table("statistics"))'''),
+        code('''api.show(M.step("fault_current"))'''),
         md(t("### Station (earth potential rise, touch voltage, shield current) – if measured",
              "### Station (Erdungs-/Berührungsspannung, Schirmstrom) – falls gemessen")),
-        code('''if res is not None:
-    for name in ("station_metrics", "station_voltages", "station_currents"):
-        if name in res.tables and not res.tables[name].empty:
-            display(Markdown("**%s**" % report.table_title(name)))
-            show(res.tables[name])'''),
+        code('''api.show(M.step("station"))'''),
         md(t('''
 ### Station: earth potential rise and touch voltage per frequency
 
@@ -572,29 +499,7 @@ Die Potentiale breiten sich unterschiedlich aus; jede Sonde misst höchstens die
 Schirmstrom zusätzlich gegen den Erdungsstrom I_E = I_F − I_S (`Pruefung_Erdungsstrom`). Verletzt erst, wenn die
 Abweichung größer ist als die Messunsicherheit. Der Vergleich mit der Erdungsmessung folgt im nächsten Abschnitt.
 ''')),
-        code('''if res is not None and not res.tables.get("station_frequency", pd.DataFrame()).empty:
-    show(res.table("station_frequency"))
-    if LIMITS:
-        display(Markdown("''' + t("**Extrapolation to the limits of the residual current** (proportional; fault-related; with background as in the test and – upper bound – in phase)",
-                                  "**Hochrechnung auf die Grenzwerte des Reststroms** (proportional; fehlerbedingt; mit Grundlast wie im Versuch und – obere Schranke – gleichphasig)") + '''"))
-        show(res.table("station_extrapolation"))
-    else:
-        print("''' + t("ℹ Extrapolation to the limits of the residual current skipped – LIMITS is not set (section 1).",
-                       "ℹ Hochrechnung auf die Grenzwerte des Reststroms übersprungen – LIMITS ist nicht gesetzt (Abschnitt 1).") + '''")
-    interactive.station_frequency(res).show()
-    if not res.tables.get("station_currents_frequency", pd.DataFrame()).empty:
-        display(Markdown("''' + t("**PEN and shield currents per frequency** – measured during the fault, background (load unbalance) and fault-related part (share = ΔI/I_F)",
-                                  "**PEN- und Schirmströme je Frequenz** – im Fehler gemessen, Grundlast (Unsymmetrie der Last) und fehlerbedingter Anteil (Anteil = ΔI/I_F)") + '''"))
-        show(res.table("station_currents_frequency"))
-    if not res.tables.get("station_lv_network", pd.DataFrame()).empty:
-        display(Markdown("''' + t("**LV network: current I_LV and earthing impedance Z_E,LV = ΔU_E/I_LV** (per frequency and RMS value; parallel check: Z_E,LV ≥ r·Z_E = max(U_E)/I_F, earth-current check: |I_LV| ≤ |I_E|)",
-                                  "**Ortsnetz: Strom I_ON und Erdungsimpedanz Z_E,Ortsnetz = ΔU_E/I_ON** (je Frequenz und effektiv; Prüfung Parallelschaltung: Z_E,Ortsnetz ≥ r·Z_E = max(U_E)/I_F, Prüfung Erdungsstrom: |I_ON| ≤ |I_E|)") + '''"))
-        show(res.table("station_lv_network"))
-        show(res.table("station_lv_network_eff"))
-        interactive.lv_network(res.table("station_lv_network")).show()
-elif res is not None:
-    print("''' + t("No earth potential rise or touch voltage measured – section not applicable.",
-                   "Keine Erdungs-/Berührungsspannung gemessen – Abschnitt entfällt.") + '''")'''),
+        code('''api.show(M.step("station_frequency"))'''),
         md(t('''
 ### Station: comparison with the earthing measurement (groundmeas)
 
@@ -659,76 +564,8 @@ eigenen Werte wird die Bewertungsrelevanz nicht bestimmt.
 (`Vergleich_Erdungsmessung`). Ist es kleiner, die Prüfung gegen den Erdschluss aber erfüllt, misst die Erdungsmessung
 vermutlich zu viel – ein Befund, kein Fehler der Ortsnetzauswertung.
 ''')),
-        code('''COMPARISON = RATIO = None
-RF = RF_EFF = LV_CHECK = LV_CHECK_EFF = pd.DataFrame()
-if res is not None and not res.tables.get("station_frequency", pd.DataFrame()).empty:
-    try:
-        DB = earthing.Database(GROUNDMEAS_DB)          ''' + t("# opened read-only", "# nur lesend geöffnet") + '''
-    except (FileNotFoundError, ValueError) as ex:
-        DB = None
-        print("ℹ ''' + t("groundmeas database not available:", "groundmeas-Datenbank nicht verfügbar:") + '''", ex)
-    if DB is not None:
-        try:
-            ENTRY = sites.load(CAMPAIGN_FOLDER).for_site(SITE)      ''' + t("# line of the sites file", "# Zeile der Messorte-Datei") + '''
-        except ValueError as ex:
-            ENTRY = None
-            print("⚠", ex)
-        LOCATION = GROUNDMEAS_LOCATION or (ENTRY.location if ENTRY is not None and ENTRY.location else None) or \\
-            earthing.location_from_site(SITE)
-        CHOICE = DB.choose_location(LOCATION, exact_only=bool(GROUNDMEAS_LOCATION or (ENTRY is not None and ENTRY.location)),
-                                    preset='GROUNDMEAS_LOCATION = "{}"')
-        LOCATION_DB = CHOICE["location"]
-        if CHOICE["note"]:
-            print("ℹ", CHOICE["note"])
-        if LOCATION_DB is None and len(CHOICE["candidates"]):
-            display(Markdown("''' + t("**Locations in groundmeas with similar names:**", "**Orte in groundmeas, die ähnlich heißen:**") + '''"))
-            show(CHOICE["candidates"])
-        if GROUNDMEAS_MEASUREMENTS:
-            MEAS = DB.measurements()[lambda d: d["measurement_id"].isin(GROUNDMEAS_MEASUREMENTS)]
-        else:
-            MEAS = DB.measurements(location=LOCATION_DB) if LOCATION_DB else DB.measurements().iloc[0:0]
-        MEAS = earthing.exclude_own(MEAS, CAMPAIGN, MEASUREMENT)   ''' + t("# do not compare the own entry with itself", "# eigenen Eintrag nicht mit sich selbst vergleichen") + '''
-        display(Markdown("''' + t("**groundmeas: %s** – %d measurement(s) at the location “%s” (searched: “%s”)",
-                                  "**groundmeas: %s** – %d Messung(en) am Ort „%s“ (gesucht: „%s“)") + '''"
-                         % (DB.path, len(MEAS), LOCATION_DB or "–", LOCATION)))
-        show(MEAS)
-        RESPONSE = earthing.frequency_response(DB, MEAS["measurement_id"])
-        COMPARISON, RATIO = earthing.compare(res.table("station_frequency"), RESPONSE, measurement=MEASUREMENT)
-        if len(RATIO):
-            display(Markdown("''' + t("**Ratio fault test / earthing measurement per frequency** (column `distance_match`: \\\"different\\\" = probes not comparable, not to be read as a reduction factor)",
-                                      "**Verhältnis Erdschluss / Erdungsmessung je Frequenz** (Spalte `Abstandsvergleich`: „abweichend“ = Sonden nicht vergleichbar, nicht als Reduktionsfaktor deuten)") + '''"))
-            show(RATIO)
-        if COMPARISON["source"].isin([earthing.SOURCE_INJECTION, earthing.SOURCE_GROUNDMEAS_FAULT]).any():
-            interactive.earthing_comparison(COMPARISON, RATIO).show()
-        else:
-            print("''' + t("No matching values in groundmeas for “%s” – check the location/ids in section 1.",
-                           "Keine passenden Werte in groundmeas für „%s“ – Ort/IDs in Abschnitt 1 prüfen.") + '''" % LOCATION)
-        RF, RF_EFF = earthing.reduction_factor(res, RESPONSE, reference_current_A=REFERENCE_CURRENT,
-                                               r_typical=R_TYPICAL)      ''' + t("# U_Tp, F and LIMITS from SETTINGS", "# U_Tp, F und LIMITS aus SETTINGS") + '''
-        if len(RF_EFF) and R_TYPICAL is None:
-            print("''' + t("ℹ No classification of r at 50 Hz – R_TYPICAL is not set (section 1).",
-                           "ℹ Keine Einordnung von r bei 50 Hz – R_TYPICAL ist nicht gesetzt (Abschnitt 1).") + '''")
-        NOT_SET = [v for v, c in (("REFERENCE_CURRENT ''' + t("or", "oder") + ''' LIMITS", "reference_current_A"), ("U_TP", "U_Tp_V"),
-                                  ("F_FACTOR", "F_factor")) if len(RF_EFF) and RF_EFF[c].isna().all()]
-        if NOT_SET:                    ''' + t("# relevance for the assessment: reference current, U_Tp and F of section 1",
-                                                "# Bedeutung für die Bewertung: Bezugsstrom, U_Tp und F aus Abschnitt 1") + '''
-            print("''' + t("ℹ Relevance of the deviation for the assessment not determined – not set (section 1): %s",
-                           "ℹ Bedeutung der Abweichung für die Bewertung nicht bestimmt – nicht gesetzt (Abschnitt 1): %s") + '''"
-                  % ", ".join(NOT_SET))
-        if len(RF_EFF):
-            display(Markdown("''' + t("**Reduction factor** – RMS value (`r_eff`, for comparison from the measured RMS values and from the shield current; classification at 50 Hz, trend over f, relevance for the assessment) and per harmonic (`r`); first rows: probe maximum",
-                                      "**Reduktionsfaktor** – effektiv (`r_eff`, zum Vergleich aus den gemessenen Effektivwerten und aus dem Schirmstrom; Einordnung bei 50 Hz, Verlauf über f, Bedeutung für die Bewertung) und je Harmonische (`r`); erste Zeilen: Sondenmaximum") + '''"))
-            show(RF_EFF); show(RF)
-            interactive.reduction_factor(RF, RF_EFF).show()
-        LV_CHECK, LV_CHECK_EFF = earthing.check_lv_network(res, RESPONSE)
-        if len(LV_CHECK):
-            display(Markdown("''' + t("**LV network ↔ earthing measurement** (ratio Z_E,LV/Z_E ≥ 1 expected; parallel check: against the fault test)",
-                                      "**Ortsnetz ↔ Erdungsmessung** (Verhältnis Z_E,Ortsnetz/Z_E ≥ 1 erwartet; Prüfung Parallelschaltung: gegen den Erdschluss)") + '''"))
-            show(LV_CHECK_EFF); show(LV_CHECK)
-            interactive.lv_network(res.table("station_lv_network"), LV_CHECK).show()
-        for h in earthing.reduction_hints(RF_EFF, LV_CHECK):
-            print("⚠", h)
-        DB.close()'''),
+        code('''api.show(M.step("earthing"))
+COMPARISON, RATIO, RF, RF_EFF = M.comparison, M.ratio, M.reduction, M.reduction_eff   ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         keyed("transformer-node-text", md(t('''
 ### Transformer node: power and impedance per harmonic before, during and after the fault
 
@@ -776,18 +613,7 @@ der Änderung des Gegenstroms des Trafos geschätzt (3·ΔI₂).
   werden automatisch umgekehrt (Hinweis und Plausibilitätstabelle); `transformer_sign` in `SETTINGS` (Abschnitt 1)
   legt das Vorzeichen fest.
 '''))),
-        keyed("transformer-node", code('''if res is not None and "transformer_node" in res.tables:
-    display(Markdown("**''' + t("Transformer node:", "Trafoknoten:") + '''** " + transformer.summary_text(res)))
-    display(Markdown("**''' + t("Power per order", "Leistung je Ordnung") + '''** (''' + t("sum of the sequences, in kW and kvar", "Summe der Systeme, in kW und kvar") + ''')"))
-    show(transformer.power_overview(res))
-    if "transformer_impedance" in res.tables:
-        ZI = res.table("transformer_impedance")
-        display(Markdown("**%s** (''' + t("significant orders", "signifikante Ordnungen") + ''')" % report.table_title("transformer_impedance")))
-        show(ZI[ZI["significant"]])
-        report.transformer_impedance(res)
-    report.transformer_power(res)
-elif res is not None:
-    print("''' + t("No transformer currents measured – section not applicable.", "Keine Trafoströme gemessen – Abschnitt entfällt.") + '''")''')),
+        keyed("transformer-node", code('''api.show(M.step("transformer_node"))''')),
         md(t('''
 ## 5 · Signal explorer – check the values at the curve
 
@@ -807,34 +633,12 @@ für alle gewählten Kanäle Effektivwert, Harmonische (H1, H3, H5, H7), THD und
 oder ◀ ▶ verschieben, *Breite* und *bis Ordnung* einstellen. Das Max-Fenster liefert dieselben Werte wie die Auswertung.
 Der Explorer funktioniert auch schon vor dem Eintragen der Bereiche (dann ohne Max-Fenster).
 ''')),
-        code('''EX = explorer.explorer(rec, res, alignment=ALIGNMENT) if SIGNAL_EXPLORER else None
+        code('''EX = (explorer.explorer(rec, res, alignment=M.settings.alignment)
+      if SIGNAL_EXPLORER and rec is not None else None)
 EX'''),
         md(t("## 6 · Checks (optional)", "## 6 · Kontrollen (optional)")),
-        code('''FT = VC = None
-if res is not None:
-    interactive.frequency_diagnosis(rec, res).show()
-    P_RMS = CAMPAIGN_FOLDER / RMS_FILE if RMS_FILE else None
-    if P_RMS is not None and not P_RMS.is_file():
-        CANDIDATES = sorted(str(p.relative_to(CAMPAIGN_FOLDER)) for p in P_RMS.parent.glob("*.cfg")) if P_RMS.parent.is_dir() else []
-        print("''' + t("⚠ RMS_FILE not found: %s – check skipped.%s", "⚠ RMS_FILE nicht gefunden: %s – Kontrolle übersprungen.%s") + '''" % (
-            RMS_FILE, (" ''' + t("Files in the folder:", "Im Ordner vorhanden:") + ''' " + ", ".join(CANDIDATES)) if CANDIDATES else ""))
-    elif P_RMS is not None:
-        rec_rms = gf.open_recording(str(P_RMS))
-        CORR.apply(rec_rms)                 ''' + t("# the same corrections for the RMS file", "# dieselben Korrekturen auch auf die RMS-Datei") + '''
-        for h in CORR.hints:                ''' + t("# hints on the RMS file (e.g. no sign there)", "# Hinweise zur RMS-Datei (z. B. kein Vorzeichen)") + '''
-            print("⚠", h)
-        display(Markdown("''' + t("**Own true RMS value ↔ RMS value of the recorder** – deviations come mainly from DC offsets of the clamps (the recorder includes the DC, the evaluation removes it).",
-                                  "**Eigener Echt-Effektivwert ↔ RMS des Messgeräts** – Abweichungen entstehen v. a. durch DC-Offsets der Zangen (das Gerät rechnet den DC mit, die Auswertung entfernt ihn).") + '''"))
-        show(rms.compare_with_instantaneous(rec, rec_rms, STEADY_STATE))
-    if V_CURVE and res.roles.has("i_res"):
-        FT = rms.fundamental_trend(rec, STEADY_STATE, res.roles)
-        VC = rms.v_curve(FT["t_s"], FT["IH1_A"])
-        print(i18n.format_text("''' + t("Resonance curve: smallest fundamental current {:.2f} A at {:.2f} s{} {}",
-                                         "V-Kurve: kleinster Grundschwingungsstrom {:.2f} A bei {:.2f} s{} {}") + '''",
-                               VC.I_min_measured, VC.t_min_s, "" if np.isnan(VC.I_min_fit) else i18n.format_text(
-                                   " (''' + t("fitted parabola", "Ausgleichsparabel") + ''': {:.2f} A)", VC.I_min_fit), VC.note))
-        show(FT)
-        report.v_curve(FT["t_s"], FT["IH1_A"], VC, quantity="I_G")'''),
+        code('''api.show(M.step("checks"))
+FT, VC = M.trend, M.vcurve             ''' + t("# fundamental trend and resonance curve (V_CURVE)", "# Grundschwingungsverlauf und V-Kurve (V_CURVE)")),
         md(t('''
 ## 7 · Export for the campaign evaluation and the report
 
@@ -854,55 +658,7 @@ if res is not None:
 * `3_Abbildungen/<Messung>/<Messung>_explorer.html` – Signal-Explorer zum Weitergeben (im Browser öffnen, ohne Python;
   bei Stationen mit den Abbildungen „frequenzselektiv“ und „Vergleich mit der Erdungsmessung“)
 ''')),
-        code('''if res is not None:
-    RESULTS = CAMPAIGN_FOLDER / LAYOUT.results / MEASUREMENT
-    FIGURES = CAMPAIGN_FOLDER / LAYOUT.figures / MEASUREMENT
-    p = res.save_json(LAYOUT.result_path(CAMPAIGN_FOLDER, MEASUREMENT))
-    has_comparison = COMPARISON is not None and COMPARISON["source"].isin(
-        [earthing.SOURCE_INJECTION, earthing.SOURCE_GROUNDMEAS_FAULT]).any()
-    TABLES = dict(res.tables)
-    if has_comparison:                 ''' + t("# comparison with groundmeas in the same workbook/Word file", "# Vergleich mit groundmeas in dieselbe Excel-/Word-Datei") + '''
-        TABLES.update(earthing_comparison=COMPARISON, earthing_ratio=RATIO)
-    TABLES.update({n: df for n, df in (("reduction_factor", RF), ("reduction_factor_eff", RF_EFF),
-                                       ("lv_network_check", LV_CHECK), ("lv_network_check_eff", LV_CHECK_EFF)) if len(df)})
-    tables = report.export_tables(TABLES, str(RESULTS / ("tables" if LAYOUT.language == "en" else "tabellen")),
-                                  prefix=MEASUREMENT + "_", formats=("csv", "md"))
-    figures = report.all_figures(res, str(FIGURES), rec=rec, prefix=MEASUREMENT + "_", formats=EXPORT_FORMATS)
-    if VC is not None:
-        figures += report.save(report.v_curve(FT["t_s"], FT["IH1_A"], VC, quantity="I_G"),
-                               str(FIGURES / (MEASUREMENT + "_v_curve")), EXPORT_FORMATS, close=True)
-    extra = {}
-    if not res.tables.get("station_frequency", pd.DataFrame()).empty:
-        extra["''' + t("Earth potential rise and touch voltage per frequency", "Erdungs- und Berührungsspannung frequenzselektiv") + '''"] = interactive.station_frequency(res)
-    if has_comparison:
-        figures += report.save(report.earthing_comparison(COMPARISON, RATIO),
-                               str(FIGURES / (MEASUREMENT + "_earthing_comparison")), EXPORT_FORMATS, close=True)
-        extra["''' + t("Earthing measurement (groundmeas) and fault test per frequency", "Erdungsmessung (groundmeas) und Erdschluss je Frequenz") + '''"] = interactive.earthing_comparison(COMPARISON, RATIO)
-    if len(RF_EFF):
-        figures += report.save(report.reduction_factor(RF, RF_EFF), str(FIGURES / (MEASUREMENT + "_reduction_factor")),
-                               EXPORT_FORMATS, close=True)
-        extra["''' + t("Reduction factor per harmonic", "Reduktionsfaktor je Harmonische") + '''"] = interactive.reduction_factor(RF, RF_EFF)
-    if not res.tables.get("station_lv_network", pd.DataFrame()).empty:
-        if len(LV_CHECK):              ''' + t("# with the earthing measurement (otherwise the standard figure station_lv_network)", "# mit Erdungsmessung (sonst ohne – Standardabbildung station_lv_network)") + '''
-            figures += report.save(report.lv_network(res.table("station_lv_network"), LV_CHECK),
-                                   str(FIGURES / (MEASUREMENT + "_lv_network_injection")), EXPORT_FORMATS, close=True)
-        extra["''' + t("LV network: current and earthing impedance", "Ortsnetz: Strom und Erdungsimpedanz") + '''"] = interactive.lv_network(
-            res.table("station_lv_network"), LV_CHECK if len(LV_CHECK) else None)
-    if EXPLORER_HTML:
-        h = explorer.explorer_html(rec, str(FIGURES / (MEASUREMENT + "_explorer.html")), res, figures=extra,
-                                   alignment=ALIGNMENT)
-        print("''' + t("Signal explorer (HTML):", "Signal-Explorer (HTML):") + '''", Path(h).relative_to(WORK_FOLDER))
-    if RECORD_INTERVALS and DEMO:      ''' + t("# the demo changes nothing outside its campaign folder", "# die Demo ändert nichts außerhalb ihres Kampagnenordners") + '''
-        print("''' + t("Register of the work folder left unchanged (demo)", "Messregister des Arbeitsordners unverändert (Demo)") + '''")
-    elif RECORD_INTERVALS:
-        args = (str(WORK_FOLDER), str(CFG.relative_to(WORK_FOLDER)), STEADY_STATE, PRE_FAULT, POST_FAULT, Z_FAULT)
-        ok = register.record_intervals(*args)
-        if not ok:                     ''' + t("# new file → read the register again (manual columns are kept)", "# neue Datei → Register neu einlesen (Handspalten bleiben erhalten)") + '''
-            register.write_register(str(WORK_FOLDER))
-            ok = register.record_intervals(*args)
-        print("''' + t("Register updated", "Messregister aktualisiert") + '''" if ok else "''' + t("File not in the register – check the path", "Datei nicht im Messregister – Pfad prüfen") + '''")
-    print("''' + t("Result:", "Ergebnis:") + '''", Path(p).relative_to(WORK_FOLDER))
-    print("''' + t("%d table files, %d figure files", "%d Tabellen-Dateien, %d Abbildungsdateien") + '''" % (len(tables), len(figures)))'''),
+        code('''api.show(M.step("export"))'''),
         md(t('''
 ### groundmeas – enter this measurement
 
@@ -928,35 +684,8 @@ vorbelegt angelegt – für einen **neuen Ort Koordinaten eintragen**). Zunächs
 Transaktion, ohne vorhandene Einträge zu verändern. Eine schon eingetragene Messung wird erkannt;
 `GROUNDMEAS_EXPORT = "replace"` erneuert den eigenen Eintrag.
 ''')),
-        code('''legacy.check_option("GROUNDMEAS_EXPORT", GROUNDMEAS_EXPORT, (False, True, "replace"))
-PLAN = None
-if res is not None:
-    try:
-        PLAN = earthing.export_to_groundmeas(
-            res, CAMPAIGN_FOLDER, GROUNDMEAS_DB, location=GROUNDMEAS_LOCATION, write=bool(GROUNDMEAS_EXPORT),
-            existing="replace" if GROUNDMEAS_EXPORT == "replace" else "skip", uncertain_mode=GROUNDMEAS_UNCERTAIN,
-            description=GROUNDMEAS_DESCRIPTION, timezone=GROUNDMEAS_TIMEZONE, timestamp=GROUNDMEAS_TIMESTAMP,
-            units=GROUNDMEAS_UNITS)
-    except (FileNotFoundError, ValueError) as ex:
-        print("ℹ ''' + t("groundmeas entry not possible:", "groundmeas-Eintrag nicht möglich:") + '''", ex)
-if PLAN is not None:
-    for h in PLAN["hints"]:
-        print("ℹ", h)
-    for w in PLAN["warnings"]:
-        print("⚠ ''' + t("check before entering:", "vor dem Eintragen prüfen:") + '''", w)
-    show(earthing.plan_overview({MEASUREMENT: PLAN}))
-    if PLAN["written"]:
-        print("''' + t("✓ %s in groundmeas: measurement %d at the location “%s” (location %d) – backup copy: %s – now set GROUNDMEAS_EXPORT back to False.",
-                       "✓ in groundmeas %s: Messung %d am Ort „%s“ (Ort %d) – Sicherungskopie: %s – jetzt GROUNDMEAS_EXPORT wieder auf False stellen.") + '''"
-              % ("''' + t("renewed", "erneuert") + '''" if PLAN.get("renewed") else "''' + t("entered", "eingetragen") + '''", PLAN["measurement_id"], PLAN["location"],
-                 PLAN["location_id"], PLAN["backup"]))
-    elif not PLAN["writable"]:
-        print("ℹ ''' + t("Not entered:", "Nicht eingetragen:") + ''' %s" % ("; ".join(PLAN["reasons"]) or PLAN.get("reason", "")))
-    else:
-        display(Markdown("''' + t("**Dry run** – the measurement would be entered like this (write with `GROUNDMEAS_EXPORT = True`):",
-                                  "**Trockenlauf** – so würde die Messung eingetragen (schreiben mit `GROUNDMEAS_EXPORT = True`):") + '''"))
-    print("''' + t("Description:", "Beschreibung:") + '''", PLAN["measurement"]["description"])
-    show(earthing.plan_items(PLAN))'''),
+        code('''api.show(M.step("groundmeas_export"))
+PLAN = M.plan                          ''' + t("# the planned (or written) entry", "# der geplante (bzw. geschriebene) Eintrag")),
         md(t('''
 ---
 **Conventions**
@@ -1006,8 +735,8 @@ MEASUREMENTS = [
     dict(name="Messung 3 (UW 0 Ω)",   measurement="UW_0_10_000kHz",   Z=0.0),
     dict(name="Messung 4 (Station)",  measurement="Station_Elm_Road_10_000kHz", Z=None),
 ]''')
-        db = 'str(WORK_FOLDER / "demo_groundmeas.db")   ' + t("# demo database (written with the demo campaign)",
-                                                              "# Demo-Datenbank (mit der Demo-Kampagne angelegt)")
+        db = '"demo_groundmeas.db"   ' + t("# demo database in the work folder (written with the demo campaign)",
+                                            "# Demo-Datenbank im Arbeitsordner (mit der Demo-Kampagne angelegt)")
         z_e = "2.5                " + t("# demo value: earthing impedance in Ω at which I_RES is computed",
                                         "# Demo-Wert: Erdungsimpedanz in Ω, an der I_RES berechnet wird")
         pq_files = t('''["raw/PQ/SUB_PQ_export.csv"]   # demo: PQ export of the demo busbar (written with the demo campaign)''',
@@ -1040,8 +769,8 @@ MEASUREMENTS = [
     dict(name="Messung 3 (UW 0 Ω)",   measurement="<Messung_0>",   Z=0.0),
     dict(name="Messung 4 (Station)",  measurement="<Station>",     Z=None),
 ]''')
-        db = "None   " + t("# None = as groundmeas (environment variable GROUNDMEAS_DB or ~/.config/groundmeas/config.json)",
-                           "# None = wie groundmeas (Umgebungsvariable GROUNDMEAS_DB bzw. ~/.config/groundmeas/config.json)")
+        db = "None   " + t("# None = the *.db in the work folder, else as groundmeas (GROUNDMEAS_DB or ~/.config/groundmeas/config.json)",
+                           "# None = die *.db im Arbeitsordner, sonst wie groundmeas (GROUNDMEAS_DB bzw. ~/.config/groundmeas/config.json)")
         z_e = "None               " + t("# earthing impedance in Ω at which I_RES is computed – a value of your network (None = not set)",
                                         "# Erdungsimpedanz in Ω, an der I_RES berechnet wird – Wert des eigenen Netzes (None = nicht gesetzt)")
         pq_files = t('''None               # export(s) of a PQ instrument at the busbar, e.g. ["…/Export.csv"] (relative to the campaign folder or absolute)''',
@@ -1248,54 +977,11 @@ RESISTIVE = dict(U_thd95_V=None,   # Oberschwingungsspannung 95 % in V (None = �
 
 EXPORT_FORMATS = ("pdf", "svg", "png")''' + report_conf_de)),
         md(t("## 2 · Load the results – overview and consistency", "## 2 · Ergebnisse laden – Übersicht und Konsistenz")),
-        code('''CAMPAIGN_FOLDER = WORK_FOLDER / LAYOUT.campaigns / CAMPAIGN
-for m in MEASUREMENTS:                 ''' + t("# known keys only (a misspelt or former key would be ignored)",
-                                         "# nur bekannte Schlüssel (ein vertippter oder früherer Schlüssel bliebe unbeachtet)") + '''
-    legacy.check_keys("MEASUREMENTS", m, ("name", "measurement", "Z", "location", "description", "timestamp"))
-
-
-def result_file(measurement):
-    """''' + t("Result file of a measurement (also with the suffix of the other layout).",
-               "Ergebnisdatei einer Messung (auch mit der Endung der anderen Ordnerstruktur).") + '''"""
-    p = Path(LAYOUT.result_path(CAMPAIGN_FOLDER, measurement))
-    other = [p.parent / (measurement + lay.result_suffix) for lay in layout.LAYOUTS.values()]
-    return next((x for x in [p, *other] if x.exists()), p)
-
-
-if DEMO:                               ''' + t("# demo: create the campaign and evaluate the recordings with their known intervals",
-                                                  "# Demo: Kampagne anlegen und die Aufzeichnungen mit ihren bekannten Bereichen auswerten") + '''
-    if not CAMPAIGN_FOLDER.exists():
-        demo.make_campaign(str(WORK_FOLDER), CAMPAIGN, layout=LAYOUT.language)
-    CORR = corrections.load(CAMPAIGN_FOLDER)      ''' + t("# corrections of the campaign, as in evaluate_measurement.ipynb",
-                                                     "# Korrekturen der Kampagne wie in Messung_auswerten.ipynb") + '''
-    for m in MEASUREMENTS:
-        if not result_file(m["measurement"]).exists():
-            cfg = next(CAMPAIGN_FOLDER.glob("%s/*/%s.cfg" % (LAYOUT.raw, m["measurement"])))
-            with open(str(cfg).replace(".cfg", "_truth.json"), encoding="utf-8") as f:
-                b = json.load(f)["intervals"]
-            rec_ = gf.open_recording(str(cfg))
-            CORR.apply(rec_)
-            roles_ = gf.detect_roles(rec_.channel_names, rec_.units, CORR.role_overrides(rec_), CORR.main_channel(rec_),
-                                     CORR.distances(rec_))
-            r_ = gf.evaluate(rec_, gf.Intervals(*(tuple(b[k]) for k in ("steady_state", "pre_fault", "post_fault"))),
-                             gf.Settings(uncertainty_I=UNCERTAINTY_I, uncertainty_U=UNCERTAINTY_U, ires_limits=LIMITS,
-                                         u_tp=U_TP, f_factor=F_FACTOR),
-                             roles=roles_, z_fault_ohm=m["Z"])
-            r_.save_json(LAYOUT.result_path(CAMPAIGN_FOLDER, m["measurement"]))
-RESULTS = {}
-for m in MEASUREMENTS:
-    p = result_file(m["measurement"])
-    if p.exists():
-        RESULTS[m["name"]] = gf.load_result(str(p), m["name"])
-    else:
-        print("''' + t("⚠ missing:", "⚠ fehlt:") + '''", p.relative_to(WORK_FOLDER), "''' + t("→ evaluate it with evaluate_measurement.ipynb first",
-                                                                                           "→ zuerst mit Messung_auswerten.ipynb auswerten") + '''")
-show(campaign.overview(RESULTS))
-display(Markdown("''' + t("**Consistency between the measurements**", "**Konsistenz zwischen den Messungen**") + '''"))
-show(campaign.consistency({m["name"]: RESULTS[m["name"]] for m in MEASUREMENTS if m["Z"] is not None and m["name"] in RESULTS}))
-for n, e in RESULTS.items():
-    for h in e.hints:
-        print("⚠ %s: %s" % (n, h))'''),
+        code(t("# the settings of section 1 – after a change, run the notebook again from here",
+  "# die Einstellungen aus Abschnitt 1 – nach einer Änderung das Notebook ab hier neu ausführen") + '''
+C = api.Campaign(WS, api.CampaignSettings.from_variables(globals()))
+api.show(C.step("load"))
+RESULTS, CAMPAIGN_FOLDER = C.results, C.campaign_folder   ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         md(t('''
 ## 3 · Equivalent-source method (active two-terminal equivalent per harmonic)
 
@@ -1353,98 +1039,13 @@ die Ordnungen.
 **Betragsform** (`SOURCE_FORM = "magnitude"`): R_q = 0 bei unverändertem |Z_q| – I = U_q/√(|Z_q|² + Z_E²) für ein
 ohmsches Z_E, bei R_q ≥ 0 mindestens der Strom der komplexen Form; mit einer Leitung in Reihe nicht unbedingt.
 ''')),
-        code('''SERIES = MEASURED = MAIN = OTHER = MC = None   ''' + t("# fitted source, measured source, result (SOURCE), comparison; MC: Monte Carlo (checks)",
-                                                         "# geschätzte Quelle, gemessene Quelle, Ergebnis (SOURCE), Vergleich; MC: Monte Carlo (Kontrollen)") + '''
-SOURCE_TEXT = {"measured": "''' + t("measured source", "gemessene Quelle") + '''", "fitted": "''' + t("fitted source", "geschätzte Quelle") + '''"}
-entries = [dict(file=str(result_file(m["measurement"])), Z=m["Z"], name=m["name"])
-           for m in MEASUREMENTS if m["Z"] is not None and m["name"] in RESULTS]
-if entries:
-    legacy.check_option("SOURCE", SOURCE, ("measured", "fitted"))
-    legacy.check_option("SOURCE_IMPEDANCE", SOURCE_IMPEDANCE, ("median", "smallest"))
-    TESTS = equivalent_source.load_series(entries)
-    if len({complex(e["Z"]) for e in entries}) >= 2:
-        SERIES = equivalent_source.fit_equivalent_source(TESTS, orders=ORDERS, normalization=NORMALIZATION,
-                                                         reference=LEVEL, method=METHOD, voltage=SOURCE_VOLTAGE)
-        MEASURED = equivalent_source.measured_source(SERIES, impedance=SOURCE_IMPEDANCE, form=SOURCE_FORM)
-    else:                              ''' + t("# one additional impedance: no fitted source, the measured source suffices",
-                                         "# eine Zusatzimpedanz: keine geschätzte Quelle, die gemessene genügt") + '''
-        MEASURED = equivalent_source.measured_source(TESTS, impedance=SOURCE_IMPEDANCE, orders=ORDERS, reference=LEVEL,
-                                                     voltage=SOURCE_VOLTAGE, form=SOURCE_FORM)
-        print("''' + t("ℹ One additional impedance only: the fitted source needs two – result with the measured source.",
-                       "ℹ Nur eine Zusatzimpedanz: die geschätzte Quelle braucht zwei – Ergebnis mit der gemessenen Quelle.") + '''")
-    MAIN, OTHER = (MEASURED, SERIES) if SOURCE == "measured" or SERIES is None else (SERIES, MEASURED)
-    show(MAIN.measurements_table())
-    display(Markdown("''' + t("**Source level before/after the fault** (drift within one measurement = quality of the normalization)",
-                              "**Quellenpegel vor/nach dem Fehler** (Drift innerhalb einer Messung = Güte der Normierung)") + '''"))
-    show(MAIN.level_table(LEVEL))
-    if SERIES is not None:
-        display(Markdown("''' + t("**Fitted source: two-terminal equivalents per order** (Thevenin check ≈ 1∠0°)",
-                                  "**Geschätzte Quelle: Zweipol-Parameter je Ordnung** (Thevenin-Kontrolle ≈ 1∠0°)") + '''"))
-        show(SERIES.source_table())
-        for h in SERIES.hints:
-            print("ℹ", h)
-        for m, F in SERIES.fits.items():
-            for h in F.hints:
-                print("ℹ ''' + t("harmonic %d:", "%d. Harmonische:") + ''' %s" % (m, h))
-    display(Markdown("''' + t("**Measured source** – U_q = pre-fault voltage of the faulted phase; Z_q of every single test (the spread is the change of the network between the tests) and of the series",
-                              "**Gemessene Quelle** – U_q = Vorfehlerspannung des Fehlerleiters; Z_q jedes einzelnen Versuchs (die Streuung ist die Änderung des Netzes zwischen den Versuchen) und der Reihe") + '''"))
-    show(MEASURED.single_test_table())
-    show(MEASURED.source_table()[["order", "f_Hz", "sequence", "method", "Uq_V", "Rq_Ohm", "Xq_Ohm", "Zq_Ohm",
-                                  "residual_pct", "Rq_fixed"]])
-    for h in (MEASURED.hints[-1:] if SERIES is not None else MEASURED.hints):    ''' + t("# with a fitted series: only the new hint",
-                                                                                       "# mit geschätzter Reihe: nur der neue Hinweis") + '''
-        print("ℹ", h)
-    for m, F in MEASURED.fits.items():
-        for h in (F.hints if F.method == "measured" else F.hints[-1:]):     ''' + t("# kept fitted orders: only the new hint",
-                                                                                    "# beibehaltene geschätzte Ordnungen: nur der neue Hinweis") + '''
-            print("ℹ ''' + t("harmonic %d:", "%d. Harmonische:") + ''' %s" % (m, h))
-    if SERIES is not None:
-        display(Markdown("''' + t("**Measured against fitted source** – current per order and I_RES within and beyond the tested range (`fitted_to_measured`; `interpolation` = within the tested additional impedances)",
-                                  "**Gemessene gegen geschätzte Quelle** – Strom je Ordnung und I_RES im Messbereich und darüber hinaus (`geschaetzt_zu_gemessen`; `Interpolation` = im Bereich der Zusatzimpedanzen der Versuche)") + '''"))
-        zmin, zmax = SERIES.Z_range
-        show(equivalent_source.compare_sources(MEASURED, SERIES, [0.0, zmax, 2 * zmax]
-                                               + ([Z_E] if Z_E is not None and Z_E not in (0.0, zmax, 2 * zmax) else []),
-                                               IG=IG_CHOICE))
-else:
-    print("''' + t("The equivalent-source method needs at least one substation measurement with its additional impedance Z (the fitted source two different ones).",
-                   "Für das Ersatzquellenverfahren ist mindestens eine UW-Messung mit ihrer Zusatzimpedanz Z nötig (für die geschätzte Quelle zwei verschiedene).") + '''")'''),
+        code('''api.show(C.step("equivalent_source"))
+SERIES, MEASURED, MAIN, OTHER = C.series, C.measured, C.main, C.other   ''' + t(
+  "# fitted and measured source, result (SOURCE), comparison", "# geschätzte und gemessene Quelle, Ergebnis (SOURCE), Vergleich")),
         md(t("### Checks: pairwise solution, forecast per measurement, jackknife, Monte Carlo",
              "### Kontrollen: paarweise Lösung, Prognose je Messung, Jackknife, Monte Carlo")),
-        code('''if MAIN is not None:
-    if SERIES is not None:
-        display(Markdown("''' + t("**Fitted source: solution of every pair of tests**", "**Geschätzte Quelle: Lösung aus je zwei Versuchen**") + '''"))
-        show(SERIES.pairwise_table())
-    display(Markdown(i18n.format_text("''' + t("**Result ({}): model against measurement per test, jackknife at Z_E**",
-                                               "**Ergebnis ({}): Modell gegen Messung je Versuch, Jackknife an Z_E**") + '''",
-                                      SOURCE_TEXT[MAIN.settings["source"]])))
-    show(MAIN.forecast_table())
-    display(Markdown("''' + t("**Leave-one-out: every test from the model of the other tests** (a large deviation: the network or the sources changed between the tests)",
-                              "**Leave-one-out: jeder Versuch aus dem Modell der übrigen** (große Abweichung: Netz oder Quellen haben sich zwischen den Versuchen geändert)") + '''"))
-    LOO = MAIN.loo_table(LOO_LIMIT_PCT, LOO_LIMIT_A)
-    show(LOO)
-    BAD = LOO["within_limit"].eq(False) if "within_limit" in LOO else LOO["order"].isna()   ''' + t("# None: not determinable", "# None: nicht bestimmbar") + '''
-    if BAD.any():
-        print(i18n.format_text("''' + t("⚠ Leave-one-out: {} of {} values outside the permissible deviation ({}) – a hint that the network or the sources changed between the tests",
-                                         "⚠ Leave-one-out: {} von {} Werten außerhalb der zulässigen Abweichung ({}) – ein Hinweis auf eine Änderung von Netz oder Quellen zwischen den Versuchen") + '''",
-                               int(BAD.sum()), int(LOO["within_limit"].notna().sum()),
-                               " / ".join(i18n.format_text(f, v) for f, v in (("±{:g} %", LOO_LIMIT_PCT), ("±{:g} A", LOO_LIMIT_A)) if v is not None)))
-    if Z_E is not None:
-        show(MAIN.jackknife_table(Z_E))
-    display(Markdown("''' + t("**Residual current at the measured impedances** – model (with the level and I_G of each measurement, rest = orders not fitted) against the measured true RMS value",
-                              "**Reststrom an den Messimpedanzen** – Modell (mit Pegel und I_G der jeweiligen Messung, Rest = nicht gefittete Ordnungen) gegen den gemessenen Echt-Effektivwert") + '''"))
-    show(MAIN.check_table())
-    if Z_E is None:
-        print("''' + t("ℹ Jackknife and Monte Carlo at Z_E skipped – Z_E is not set (section 1).",
-                       "ℹ Jackknife und Monte Carlo an Z_E übersprungen – Z_E ist nicht gesetzt (Abschnitt 1).") + '''")
-    else:
-        MC = equivalent_source.monte_carlo(MAIN, Z_E, n=2000, IG=IG_CHOICE)
-        print(i18n.format_text("''' + t("Monte Carlo (1 %/0.5° current, 2 % Z, model residual): I_RES(Z_E = {:g} Ω) P5 … P95 = {:.1f} … {:.1f} A (median {:.1f} A)",
-                                         "Monte Carlo (1 %/0,5° Strom, 2 % Z, Modellresiduum): I_RES(Z_E = {:g} Ω) P5 … P95 = {:.1f} … {:.1f} A (Median {:.1f} A)") + '''",
-                               Z_E, MC["IRES"][5], MC["IRES"][95], MC["IRES"][50]))
-        zmin, zmax = MAIN.Z_range
-        print(i18n.format_text("''' + t("Z_E lies {} the measured range {:.1f} … {:.1f} Ω", "Z_E liegt {} des Messbereichs {:.1f} … {:.1f} Ω") + '''",
-            "''' + t("within", "innerhalb") + '''" if zmin <= abs(Z_E) <= zmax else "''' + t("OUTSIDE (extrapolation)", "AUSSERHALB (Extrapolation)") + '''", zmin, zmax))
-    interactive.source_fit(MAIN, Z_E, comparison=OTHER).show()'''),
+        code('''api.show(C.step("checks"))
+LOO, MC = C.loo, C.mc                  ''' + t("# leave-one-out table, Monte Carlo of I_RES at Z_E", "# Leave-one-out-Tabelle, Monte Carlo von I_RES bei Z_E")),
         md(t("## 4 · Residual current at the earthing impedance and resistive approach",
              "## 4 · Erdschlussreststrom an der Erdungsimpedanz und resistiver Ansatz")),
         keyed("pq-text", md(t('''
@@ -1478,107 +1079,11 @@ Oberschwingungsspannung (Nacht, Wochenende) – dazu das Zeitfenster desselben W
 dem größten Wert der PQ-Messung deutet auf einen anderen Netzzustand (Schaltzustand, Kapazitäten, Trafo). Abbildungen:
 10-min-Werte über den Zeitraum, Dauerlinie mit den Pegeln der Versuche und Wochengang.
 '''))),
-        keyed("pq", code('''PQ = PQ_COMPARISON = PQ_LEVELS = None
-if PQ_FILES:
-    files = [CAMPAIGN_FOLDER / p for p in ([PQ_FILES] if isinstance(PQ_FILES, (str, Path)) else PQ_FILES)]
-    PQ = pq.assess(pq.read(files, timezone=PQ_TIMEZONE), quantile=PQ_QUANTILE,
-                   **(dict(factors=PQ_FACTORS) if PQ_FACTORS else dict(factor=PQ_SAFETY_FACTOR)))
-    print(PQ.summary())
-    for h in PQ.hints:
-        print("ℹ", h)
-    show(PQ.table().query("order >= 2"))
-    show(PQ.summary_table())
-    if PQ.valid:                       ''' + t("# the values of the measurement replace those of section 1",
-                                         "# die Werte der Messung ersetzen die aus Abschnitt 1") + '''
-        U95, U95_REFERENCE = PQ.u95(), ("seq" if PQ.reference == "LE" else "LL")
-        THD95_PERCENT, PQ_SAFETY_FACTOR = (PQ.thd95() if np.isfinite(PQ.thd95()) else None), PQ.factor
-        if RESISTIVE.get("U_thd95_V") is None and np.isfinite(PQ.uh95_ll):
-            RESISTIVE = dict(RESISTIVE, U_thd95_V=PQ.uh95_ll * PQ.factor, from_ll=True)
-            print(i18n.format_text("''' + t("Resistive approach: U_thd95_V = {:.1f} V (quantile of the harmonic voltage line-to-line × {:g})",
-                                             "Resistiver Ansatz: U_thd95_V = {:.1f} V (Quantil der Oberschwingungsspannung Leiter-Leiter × {:g})") + '''",
-                                   RESISTIVE["U_thd95_V"], PQ.factor))
-    else:
-        print("''' + t("⚠ The PQ measurement is not valid for the assessment (gapless values shorter than every duration of PQ_FACTORS) – nothing is scaled with it; U95/THD95_PERCENT of section 1 stay.",
-                       "⚠ Die PQ-Messung ist für die Bewertung nicht gültig (lückenlose Werte kürzer als jede Dauer von PQ_FACTORS) – mit ihr wird nichts skaliert; U95/THD95_PERCENT aus Abschnitt 1 bleiben.") + '''")
-    PQ_LEVELS, times = {}, {}
-    for m in MEASUREMENTS:
-        if m["Z"] is not None and m["name"] in RESULTS:
-            PQ_LEVELS[m["name"]], times[m["name"]] = pq.pre_fault_levels(RESULTS[m["name"]], kind=PQ.reference)
-    orders = sorted(o for o in (MAIN.fits if MAIN is not None else PQ.u95()) if gf.formulas.harmonic_category(o) == "pos_neg"
-                    and o in PQ.data.orders)
-    PQ_COMPARISON = PQ.comparability(PQ_LEVELS, times, orders=orders or None)
-    for h in PQ_COMPARISON.attrs.get("hints", []):
-        print("ℹ", h)
-    display(Markdown("''' + t("**Fault tests in the distribution of the PQ measurement** – share of the 10-min values below the pre-fault voltage of the test (largest loop or phase) over the whole measurement and in its time window (only right with synchronised clocks of the recorder and the PQ instrument); `factor_to_test` = quantile/level of the test",
-                              "**Erdschlussversuche in der Verteilung der PQ-Messung** – Anteil der 10-min-Werte unter der Vorfehlerspannung des Versuchs (größte Schleife bzw. größter Leiter) über die ganze Messung und im Zeitfenster des Versuchs (nur bei synchronisierten Uhren von Rekorder und PQ-Gerät aussagekräftig); `Faktor_zu_Versuch` = Quantil/Pegel des Versuchs") + '''"))
-    show(PQ_COMPARISON)
-    report.pq_series(PQ)
-    report.pq_duration(PQ, levels={n: lv[PQ.dominant_order] for n, lv in PQ_LEVELS.items() if PQ.dominant_order in lv})
-    report.pq_profile(PQ)
-else:
-    print("''' + t("ℹ No PQ measurement (PQ_FILES) – U95/THD95_PERCENT of section 1 are used if set.",
-                   "ℹ Keine PQ-Messung (PQ_FILES) – U95/THD95_PERCENT aus Abschnitt 1, falls gesetzt.") + '''")''')),
-        code('''SCALING = None
-if MAIN is not None:
-    if U95 or THD95_PERCENT:           ''' + t("# U95 per order; THD95_PERCENT for the orders without their own value (alone: all of them)",
-                                         "# U95 je Ordnung; THD95_PERCENT für die Ordnungen ohne eigenen Wert (allein: alle)") + '''
-        SCALING = dict(safety_factor=PQ_SAFETY_FACTOR)
-    if U95:
-        SCALING.update(u95=U95, u95_reference=U95_REFERENCE)
-    if THD95_PERCENT:
-        thd_measured = float(pd.concat([e.tables["voltage_metrics"] for n, e in RESULTS.items()
-                                        if n in [x["name"] for x in entries]])
-                             .query("interval != 'fault'")[["UTHD12_pct", "UTHD23_pct", "UTHD31_pct"]].max(axis=1).mean())
-        SCALING.update(thd95_percent=THD95_PERCENT, thd_measured_percent=thd_measured)
-        print(i18n.format_text("''' + t("THD of the series (mean before/after, largest loop): {:.2f} %", "THD der Messreihe (Mittel vor/nach, max. Schleife): {:.2f} %") + '''", thd_measured))
-    if Z_E is None:
-        print("''' + t("ℹ Residual current at Z_E skipped – Z_E is not set (section 1); the figure shows I_RES over Z_E.",
-                       "ℹ Reststrom an Z_E übersprungen – Z_E ist nicht gesetzt (Abschnitt 1); das Diagramm zeigt I_RES über Z_E.") + '''")
-    else:
-        r = equivalent_source.ires_at_impedance(MAIN, Z_E, IG=IG_CHOICE, uncertainty_I=UNCERTAINTY_I,
-                                                uncertainty_U=UNCERTAINTY_U, **(SCALING or {}))
-        margin = UNCERTAINTY_I > 0 or UNCERTAINTY_U > 0   ''' + t("# the value with the margin only if you set one", "# den Wert mit Zuschlag nur, wenn einer gesetzt ist") + '''
-        print(i18n.format_text("{}: I_G = {:.2f} A | I_H(Z_E) = {:.2f} A (''' + t("rest", "davon Rest") + ''' {:.2f} A) | I_RES(Z_E = {:g} Ω) = {:.2f} A",
-                               SOURCE_TEXT[MAIN.settings["source"]], r["IG"], r["IH"], r["IH_rest"], Z_E, r["IRES"])
-              + (i18n.format_text(" | ''' + t("with the measurement-uncertainty margin", "mit Messunsicherheitszuschlag") + ''': {:.2f} A", r["IRES_assessed"]) if margin else ""))
-        if SCALING:
-            print(i18n.format_text("''' + t("scaled", "skaliert") + ''': I_H = {:.2f} A → I_RES = {:.2f} A", r["IH_scaled"], r["IRES_scaled"])
-                  + (i18n.format_text(" (''' + t("with the margin", "mit Zuschlag") + ''': {:.2f} A)", r["IRES_scaled_assessed"]) if margin else "")
-                  + i18n.format_text(" | ''' + t("not scaled: zero sequence {:.2f} A, even orders {:.2f} A, without an order {:.2f} A",
-                                                  "nicht skaliert: Nullsystem {:.2f} A, gerade Ordnungen {:.2f} A, ohne Ordnung {:.2f} A") + '''",
-                                     r["IH_zero"], r["IH_even"], r["IH_other"]))
-        display(Markdown(i18n.format_text("''' + t("**Result per order at Z_E = {:g} Ω** – the orders of the model at Z_E, the remainder of the test {} (the largest one); rule: `own voltage` (positive/negative sequence, quantile/level of the tests × factor), `THD` (without their own value), `as measured` (zero sequence, even orders)",
-                                                   "**Ergebnis je Ordnung an Z_E = {:g} Ω** – die Ordnungen des Modells an Z_E, der Rest des Versuchs {} (der größte); Regel: `eigene Spannung` (Mit-/Gegensystem, Quantil/Pegel der Versuche × Faktor), `THD` (ohne eigenen Wert), `wie gemessen` (Nullsystem, gerade Ordnungen)") + '''",
-                                          Z_E, r["rest_test"] or "–")))
-        show(r["table"])
-        for h in r["hints"]:
-            print("ℹ", h)
-        if OTHER is not None:
-            o = equivalent_source.ires_at_impedance(OTHER, Z_E, IG=IG_CHOICE, **(SCALING or {}))
-            print(i18n.format_text("''' + t("comparison", "Vergleich") + ''' {}: I_H(Z_E) = {:.2f} A | I_RES(Z_E) = {:.2f} A",
-                                   SOURCE_TEXT[OTHER.settings["source"]], o["IH"], o["IRES"])
-                  + (i18n.format_text(" | ''' + t("scaled", "skaliert") + ''': I_RES = {:.2f} A", o["IRES_scaled"]) if SCALING else ""))
-    if not LIMITS:
-        print("''' + t("ℹ No limit lines in the figures I_RES(Z_E) – LIMITS is not set (section 1).",
-                       "ℹ Keine Grenzwertlinien in den Diagrammen I_RES(Z_E) – LIMITS ist nicht gesetzt (Abschnitt 1).") + '''")
-    interactive.ires_ze(MAIN, Z_E_MAX, LIMITS, SCALING, comparison=OTHER).show()
-legacy.check_keys("RESISTIVE", RESISTIVE, ("U_thd95_V", "from_ll", "R_E_max", "R1_km", "R0_km", "r", "I_res_max"))
-NOT_SET = [k for k in ("U_thd95_V", "R_E_max", "R1_km", "R0_km") if RESISTIVE.get(k) is None]
-if RESISTIVE.get("I_res_max") is None:                ''' + t("# otherwise I_RES,max = F·U_Tp/(r·R_E,max)", "# sonst I_RES,max = F·U_Tp/(r·R_E,max)") + '''
-    NOT_SET += [n for n, v in (("U_TP", U_TP), ("F_FACTOR", F_FACTOR)) if v is None]
-if NOT_SET:
-    print("''' + t("ℹ Resistive approach skipped – not set (section 1): %s", "ℹ Resistiver Ansatz übersprungen – nicht gesetzt (Abschnitt 1): %s") + '''"
-          % ", ".join(n if n in ("U_TP", "F_FACTOR") else "RESISTIVE[%r]" % n for n in NOT_SET))
-else:
-    IG_ALL = [e.values["IG"] for e in RESULTS.values() if np.isfinite(e.values.get("IG", np.nan))] or [0.0]
-    if isinstance(IG_CHOICE, str):
-        legacy.check_option("IG_CHOICE", IG_CHOICE, ("max", "median"))
-    IG = (max(IG_ALL) if IG_CHOICE == "max" else float(np.median(IG_ALL)) if IG_CHOICE == "median" else float(IG_CHOICE))
-    display(pd.Series(campaign.resistive_approach(RESISTIVE["U_thd95_V"], IG, RESISTIVE["R_E_max"], RESISTIVE["R1_km"],
-                                                  RESISTIVE["R0_km"], I_res_max=RESISTIVE.get("I_res_max"),
-                                                  U_Tp=U_TP, F=F_FACTOR, from_ll=RESISTIVE.get("from_ll", False),
-                                                  r=RESISTIVE.get("r", 1.0)),
-                      name="''' + t("resistive approach", "resistiver Ansatz") + '''"))'''),
+        keyed("pq", code('''api.show(C.step("pq"))
+PQ, PQ_LEVELS, PQ_COMPARISON = C.pq, C.pq_levels, C.pq_comparison   ''' + t(
+  "# the 95 % values it gives: C.u95, C.thd95_percent", "# die 95-%-Werte daraus: C.u95, C.thd95_percent"))),
+        code('''api.show(C.step("residual_current"))
+SCALING = C.scaling                    ''' + t("# how the orders were scaled", "# wie die Ordnungen skaliert wurden")),
         keyed("pq-comparison-text", md(t('''
 ### PQ scaling at Z_E: per order, as a time series and with the THD
 
@@ -1602,25 +1107,8 @@ sie ab 5 % des Oberschwingungsanteils). **Zeitreihe**: dasselbe für jeden 10-mi
 pauschaler Faktor THD-Quantil/THD der Versuche für jede Ordnung des Mit- oder Gegensystems – die Regel ohne Werte je
 Ordnung.
 '''))),
-        keyed("pq-comparison", code('''PQ_SCALING = None
-if PQ is not None and PQ.valid and MAIN is not None and Z_E is not None and SCALING:
-    PQ_SCALING = PQ.scaling_methods(MAIN, Z_E, IG=IG_CHOICE, uncertainty_I=UNCERTAINTY_I, uncertainty_U=UNCERTAINTY_U,
-                                    scaling=SCALING)
-    display(Markdown(i18n.format_text("''' + t("**Residual current at Z_E = {:g} Ω with the PQ measurement** (quantile {:g}, factor {:g}; assessed = with UNCERTAINTY_I and UNCERTAINTY_U)",
-                                               "**Erdschlussreststrom an Z_E = {:g} Ω mit der PQ-Messung** (Quantil {:g}, Faktor {:g}; Bewertung = mit UNCERTAINTY_I und UNCERTAINTY_U)") + '''",
-                                      Z_E, PQ_QUANTILE, PQ.factor)))
-    show(PQ_SCALING)
-    for h in PQ_SCALING.attrs.get("hints", []):
-        print("ℹ", h)
-    for limit in LIMITS:
-        over = PQ_SCALING.loc[PQ_SCALING["IRES_assessed_A"] > limit, "method"]
-        print(i18n.format_text("I_RES ''' + t("above", "über") + ''' {:g} A: ", limit) + (", ".join(over) or "–"))
-elif PQ is not None and not PQ.valid:
-    print("''' + t("ℹ No PQ scaling at Z_E – the PQ measurement is not valid for the assessment (section 4, PQ).",
-                   "ℹ Keine PQ-Skalierung an Z_E – die PQ-Messung ist für die Bewertung nicht gültig (Abschnitt 4, PQ).") + '''")
-elif PQ is not None:
-    print("''' + t("ℹ No comparison at Z_E – Z_E or the equivalent sources are missing (sections 1 and 3).",
-                   "ℹ Kein Vergleich an Z_E – Z_E oder die Ersatzquellen fehlen (Abschnitte 1 und 3).") + '''")''')),
+        keyed("pq-comparison", code('''api.show(C.step("pq_scaling"))
+PQ_SCALING = C.pq_scaling_table        ''' + t("# for your own analyses", "# für eigene Auswertungen"))),
         md(t('''
 ## 5 · Stations: earth potential rise and touch voltage per frequency, earthing measurement (groundmeas)
 
@@ -1649,74 +1137,8 @@ gegen F·U_Tp – `REFERENCE_CURRENT`, `U_TP` und `F_FACTOR` aus Abschnitt 1, so
 PEN-Strömen außerdem der Strom ins **Ortsnetz** und Z_E,Ortsnetz = ΔU_E/I_ON samt Parallelschaltungsprüfung (gegen
 den Erdschluss max(U_E)/I_F und den Erdungsstrom) und dem Vergleich mit der Erdungsmessung.
 ''')),
-        code('''STATIONS = {n: e for n, e in RESULTS.items() if not e.tables.get("station_frequency", pd.DataFrame()).empty}
-if STATIONS and R_TYPICAL is None:
-    print("''' + t("ℹ No classification of r at 50 Hz – R_TYPICAL is not set (section 1).",
-                   "ℹ Keine Einordnung von r bei 50 Hz – R_TYPICAL ist nicht gesetzt (Abschnitt 1).") + '''")
-COMPARISONS = {}
-REDUCTION = {}                                                    ''' + t("# reduction factor and parallel check per station", "# Reduktionsfaktor und Parallelschaltung je Station") + '''
-DB = None
-try:
-    SITES = sites.load(CAMPAIGN_FOLDER)                            ''' + t("# sites file (location in groundmeas)", "# Messorte-Datei (Ort in groundmeas)") + '''
-except ValueError as ex:
-    SITES = sites.Sites()
-    print("⚠", ex)
-if STATIONS:
-    try:
-        DB = earthing.Database(GROUNDMEAS_DB)
-    except (FileNotFoundError, ValueError) as ex:
-        print("ℹ ''' + t("groundmeas database not available:", "groundmeas-Datenbank nicht verfügbar:") + '''", ex)
-else:
-    print("''' + t("No station measurement with an evaluation per frequency.", "Keine Stationsmessung mit frequenzselektiver Auswertung.") + '''")
-for n, e in STATIONS.items():
-    display(Markdown("### %s" % n))
-    show(e.table("station_frequency"))
-    interactive.station_frequency(e).show()
-    if not e.tables.get("station_lv_network", pd.DataFrame()).empty:
-        display(Markdown("''' + t("**LV network** – current I_LV and Z_E,LV = ΔU_E/I_LV (per frequency and RMS value)",
-                                  "**Ortsnetz** – Strom I_ON und Z_E,Ortsnetz = ΔU_E/I_ON (je Frequenz und effektiv)") + '''"))
-        show(e.table("station_lv_network_eff")); show(e.table("station_lv_network"))
-    if DB is None:
-        continue
-    m = next(x for x in MEASUREMENTS if x["name"] == n)
-    site = e.data.get("meta", {}).get("site") or ""
-    entry = SITES.for_site(site)
-    location = m.get("location") or (entry.location if entry is not None and entry.location else None) or \\
-        earthing.location_from_site(site or m["measurement"])
-    choice = DB.choose_location(location, exact_only=bool(m.get("location") or (entry is not None and entry.location)),
-                                preset='location="{}" in MEASUREMENTS')
-    if choice["note"]:
-        print("ℹ", choice["note"])
-    if choice["location"] is None:
-        continue
-    meas = earthing.exclude_own(DB.measurements(location=choice["location"]), CAMPAIGN, m["measurement"])
-    response = earthing.frequency_response(DB, meas["measurement_id"])
-    long_df, ratio = earthing.compare(e.table("station_frequency"), response, measurement=n)
-    COMPARISONS[n] = (long_df, ratio)
-    print("''' + t("groundmeas: location “%s”, measurements %s", "groundmeas: Ort „%s“, Messungen %s") + '''" % (choice["location"], ", ".join(map(str, meas["measurement_id"]))))
-    if len(ratio):
-        show(ratio)
-    if long_df["source"].isin([earthing.SOURCE_INJECTION, earthing.SOURCE_GROUNDMEAS_FAULT]).any():
-        interactive.earthing_comparison(long_df, ratio).show()
-    rf, rf_eff = earthing.reduction_factor(e, response, reference_current_A=REFERENCE_CURRENT, U_Tp=U_TP, F=F_FACTOR,
-                                           r_typical=R_TYPICAL)  ''' + t("# None: from the result file", "# None: aus der Ergebnisdatei") + '''
-    not_set = [v for v, c in (("REFERENCE_CURRENT", "reference_current_A"), ("U_TP", "U_Tp_V"), ("F_FACTOR", "F_factor"))
-               if len(rf_eff) and rf_eff[c].isna().all()]
-    if not_set:
-        print("''' + t("ℹ %s: relevance of the deviation for the assessment not determined – neither set in section 1 nor stored in the result file: %s",
-                       "ℹ %s: Bedeutung der Abweichung für die Bewertung nicht bestimmt – weder in Abschnitt 1 gesetzt noch in der Ergebnisdatei gespeichert: %s") + '''"
-              % (n, ", ".join(not_set)))
-    lvc, lvc_eff = earthing.check_lv_network(e, response)
-    REDUCTION[n] = dict(reduction_factor=rf, reduction_factor_eff=rf_eff, lv_network_check=lvc,
-                        lv_network_check_eff=lvc_eff)
-    if len(rf_eff):
-        display(Markdown("''' + t("**Reduction factor** (RMS value and per harmonic)", "**Reduktionsfaktor** (effektiv und je Harmonische)") + '''")); show(rf_eff); show(rf)
-        interactive.reduction_factor(rf, rf_eff).show()
-    if len(lvc):
-        display(Markdown("''' + t("**LV network ↔ earthing measurement**", "**Ortsnetz ↔ Erdungsmessung**") + '''")); show(lvc_eff); show(lvc)
-        interactive.lv_network(e.table("station_lv_network"), lvc).show()
-    for h in earthing.reduction_hints(rf_eff, lvc):
-        print("⚠ %s: %s" % (n, h))'''),
+        code('''api.show(C.step("stations"))
+STATIONS, COMPARISONS, REDUCTION = C.stations, C.comparisons, C.reduction   ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         md(t('''
 ## 6 · Export the report tables and figures
 
@@ -1730,68 +1152,7 @@ Berichtstabellen (Spannungen vor/nach, Erdschlussreststrom, Aufteilung 50 Hz, Er
 Bewertungsgrößen, Ersatzquellen) als Excel-Mappe, Word-Datei, CSV und Markdown; Abbildungen in Endgröße ohne Titel als
 PDF/SVG/PNG.
 ''')),
-        code('''slug = report.slug                  ''' + t("# names in file and table names: lower case, letters/digits/_ (as in the report tables)",
-                                                   "# Namen in Datei- und Tabellennamen: Kleinbuchstaben, Buchstaben/Ziffern/_ (wie in den Berichtstabellen)") + '''
-OUT = CAMPAIGN_FOLDER / LAYOUT.results / ("campaign" if LAYOUT.language == "en" else "Kampagne")
-FIG = CAMPAIGN_FOLDER / LAYOUT.figures / ("campaign" if LAYOUT.language == "en" else "Kampagne")
-TABLES = report.report_tables(RESULTS, series=MAIN, Z_E=Z_E, comparison=OTHER)
-TABLES["overview"] = campaign.overview(RESULTS)
-for n, e in STATIONS.items():                     ''' + t("# station: per frequency and ratio to the earthing measurement", "# Station: frequenzselektiv und Verhältnis zur Erdungsmessung") + '''
-    TABLES["station_frequency_" + slug(n)] = e.table("station_frequency")
-    if n in COMPARISONS and len(COMPARISONS[n][1]):
-        TABLES["earthing_ratio_" + slug(n)] = COMPARISONS[n][1]
-    if not e.tables.get("station_lv_network_eff", pd.DataFrame()).empty:
-        TABLES["station_lv_network_eff_" + slug(n)] = e.table("station_lv_network_eff")
-        TABLES["station_lv_network_" + slug(n)] = e.table("station_lv_network")
-    for t_, df in REDUCTION.get(n, {}).items():
-        if len(df):
-            TABLES[t_ + "_" + slug(n)] = df
-if PQ is not None:                                 ''' + t("# PQ measurement: quantiles, characteristic values, tests, residual current at Z_E",
-                                                   "# PQ-Messung: Quantile, Kennwerte, Versuche, Reststrom an Z_E") + '''
-    TABLES["pq_quantiles"] = PQ.table().query("order >= 2")
-    TABLES["pq_summary"] = PQ.summary_table()
-    for name_, df_ in (("pq_tests", PQ_COMPARISON), ("pq_scaling", PQ_SCALING)):
-        if df_ is not None and len(df_):
-            TABLES[name_] = df_
-for name, df in TABLES.items():                    ''' + t("# title with the name of the measurement as given", "# Titel mit dem Namen der Messung wie angegeben") + '''
-    display(Markdown("**%s**" % report.table_title(name, RESULTS))); display(report.format_table(df))
-paths = report.export_tables(TABLES, str(OUT), prefix="campaign_", formats=("csv", "md"), names=RESULTS)
-figures = []
-for n, e in STATIONS.items():
-    figures += report.save(report.station_frequency(e), str(FIG / ("station_frequency_" + slug(n))), EXPORT_FORMATS, close=True)
-    figures += report.save(report.station_background(e), str(FIG / ("station_background_" + slug(n))), EXPORT_FORMATS, close=True)
-    if n in COMPARISONS:
-        try:
-            figures += report.save(report.earthing_comparison(*COMPARISONS[n]),
-                                   str(FIG / ("earthing_comparison_" + slug(n))), EXPORT_FORMATS, close=True)
-        except ValueError as ex:
-            print("ℹ %s: %s" % (n, ex))
-    rd = REDUCTION.get(n, {})
-    if len(rd.get("reduction_factor_eff", [])):
-        figures += report.save(report.reduction_factor(rd["reduction_factor"], rd["reduction_factor_eff"]),
-                               str(FIG / ("reduction_factor_" + slug(n))), EXPORT_FORMATS, close=True)
-    if not e.tables.get("station_lv_network", pd.DataFrame()).empty:
-        lvc = rd.get("lv_network_check")
-        figures += report.save(report.lv_network(e.table("station_lv_network"), lvc if lvc is not None and len(lvc) else None),
-                               str(FIG / ("lv_network_" + slug(n))), EXPORT_FORMATS, close=True)
-sub_results = [RESULTS[m["name"]] for m in MEASUREMENTS if m["Z"] is not None and m["name"] in RESULTS]
-if sub_results:
-    f = report.spectrum_comparison(sub_results, [m["name"] for m in MEASUREMENTS if m["Z"] is not None and m["name"] in RESULTS])
-    figures += report.save(f, str(FIG / "fault_current_spectrum_comparison"), EXPORT_FORMATS, close=True)
-if MAIN is not None:                    ''' + t("# result (SOURCE), the other source dashed", "# Ergebnis (SOURCE), die andere Quelle gestrichelt") + '''
-    figures += report.save(report.source_fit(MAIN, Z_E=Z_E, comparison=OTHER), str(FIG / "source_fit"), EXPORT_FORMATS,
-                           close=True)
-    figures += report.save(report.source_plane(MAIN, MC), str(FIG / "source_impedance"), EXPORT_FORMATS, close=True)
-    figures += report.save(report.ires_over_ze(MAIN, Z_E_MAX, LIMITS, IG_CHOICE, SCALING, comparison=OTHER),
-                           str(FIG / "ires_over_ZE"), EXPORT_FORMATS, close=True)
-if PQ is not None:
-    figures += report.save(report.pq_series(PQ), str(FIG / "pq_series"), EXPORT_FORMATS, close=True)
-    figures += report.save(report.pq_duration(PQ, levels={n: lv[PQ.dominant_order] for n, lv in (PQ_LEVELS or {}).items()
-                                                          if PQ.dominant_order in lv}),
-                           str(FIG / "pq_duration"), EXPORT_FORMATS, close=True)
-    figures += report.save(report.pq_profile(PQ), str(FIG / "pq_profile"), EXPORT_FORMATS, close=True)
-print("''' + t("%d table files in %s", "%d Tabellen-Dateien in %s") + '''" % (len(paths), OUT.relative_to(WORK_FOLDER)))
-print("''' + t("%d figure files in %s", "%d Abbildungsdateien in %s") + '''" % (len(figures), FIG.relative_to(WORK_FOLDER)))'''),
+        code('''api.show(C.step("export"))'''),
         md(t('''
 ## 7 · groundmeas: enter the measurements of the campaign
 
@@ -1813,38 +1174,8 @@ eintragen**). Zuerst nur Übersicht (Trockenlauf); geschrieben wird mit `GROUNDM
 Sicherungskopie der Datenbank; schon eingetragene Messungen werden erkannt und übersprungen (`"replace"` erneuert die
 eigenen Einträge), andere Einträge werden nie verändert.
 ''')),
-        code('''legacy.check_option("GROUNDMEAS_EXPORT", GROUNDMEAS_EXPORT, (False, True, "replace"))
-PLANS, BACKUP = {}, True
-for m in MEASUREMENTS:
-    if m["name"] not in RESULTS:
-        continue
-    try:
-        PLANS[m["name"]] = p = earthing.export_to_groundmeas(
-            RESULTS[m["name"]], CAMPAIGN_FOLDER, GROUNDMEAS_DB, location=m.get("location"), write=bool(GROUNDMEAS_EXPORT),
-            existing="replace" if GROUNDMEAS_EXPORT == "replace" else "skip", uncertain_mode=GROUNDMEAS_UNCERTAIN,
-            description=m.get("description", ""), timestamp=m.get("timestamp"), units=GROUNDMEAS_UNITS, backup=BACKUP)
-        if p.get("written"):
-            BACKUP = p["backup"]           ''' + t("# one backup copy for all entries of this run", "# eine Sicherungskopie für alle Einträge dieses Laufs") + '''
-    except FileNotFoundError as ex:
-        print("ℹ ''' + t("groundmeas database not available:", "groundmeas-Datenbank nicht verfügbar:") + '''", ex)
-        break
-    except ValueError as ex:
-        print("ℹ %s: %s" % (m["name"], ex))
-if PLANS:
-    show(earthing.plan_overview(PLANS))
-    for n, p in PLANS.items():
-        for h in p["hints"]:
-            print("ℹ %s: %s" % (n, h))
-        for w in p["warnings"]:
-            print("⚠ %s: %s" % (n, w))
-    display(Markdown("**%s**" % Path(sites.path_for(CAMPAIGN_FOLDER)).relative_to(CAMPAIGN_FOLDER)))
-    show(sites.load(CAMPAIGN_FOLDER).table())
-    if isinstance(BACKUP, str):
-        print("''' + t("✓ entered – backup copy: %s – now set GROUNDMEAS_EXPORT back to False.",
-                       "✓ eingetragen – Sicherungskopie: %s – jetzt GROUNDMEAS_EXPORT wieder auf False stellen.") + '''" % BACKUP)
-    elif any(p["writable"] for p in PLANS.values()):
-        print("''' + t("Dry run – enter with GROUNDMEAS_EXPORT = True (values per measurement: earthing.plan_items(PLANS[name])).",
-                       "Trockenlauf – eintragen mit GROUNDMEAS_EXPORT = True (Werte je Messung: earthing.plan_items(PLANS[name])).") + '''")'''),
+        code('''api.show(C.step("groundmeas_export"))
+PLANS = C.plans                        ''' + t("# the planned (or written) entries", "# die geplanten (bzw. geschriebenen) Einträge")),
         keyed("report-text", md(t('''
 ## 8 · Report (Word)
 
@@ -1870,32 +1201,8 @@ Formatvorlagen, Kopf- und Fußzeile und Logo der eigenen Organisation. Die Datei
 aktualisieren (Inhaltsverzeichnis, Nummern der Abbildungen und Tabellen). Erneutes Ausführen ersetzt einen unveränderten
 Bericht; ein seitdem in Word gespeicherter bleibt als `<Name>_<Datum>_<Uhrzeit>.docx` erhalten.
 '''))),
-        keyed("report", code('''REPORT_FILE = None
-if REPORT is None:
-    print("''' + t("ℹ No report – REPORT is None (section 1).", "ℹ Kein Bericht – REPORT ist None (Abschnitt 1).") + '''")
-elif not document.docx_available():
-    print("''' + t("ℹ No report – python-docx is missing: pip install 'groundfault[export]'",
-                   "ℹ Kein Bericht – python-docx fehlt: pip install 'groundfault[export]'") + '''")
-elif not RESULTS:
-    print("''' + t("ℹ No report – no results (section 2).", "ℹ Kein Bericht – keine Ergebnisse (Abschnitt 2).") + '''")
-else:
-    REPORT_OUT = document.campaign_report(
-        RESULTS, info=REPORT, measurements=MEASUREMENTS, campaign_folder=str(CAMPAIGN_FOLDER), series=MAIN,
-        comparison=OTHER, monte_carlo=MC, loo=LOO if MAIN is not None else None, Z_E=Z_E, IG=IG_CHOICE, limits=LIMITS,
-        u_tp=U_TP, f_factor=F_FACTOR, uncertainty_I=UNCERTAINTY_I, uncertainty_U=UNCERTAINTY_U, scaling=SCALING, pq=PQ,
-        pq_levels=PQ_LEVELS, pq_comparison=PQ_COMPARISON, earthing=COMPARISONS, reduction=REDUCTION, photos=PHOTOS,
-        template=REPORT_TEMPLATE, styles=REPORT_STYLES, language=LANGUAGE, pdf=REPORT_PDF)
-    REPORT_FILE = Path(REPORT_OUT["path"])
-    print("''' + t("✓ report", "✓ Bericht") + ''': %s%s" % (REPORT_FILE.relative_to(WORK_FOLDER), " + PDF" if REPORT_OUT["pdf"] else ""))
-    print(i18n.format_text("''' + t("  assessment with {} · {} figures", "  Bewertung mit {} · {} Abbildungen") + '''", REPORT_OUT["basis"],
-                           len(REPORT_OUT["figures"])))
-    for p_ in REPORT_OUT["placeholders"]:     ''' + t("# still to fill in Word", "# noch in Word zu füllen") + '''
-        print("  [ ]", p_)
-    for h in REPORT_OUT["hints"]:
-        print("ℹ", h)''')),
+        keyed("report", code('''api.show(C.step("report"))''')),
     ]
-    # the campaign notebook needs json for the demo cell
-    cells[1] = code(setup(lang).replace("import sys\n", "import json\nimport sys\n", 1))
     return _notebook(cells, lang, NAMES[lang][1])
 
 
@@ -1982,6 +1289,9 @@ PQ_FILES          = None          # export(s) of a PQ instrument at the busbar �
 PQ_TIMEZONE       = None          # time zone of the instrument clock, e.g. "Europe/Berlin" (None = time stamps as exported)
 PQ_SERIES         = False         # True: every 10-min value of PQ_FILES (time series) → quantile QUANTILE of I_H and I_RES
 Z_F               = 0.0           # fault impedance in Ω (0 = fault without resistance)
+VOLTAGE_AT        = "busbar"      # where VOLTAGES were measured before the fault: "busbar" | "fault" (the fault location behind LINE)
+FORM              = "complex"     # Z_q of the model: "complex" | "magnitude" (R_q = 0 with |Z_q| kept)
+TRANSFER_IMPEDANCE = None         # {order: T_n} in Ω of a station (measured or calculated): its earth potential rise per order
 LINE              = ''' + line + '''
 # per-length values at 50 Hz (Ω/km, µF/km) give R constant, X ∝ m – not on the safe side; at the orders of interest give
 # values of their own: per segment orders={5: dict(R1=…, X1=…, R0=…, X0=…)} (Ω/km at 250 Hz, X not divided by 5) or for
@@ -1990,6 +1300,9 @@ LINE              = ''' + line + '''
 # ---------------------------------------------------------------- margins and limits – defined by you
 # groundfault contains no margins or limits. Not set (the values below), the forecast is shown without them.
 MARGIN_A      = 0.0     # margin per order in A: a number or {order: A} (0.0 = none), e.g. from the checks of section 3
+FACTOR        = 1.0     # factor s_Z on the current of the model (before MARGIN_A): a number or "tolerance" = s_Z of section 5 (1.0 = none)
+TOLERANCE_COVERAGE   = None   # tolerance limit (section 5): share of the earth faults s_Z is to cover (0 … 1, None = no tolerance limit)
+TOLERANCE_CONFIDENCE = None   # … and the confidence with which it covers them (0 … 1)
 FUNDAMENTAL_A = None    # fundamental residual current in A (None = median of √(I_w² + I_v²) of the tests)
 LIMITS        = ()      # limits of the residual current in A, e.g. (I_1, I_2)
 PQ_SAFETY_FACTOR = 1.0  # factor on the quantile of the PQ measurement (1.0 = none)
@@ -2013,6 +1326,9 @@ PQ_FILES          = None          # Export(e) eines PQ-Messgeräts an der Sammel
 PQ_TIMEZONE       = None          # Zeitzone der Geräteuhr, z. B. "Europe/Berlin" (None = Zeitstempel wie exportiert)
 PQ_SERIES         = False         # True: jeder 10-min-Wert von PQ_FILES (Zeitreihe) → Quantil QUANTILE von I_H und I_RES
 Z_F               = 0.0           # Fehlerimpedanz in Ω (0 = Fehler ohne Widerstand)
+VOLTAGE_AT        = "busbar"      # wo VOLTAGES vor dem Fehler gemessen wurden: "busbar" (Sammelschiene) | "fault" (Fehlerort hinter LINE)
+FORM              = "complex"     # Z_q des Modells: "complex" | "magnitude" (R_q = 0 bei unverändertem |Z_q|)
+TRANSFER_IMPEDANCE = None         # {Ordnung: T_n} in Ω einer Station (gemessen oder berechnet): ihre Erdungsspannung je Ordnung
 LINE              = ''' + line + '''
 # Beläge bei 50 Hz (Ω/km, µF/km) heißen R konstant, X ∝ m – nicht auf der sicheren Seite; für die wichtigen Ordnungen
 # eigene Werte angeben: je Abschnitt orders={5: dict(R1=…, X1=…, R0=…, X0=…)} (Ω/km bei 250 Hz, X nicht durch 5 geteilt)
@@ -2021,6 +1337,9 @@ LINE              = ''' + line + '''
 # ---------------------------------------------------------------- Zuschläge und Grenzwerte – selbst festlegen
 # groundfault enthält keine Zuschläge oder Grenzwerte. Nicht gesetzt (die Werte unten), zeigt die Prognose sie nicht.
 MARGIN_A      = 0.0     # Zuschlag je Ordnung in A: eine Zahl oder {Ordnung: A} (0.0 = keiner), z. B. aus der Prüfung in Abschnitt 3
+FACTOR        = 1.0     # Faktor s_Z auf den Strom des Modells (vor MARGIN_A): eine Zahl oder "tolerance" = s_Z aus Abschnitt 5 (1.0 = keiner)
+TOLERANCE_COVERAGE   = None   # Toleranzgrenze (Abschnitt 5): Anteil der Erdschlüsse, den s_Z abdecken soll (0 … 1, None = keine Toleranzgrenze)
+TOLERANCE_CONFIDENCE = None   # … und das Vertrauen, mit dem er sie abdeckt (0 … 1)
 FUNDAMENTAL_A = None    # Grundschwingungsreststrom in A (None = Median von √(I_w² + I_v²) der Versuche)
 LIMITS        = ()      # Grenzwerte des Reststroms in A, z. B. (I_1, I_2)
 PQ_SAFETY_FACTOR = 1.0  # Faktor auf das Quantil der PQ-Messung (1.0 = keiner)
@@ -2068,9 +1387,7 @@ Reststrom I_RES eines Erdschlusses an der Sammelschiene oder hinter einer Leitun
 5. **Prognose** von I_H und I_RES (ein Wert je Ordnung oder eine Zeitreihe; an der Sammelschiene oder hinter `LINE`).
 6. Modelldatei und Tabellen im Prognoseordner des Arbeitsordners **speichern**.
 ''')),
-        code(setup(lang).replace("import sys\n", "import datetime\nimport json\nimport sys\nimport warnings\n", 1)
-             .replace("from IPython.display import Markdown, display\n",
-                      "from IPython.display import Markdown, display\nfrom groundfault import forecast as fc\n", 1)),
+        code(setup(lang, forecast=True)),
         md(t("## 1 · Configuration", "## 1 · Konfiguration")),
         code(conf),
         md(t('''
@@ -2093,47 +1410,12 @@ Zusatzimpedanz gilt der gemessene Strom für jede Fehlerimpedanz (`konstant`). M
 die Admittanz des Netzes ohne die Spulen, Y_0,Netz = (I − I_Spule)/(3·ΔU_0), für die Knotenregel (Abschnitt 4)
 behalten.
 ''')),
-        code('''for i, e in enumerate(FAULTS + CHECKS):     ''' + t("# known keys only (a misspelt key would be ignored)",
-                                                    "# nur bekannte Schlüssel (ein vertippter Schlüssel bliebe unbeachtet)") + '''
-    legacy.check_keys("FAULTS" if i < len(FAULTS) else "CHECKS", e, fc.ENTRY_KEYS + ("current",))
-
-if DEMO:                         ''' + t("# demo: campaign, a recording of the busbar voltages and coil currents, result files",
-                                        "# Demo: Kampagne, eine Aufzeichnung der Sammelschienenspannungen und Spulenströme, Ergebnisdateien") + '''
-    for c in CAMPAIGNS:
-        if not (WORK_FOLDER / LAYOUT.campaigns / c).exists():
-            demo.make_campaign(str(WORK_FOLDER), c, layout=LAYOUT.language)
-    for e in [*FAULTS, *[dict(campaign=c, measurement=t["measurement"], Z=t["Z"]) for c in CAMPAIGNS
-                         for t in fc.campaign_tests(WORK_FOLDER, c)]]:
-        folder = WORK_FOLDER / LAYOUT.campaigns / e["campaign"]
-        cfg = folder / LAYOUT.raw / ("SUB" if LAYOUT.language == "en" else "UW") / (e["measurement"] + ".cfg")
-        if e in FAULTS and not cfg.exists():            ''' + t("# recorded earth fault: busbar voltages and coil currents",
-                                                              "# aufgezeichneter Erdschluss: Sammelschienenspannungen und Spulenströme") + '''
-            demo.make_substation_recording(str(cfg), 0.0, drift=demo.polar(1.15, 20), fault_current=False, seed=7,
-                                           start=datetime.datetime(2026, 3, 2, 14, 7))
-        if not Path(fc.result_path(WORK_FOLDER, e["campaign"], e["measurement"])).exists():
-            with open(str(cfg).replace(".cfg", "_truth.json"), encoding="utf-8") as f:
-                b = json.load(f)["intervals"]
-            r_ = gf.evaluate(gf.open_recording(str(cfg)),
-                             gf.Intervals(*(tuple(b[k]) for k in ("steady_state", "pre_fault", "post_fault"))),
-                             z_fault_ohm=e.get("Z"))
-            r_.save_json(LAYOUT.result_path(folder, e["measurement"]))
-if TESTS is None:
-    TESTS = [t for c in CAMPAIGNS for t in fc.campaign_tests(WORK_FOLDER, c)]
-display(Markdown("''' + t("**Staged fault tests** (`TESTS`)", "**Erdschlussversuche** (`TESTS`)") + '''"))
-show(pd.DataFrame(TESTS))
-MODEL = fc.NetworkModel(NETWORK)
-for msg in fc.add_entries(MODEL, WORK_FOLDER, TESTS, "test", orders=ORDERS, min_current_A=MIN_CURRENT_A):
-    print("ℹ", msg)
-if MODEL.tests:
-    show(MODEL.table())
-    display(Markdown("''' + t("**Model per order**", "**Modell je Ordnung**") + '''"))
-    show(MODEL.source_table(how=HOW, two_source=TWO_SOURCE))
-    for T in MODEL.source_terms(how=HOW, two_source=TWO_SOURCE).values():
-        for h in T.hints:
-            print("ℹ", h)
-else:
-    print("''' + t("No calibration – the model needs at least one staged fault test with the fault current (TESTS).",
-                   "Keine Kalibrierung – das Modell braucht mindestens einen Erdschlussversuch mit Fehlerstrom (TESTS).") + '''")'''),
+        code(t("# the settings of section 1 – after a change, run the notebook again from here",
+               "# die Einstellungen aus Abschnitt 1 – nach einer Änderung das Notebook ab hier neu ausführen") + '''
+N = api.NetworkModelWorkflow(WS, api.NetworkModelSettings.from_variables(globals()))
+api.show(N.step("calibration"))
+MODEL = N.model                        ''' + t("# the network model (forecast, add_fault, line_from_fault, save)",
+                                           "# das Netzmodell (forecast, add_fault, line_from_fault, save)")),
         md(t('''
 ## 3 · Checks between the tests
 
@@ -2157,28 +1439,8 @@ wie weit ein einzelner Versuch oder eine Nachführung mit einem aufgezeichneten 
 behalten die Ordnungen des Nullsystems den Strom dieses Versuchs). Die Zeile `I_H` ist der gesamte
 Oberschwingungsanteil (nicht modellierte Ordnungen eingeschlossen).
 ''')),
-        code('''CROSS_CHECKS = pd.DataFrame()
-if len(MODEL.tests) >= 2:
-    modes = ["loo", "pairwise"] + (["chain"] if len(MODEL.tests) >= 3 else [])
-    CROSS_CHECKS = pd.concat([MODEL.cross_check(0.0, mode, how=HOW, two_source=TWO_SOURCE) for mode in modes],
-                             ignore_index=True)
-    summary = (CROSS_CHECKS.assign(order=CROSS_CHECKS["order"].astype(str))
-               .groupby(["order", "mode"], sort=False)
-               .agg(n=("deviation_A", "size"), deviation_min_A=("deviation_A", "min"),
-                    deviation_max_A=("deviation_A", "max"), ratio_min=("ratio", "min"), ratio_max=("ratio", "max"))
-               .reset_index())
-    show(summary)
-    under = CROSS_CHECKS[CROSS_CHECKS["order"] != "I_H"].groupby(["mode", "order"])["deviation_A"].min()
-    for mode in [m for m in modes if m in under.index.get_level_values(0)]:   ''' + t("# per check, without margin",
-                                                                                       "# je Prüfung, ohne Zuschlag") + '''
-        print(i18n.format_text("''' + t("Largest underestimate per order without margin ({}):",
-                                         "Größte Unterschätzung je Ordnung ohne Zuschlag ({}):") + '''",
-                               i18n.value_label("mode", mode)),
-              ", ".join(i18n.format_text("{}: {:.2f} A", m, min(v, 0.0)) for m, v in under[mode].items()))
-    display(Markdown("''' + t("**All other tests (loo)**", "**Alle anderen Versuche (loo)**") + '''"))
-    show(CROSS_CHECKS[CROSS_CHECKS["mode"] == "loo"])
-else:
-    print("''' + t("The checks need at least two staged fault tests.", "Die Prüfung braucht mindestens zwei Erdschlussversuche.") + '''")'''),
+        code('''api.show(N.step("cross_checks"))
+CROSS_CHECKS = N.cross_checks          ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         md(t('''
 ## 4 · Recorded earth faults
 
@@ -2204,26 +1466,8 @@ zusätzlich die Vorimpedanz Z_vor und damit das MS-Netz Z_MS. Jeder Erdschluss *
 aller anderen Erdschlüsse prognostiziert ihn aus seiner eigenen Vorfehlerspannung mit der Fehlerimpedanz 0 (die
 Fehlerimpedanz eines natürlichen Erdschlusses ist unbekannt – sein Strom kann nur kleiner sein).
 ''')),
-        code('''FAULT_CHECKS = pd.DataFrame()
-if FAULTS and not MODEL.tests:
-    print("''' + t("⚠ a recorded earth fault needs Z_0 of a calibration (section 2)",
-                   "⚠ ein aufgezeichneter Erdschluss braucht Z_0 einer Kalibrierung (Abschnitt 2)") + '''")
-elif FAULTS:
-    for msg in fc.add_entries(MODEL, WORK_FOLDER, FAULTS, "fault", two_source=TWO_SOURCE):
-        print("ℹ", msg)
-if MODEL.faults:
-    tab = MODEL.table()
-    show(tab[tab["kind"] == "fault"])
-    display(Markdown("''' + t("**|Z_q| of the earth faults ÷ median of the tests**", "**|Z_q| der Erdschlüsse ÷ Median der Versuche**") + '''"))
-    ref = tab[tab["kind"] == "test"].groupby("order")["Zq_Ohm"].median()
-    show(tab[tab["kind"] == "fault"].pivot(index="order", columns="name", values="Zq_Ohm").div(ref, axis=0))
-    if any(c.currents for c in MODEL.faults):
-        FAULT_CHECKS = MODEL.fault_check(0.0, how=HOW, two_source=TWO_SOURCE)
-        display(Markdown("''' + t("**Forecast (fault impedance 0, without margin) ÷ estimated fault current**",
-                                  "**Prognose (Fehlerimpedanz 0, ohne Zuschlag) ÷ geschätzter Fehlerstrom**") + '''"))
-        show(FAULT_CHECKS)
-else:
-    print("''' + t("No recorded earth fault in the model (FAULTS).", "Kein aufgezeichneter Erdschluss im Modell (FAULTS).") + '''")'''),
+        code('''api.show(N.step("faults"))
+FAULT_CHECKS = N.fault_checks          ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         md(t('''
 ## 5 · Checks with other measurements
 
@@ -2247,49 +1491,46 @@ einen Eintrag mit Leitung messen die Sammelschienenspannungen desselben Fehlers 
 3·ΔU_0/Z_0 bei den Ordnungen ohne Quelle im Fehler). `LINE_MEASURED` enthält die Werte – als `loop=` einer Leitung geben
 sie der Prognose eigene Werte je Ordnung.
 ''')),
-        code('''VERIFY = pd.DataFrame()
-LINE_MEASURED, LINE_TABLE = {}, pd.DataFrame()
-if CHECKS and MODEL.tests:
-    parts, rows = [], []
-    for e in CHECKS:
-        try:
-            fd = fc.check_data(WORK_FOLDER, e)
-            parts.append(MODEL.verify(fd, 0.0, how=HOW, two_source=TWO_SOURCE))
-            if fd.line is not None:          ''' + t("# the line per order from the busbar voltages of the same fault",
-                                                     "# die Leitung je Ordnung aus den Sammelschienenspannungen desselben Fehlers") + '''
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter("always")
-                    z = LINE_MEASURED[fd.name] = MODEL.line_from_fault(fd, fd.Z_F or 0.0, two_source=TWO_SOURCE)
-                for w in caught:
-                    print("ℹ", w.message)
-                for m, v in sorted(z.items()):
-                    g = fd.line.Zq(m)
-                    rows.append(dict(target=fd.name, order=m, line_values=fd.line.source(m), Z_line_Ohm=abs(g),
-                                     R_measured_Ohm=v.real, X_measured_Ohm=v.imag, Z_measured_Ohm=abs(v),
-                                     ratio=abs(v) / abs(g) if abs(g) else float("nan")))
-        except (OSError, ValueError) as ex:
-            print("⚠", ex)
-    if parts:
-        VERIFY = pd.concat(parts, ignore_index=True)
-        show(VERIFY)
-    if rows:
-        LINE_TABLE = pd.DataFrame(rows)
-        display(Markdown("''' + t("**Line per order: given (`line`) and measured from the busbar voltages of the fault "
-                                    "(`LINE_MEASURED`)**",
-                                    "**Leitung je Ordnung: angegeben (`line`) und aus den Sammelschienenspannungen des "
-                                    "Fehlers gemessen (`LINE_MEASURED`)**") + '''"))
-        show(LINE_TABLE)
-else:
-    print("''' + t("ℹ No further measurements (CHECKS).", "ℹ Keine weiteren Messungen (CHECKS).") + '''")'''),
+        code('''api.show(N.step("checks"))
+VERIFY, LINE_TABLE, LINE_MEASURED = N.verify_table, N.line_table, N.line_measured   ''' + t("# for your own analyses", "# für eigene Auswertungen")),
+        keyed("tolerance-text", md(t('''
+### Factor s_Z from the comparisons (one-sided tolerance limit)
+
+Every comparison of sections 3 to 5 gives a ratio q = I_forecast/I_measured of I_H, with forecasts without margin and
+factor: the tests left out one at a time, the recorded earth faults and the further measurements. Taking ln q as
+normally distributed, the one-sided tolerance limit gives the factor s_Z = exp(k_N·s − m) (m and s: mean and standard
+deviation of ln q, k_N: tolerance factor for N ratios) with which the forecast covers the share `TOLERANCE_COVERAGE` of
+the earth faults with the confidence `TOLERANCE_CONFIDENCE` – both your choice; without them there is no factor.
+`FACTOR = "tolerance"` applies it in section 6. The table of the ratios names no measurement, only the network
+(`NETWORK` – choose a label for it before the table leaves your company), and can be pooled with those of other
+networks.
+''', '''
+### Faktor s_Z aus den Vergleichen (einseitige Toleranzgrenze)
+
+Jeder Vergleich der Abschnitte 3 bis 5 gibt ein Verhältnis q = I_Prognose/I_gemessen von I_H, mit Prognosen ohne
+Zuschlag und Faktor: die einzeln ausgelassenen Versuche, die aufgezeichneten Erdschlüsse und die weiteren Messungen. Mit
+ln q als normalverteilt ergibt die einseitige Toleranzgrenze den Faktor s_Z = exp(k_N·s − m) (m und s: Mittel und
+Standardabweichung von ln q, k_N: Toleranzfaktor für N Verhältnisse), mit dem die Prognose den Anteil
+`TOLERANCE_COVERAGE` der Erdschlüsse mit dem Vertrauen `TOLERANCE_CONFIDENCE` abdeckt – beides selbst festlegen; ohne sie
+gibt es keinen Faktor. `FACTOR = "tolerance"` wendet ihn in Abschnitt 6 an. Die Tabelle der Verhältnisse nennt keine
+Messung, nur das Netz (`NETWORK` – vor der Weitergabe eine Kennung dafür wählen), und lässt sich mit denen anderer Netze
+zusammenfassen.
+'''))),
+        keyed("tolerance", code('''api.show(N.step("tolerance"))
+TOLERANCE = N.tolerance                ''' + t("# s_Z: TOLERANCE.factor (None without coverage and confidence)",
+                                           "# s_Z: TOLERANCE.factor (None ohne Anteil und Vertrauen)"))),
         md(t('''
 ## 6 · Forecast of the harmonic residual current
 
 Harmonic voltages of the busbar per order (line-to-earth, the largest of the three phases): one value per order –
 e.g. the 95 % quantile of a power-quality measurement – or a time series (CSV file, one column per order such as
-`U_H5`; the last number of a column name is the order). Per order |I_F,m| = (|U_m| + |U_s,m|)/|Z_q,m + Z_qL,m + Z_F|
-+ margin (Z_qL = 0 at the busbar, (2·Z_1L + Z_0L)/3 behind `LINE`), then I_H = √(Σ I_F,m² + I_rest²) with I_rest =
-harmonic content of the tests outside the forecast orders and I_RES = √(I_1² + I_H²). A time series gives the
-quantile `QUANTILE` of the time series of I_H and I_RES. With `PQ_FILES` the orders of the positive or negative sequence
+`U_H5`; the last number of a column name is the order). Per order |I_F,m| = s_Z·(|U_m| + |U_s,m|)/|Z_q,m + Z_qL,m +
+Z_F| + margin (Z_qL = 0 at the busbar, (2·Z_1L + Z_0L)/3 behind `LINE`; s_Z = `FACTOR`), then I_H = √(Σ I_F,m² +
+I_rest²) with I_rest = harmonic content of the tests outside the forecast orders and I_RES = √(I_1² + I_H²). A time
+series gives the quantile `QUANTILE` of the time series of I_H and I_RES. `VOLTAGE_AT` says where the voltages were
+measured: the source of the loop is the voltage at the fault location – behind a line the busbar voltage stands in for
+it, and a hint says so. `FORM = "magnitude"` takes R_q = 0 with |Z_q| kept, and `TRANSFER_IMPEDANCE` {order: T_n}
+gives the earth potential rise U_E,n = T_n·I_F,n of a station in the table. With `PQ_FILES` the orders of the positive or negative sequence
 get the quantile of the PQ measurement (times the factor of `PQ_FACTORS`); the zero sequence (3, 9, 15 …) – it arises
 in the earth fault – and the even orders keep the pre-fault voltage of the tests (not scaled). A PQ measurement shorter
 than every duration of `PQ_FACTORS` (gapless values) is not valid and gives no voltages.
@@ -2298,453 +1539,275 @@ than every duration of `PQ_FACTORS` (gapless values) is not valid and gives no v
 
 Oberschwingungsspannungen der Sammelschiene je Ordnung (Leiter-Erde, die größte der drei Phasen): ein Wert je Ordnung
 – z. B. das 95-%-Quantil einer Netzqualitätsmessung – oder eine Zeitreihe (CSV-Datei, eine Spalte je Ordnung wie
-`U_H5`; die letzte Zahl eines Spaltennamens ist die Ordnung). Je Ordnung |I_F,m| = (|U_m| + |U_s,m|)/|Z_q,m + Z_qL,m +
-Z_F| + Zuschlag (Z_qL = 0 an der Sammelschiene, (2·Z_1L + Z_0L)/3 hinter `LINE`), dann I_H = √(Σ I_F,m² + I_Rest²)
-mit I_Rest = Oberschwingungsanteil der Versuche außerhalb der Prognoseordnungen und I_RES = √(I_1² + I_H²). Eine
-Zeitreihe ergibt das Quantil `QUANTILE` der Zeitreihe von I_H und I_RES. Mit `PQ_FILES` erhalten die Ordnungen des Mit-
+`U_H5`; die letzte Zahl eines Spaltennamens ist die Ordnung). Je Ordnung |I_F,m| = s_Z·(|U_m| + |U_s,m|)/|Z_q,m +
+Z_qL,m + Z_F| + Zuschlag (Z_qL = 0 an der Sammelschiene, (2·Z_1L + Z_0L)/3 hinter `LINE`; s_Z = `FACTOR`), dann
+I_H = √(Σ I_F,m² + I_Rest²) mit I_Rest = Oberschwingungsanteil der Versuche außerhalb der Prognoseordnungen und
+I_RES = √(I_1² + I_H²). Eine Zeitreihe ergibt das Quantil `QUANTILE` der Zeitreihe von I_H und I_RES. `VOLTAGE_AT` sagt,
+wo die Spannungen gemessen wurden: Quelle der Schleife ist die Spannung am Fehlerort – hinter einer Leitung steht die
+Sammelschienenspannung für sie, und ein Hinweis sagt es. `FORM = "magnitude"` nimmt R_q = 0 bei unverändertem |Z_q|,
+und `TRANSFER_IMPEDANCE` {Ordnung: T_n} gibt in der Tabelle die Erdungsspannung U_E,n = T_n·I_F,n einer Station. Mit `PQ_FILES` erhalten die Ordnungen des Mit-
 oder Gegensystems das Quantil der PQ-Messung (mal Faktor aus `PQ_FACTORS`); das Nullsystem (3, 9, 15 …) – es entsteht
 im Erdschluss – und die geraden Ordnungen behalten die Vorfehlerspannung der Versuche (nicht skaliert). Eine PQ-Messung
 kürzer als jede Dauer von `PQ_FACTORS` (lückenlose Werte) ist nicht gültig und liefert keine Spannungen.
 ''')),
-        code('''FORECAST = FORECAST_TABLE = None
-PQ = None
-if PQ_FILES:                           ''' + t("# PQ measurement of the busbar: quantile per order × factor, or the 10-min values",
-                                           "# PQ-Messung der Sammelschiene: Quantil je Ordnung × Faktor oder die 10-min-Werte") + '''
-    files = [WORK_FOLDER / p for p in ([PQ_FILES] if isinstance(PQ_FILES, (str, Path)) else PQ_FILES)]
-    PQ = pq.assess(pq.read(files, timezone=PQ_TIMEZONE), quantile=QUANTILE,
-                   **(dict(factors=PQ_FACTORS) if PQ_FACTORS else dict(factor=PQ_SAFETY_FACTOR)))
-    print(PQ.summary())
-    for h in PQ.hints:
-        print("ℹ", h)
-    if not PQ.valid:
-        print("''' + t("⚠ The PQ measurement is not valid for the assessment (gapless values shorter than every duration of PQ_FACTORS) – no voltages from it; VOLTAGES of section 1 stays.",
-                       "⚠ Die PQ-Messung ist für die Bewertung nicht gültig (lückenlose Werte kürzer als jede Dauer von PQ_FACTORS) – keine Spannungen daraus; VOLTAGES aus Abschnitt 1 bleibt.") + '''")
-    else:
-        VOLTAGES, VOLTAGE_REFERENCE = (PQ.series() if PQ_SERIES else PQ.voltages()), PQ.reference
-        ''' + t("# zero sequence (arises in the earth fault) and even orders: not scaled – the pre-fault voltage of the tests",
-                "# Nullsystem (entsteht im Erdschluss) und gerade Ordnungen: nicht skaliert – die Vorfehlerspannung der Versuche") + '''
-        KEPT = ({m: u for m, u in MODEL.test_voltages().items() if gf.formulas.harmonic_category(m) in ("zero", "even")}
-                if VOLTAGE_REFERENCE == "LE" else {})
-        for m, u in KEPT.items():
-            if PQ_SERIES:
-                for df in VOLTAGES.values():
-                    df[m] = u
-            else:
-                VOLTAGES[m] = u
-        if KEPT:
-            print(i18n.format_text("''' + t("Zero sequence and even orders – pre-fault voltage of the tests (median, not scaled): {}",
-                                             "Nullsystem und gerade Ordnungen – Vorfehlerspannung der Versuche (Median, nicht skaliert): {}") + '''",
-                                   ", ".join(i18n.format_text("{}: {:.1f} V", m, u) for m, u in KEPT.items())))
-        if not PQ_SERIES:
-            print(i18n.format_text("''' + t("VOLTAGES from the PQ measurement (quantile × {:g}, reference {}): {}",
-                                             "VOLTAGES aus der PQ-Messung (Quantil × {:g}, Bezug {}): {}") + '''", PQ.factor,
-                                   PQ.reference, ", ".join(i18n.format_text("{}: {:.1f} V", m, u) for m, u in VOLTAGES.items()
-                                                           if m not in KEPT)))
-if VOLTAGES is None:
-    print("''' + t("ℹ Forecast skipped – VOLTAGES is not set (section 1).",
-                   "ℹ Prognose übersprungen – VOLTAGES ist nicht gesetzt (Abschnitt 1).") + '''")
-elif not MODEL.calibrations:
-    print("''' + t("ℹ Forecast skipped – the model contains no calibration (section 2).",
-                   "ℹ Prognose übersprungen – das Modell enthält keine Kalibrierung (Abschnitt 2).") + '''")
-else:
-    U = pd.read_csv(VOLTAGES, **CSV_OPTIONS) if isinstance(VOLTAGES, (str, Path)) else VOLTAGES
-    places = [(None, "''' + t("busbar", "Sammelschiene") + '''")] + ([(LINE, LINE.get("name") or "LINE")] if LINE else [])
-    FORECASTS, tables = {}, []
-    for line, place in places:
-        f = FORECASTS[place] = MODEL.forecast(U, Z_F=Z_F, margin_A=MARGIN_A, how=HOW, two_source=TWO_SOURCE,
-                                              reference=VOLTAGE_REFERENCE, fundamental_A=FUNDAMENTAL_A, line=line)
-        series = len(f.currents) > 1
-        tab = f.table(QUANTILE if series else None)
-        tab.insert(0, "location", place)
-        tables.append(tab)
-        display(Markdown("**%s**" % place))
-        show(tab)
-        for h in f.hints:
-            print("ℹ", h)
-        value = tab.set_index("order")["I_forecast_A"]
-        print(i18n.format_text("''' + t("Forecast{}: I_H = {:.2f} A, I_RES = {:.2f} A (fault impedance {:g} Ω)",
-                                         "Prognose{}: I_H = {:.2f} A, I_RES = {:.2f} A (Fehlerimpedanz {:g} Ω)") + '''",
-                               i18n.format_text(" (''' + t("quantile", "Quantil") + ''' {:g} ''' + t("of", "von") + ''' {} ''' + t("time steps", "Zeitschritten") + ''')",
-                                                QUANTILE, len(f.currents)) if series else "",
-                               value["I_H"], value["I_RES"], abs(complex(Z_F))))
-        if LIMITS:
-            for limit in LIMITS:
-                print(i18n.format_text("I_RES = {:.2f} A {} {:g} A", value["I_RES"],
-                                       "≤" if value["I_RES"] <= limit else ">", limit))
-    FORECAST = FORECASTS[places[0][1]]                   ''' + t("# at the busbar", "# an der Sammelschiene") + '''
-    FORECAST_TABLE = pd.concat(tables, ignore_index=True)
-    if not MARGIN_A:
-        print("''' + t("ℹ Without a margin – MARGIN_A is not set (section 1); section 3 shows the deviations of the model.",
-                       "ℹ Ohne Zuschlag – MARGIN_A ist nicht gesetzt (Abschnitt 1); Abschnitt 3 zeigt die Abweichungen des Modells.") + '''")
-    if not LIMITS:
-        print("''' + t("ℹ No comparison with limits – LIMITS is not set (section 1).",
-                       "ℹ Kein Vergleich mit Grenzwerten – LIMITS ist nicht gesetzt (Abschnitt 1).") + '''")'''),
+        code('''api.show(N.step("forecast"))
+FORECASTS, FORECAST_TABLE, PQ = N.forecasts, N.forecast_table, N.pq   ''' + t("# for your own analyses", "# für eigene Auswertungen")),
         md(t("## 7 · Save the model and export the tables", "## 7 · Modell speichern und Tabellen exportieren")),
-        code('''OUT = Path(fc.forecast_folder(WORK_FOLDER, NETWORK))
-if MODEL.calibrations:
-    path = OUT / (report.slug(NETWORK) + "_''' + t("network_model", "netzmodell") + '''.json")
-    MODEL.save(str(path))
-    TABLES = {"forecast_calibrations": MODEL.table(),
-              "forecast_model": MODEL.source_table(how=HOW, two_source=TWO_SOURCE),
-              "forecast_checks": pd.concat([CROSS_CHECKS, VERIFY], ignore_index=True),
-              "forecast_faults": FAULT_CHECKS, "forecast": FORECAST_TABLE}
-    paths = report.export_tables({k: v for k, v in TABLES.items() if v is not None and len(v)}, str(OUT),
-                                 prefix=report.slug(NETWORK) + "_", formats=("csv", "md"))
-    print("''' + t("model file:", "Modelldatei:") + '''", path)
-    print("''' + t("%d table files in %s", "%d Tabellen-Dateien in %s") + '''" % (len(paths), OUT))
-    ''' + t("# later: fc.NetworkModel.load(path) – add earth faults with add_fault, forecast with forecast",
-            "# später: fc.NetworkModel.load(path) – Erdschlüsse mit add_fault ergänzen, Prognose mit forecast")),
+        code('''api.show(N.step("save"))'''),
     ]
     return _notebook(cells, lang, FORECAST_NAMES[lang][0])
 
 
+def _aligned(text: str, column: int = 32) -> str:
+    """Configuration lines with their comments from ``column`` on (one space after a longer assignment)."""
+    out = []
+    for line in text.split("\n"):
+        m = re.match(r"^([A-Z][A-Z0-9_]* *= .*?) +(# .*)$", line)
+        out.append(m.group(1).ljust(column - 1) + " " + m.group(2) if m and m.group(1).count('"') % 2 == 0
+                   else line)
+    return "\n".join(out)
+
+
 def without_fault_notebook(lang: str, example: bool) -> nbf.NotebookNode:
-    """The forecast notebook without an earth fault (optional part of groundfault): V0 to V3."""
+    """The forecast notebook without an earth fault (optional part of groundfault): V3 from the transformer node."""
     t = (lambda en, de: en if lang == "en" else de)
     if example:
         raw = t("campaigns/2026-03-10_Demo/raw/SUB", "01_Messkampagnen/2026-03-10_Demo/1_Rohdaten/UW")
-        conf = t('''NETWORK = "Demo substation"     # name of the network (substation, busbar) – also the sub-folder of the forecast folder
-DEMO    = True                  # create demo recordings of the undisturbed transformer node if missing
-
-# ---------------------------------------------------------------- network data (demo values)
-U_N    = 20e3                   # nominal voltage of the MV network in V
-U_LE   = 20e3 / 3 ** 0.5        # line-to-earth voltage (fundamental) in V
-I_C    = 700.0                  # capacitive earth-fault current in A (coil controller)
-I_L    = 735.0                  # coil current in A (coil controller; None = I_C, tuned)
-D      = 0.03                   # damping I_w/I_C (coil controller) of the zero sequence in V2, V3
-Z0_DAMPING = "series"           # how D acts at the orders: "series" = resistance d·X_C0, "parallel" = conductance d/X_C0 (larger current)
-U_K    = 0.18                   # short-circuit voltage of the transformer (0.18 = 18 %)
-S_RT   = 40e6                   # rated power of the transformer in VA
-U_RT   = None                   # rated voltage of the transformer's MV winding in V (rating plate, e.g. 21e3; None = U_N)
-S_K    = 3.67e9                 # short-circuit power S″_k of the HV network in VA
-C_1    = 65e-6                  # operating capacitance of the MV network per phase in F (cable lengths); None = Q_C·C_E
-Q_C    = None                   # C_1/C_E when C_1 is None: cable networks about 1, mixed networks somewhat more
-R_X_UP = 0.03                   # R/X of the upstream impedance (transformer and HV network) at the orders – your assumption
-R_X_HV = 0.1                    # R/X of the HV network (corrected instrument of V3) – your assumption''', '''NETWORK = "Demo-UW"             # Name des Netzes (Umspannwerk, Sammelschiene) – auch der Unterordner des Prognoseordners
-DEMO    = True                  # Demo-Aufzeichnungen des ungestörten Trafoknotens anlegen, falls sie fehlen
-
-# ---------------------------------------------------------------- Netzdaten (Demo-Werte)
-U_N    = 20e3                   # Nennspannung des MS-Netzes in V
-U_LE   = 20e3 / 3 ** 0.5        # Leiter-Erde-Spannung (Grundschwingung) in V
-I_C    = 700.0                  # kapazitiver Erdschlussstrom in A (Spulenregler)
-I_L    = 735.0                  # Spulenstrom in A (Spulenregler; None = I_C, abgestimmt)
-D      = 0.03                   # Dämpfung I_w/I_C (Spulenregler) des Nullsystems in V2, V3
-Z0_DAMPING = "series"           # Wirkung von D bei den Ordnungen: "series" = Reihenwiderstand d·X_C0, "parallel" = Leitwert d/X_C0 (größerer Strom)
-U_K    = 0.18                   # Kurzschlussspannung des Trafos (0.18 = 18 %)
-S_RT   = 40e6                   # Bemessungsleistung des Trafos in VA
-U_RT   = None                   # Bemessungsspannung der MS-Wicklung des Trafos in V (Typschild, z. B. 21e3; None = U_N)
-S_K    = 3.67e9                 # Kurzschlussleistung S″_k des HS-Netzes in VA
-C_1    = 65e-6                  # Betriebskapazität des MS-Netzes je Leiter in F (Kabellängen); None = Q_C·C_E
-Q_C    = None                   # C_1/C_E, wenn C_1 fehlt: Kabelnetze etwa 1, Mischnetze etwas mehr
-R_X_UP = 0.03                   # R/X der Vorimpedanz (Trafo und HS-Netz) bei den Ordnungen – Ihre Annahme
-R_X_HV = 0.1                    # R/X des HS-Netzes (korrigiertes Instrument von V3) – Ihre Annahme''')
-        conf += t('''
-
-# ---------------------------------------------------------------- harmonic voltages and fault impedances
-ORDERS   = (5, 7)               # orders of the positive and negative sequence (not 3, 9, 15 …: their source arises in the fault)
-VOLTAGES = {5: 250.0, 7: 130.0} # demo values: 95 % quantiles in V (line-to-earth), e.g. of a power-quality measurement
-Z_F      = (0.0, 2.5, 5.0)      # fault impedances in Ω
-PQ_FILES    = None              # export(s) of a PQ instrument at the busbar → VOLTAGES (quantile × factor); relative to the work folder or absolute
-PQ_TIMEZONE = None              # time zone of the instrument clock, e.g. "Europe/Berlin" (None = time stamps as exported)
-PQ_QUANTILE = 0.95              # quantile of the 10-min values
-
-# ---------------------------------------------------------------- assumptions for V1 and V2 (demo values)
-G_MAX   = 0.15                  # V1: upper limit of the damping of the MV network in S (None = V1 not computed)
-G       = 0.06                  # V2: assumed damping in S (None = no V2 estimate)
-G_RANGE = (0.02, 0.15)          # V2: range of the damping in S for the envelope (None = no envelope)
-
-# ---------------------------------------------------------------- V3: undisturbed recordings of the transformer node
-RECORDINGS = "''' + raw + '''/TRU_*.cfg"   # demo: pattern relative to the work folder, or a list of .cfg or .mat paths or of phasor files
-SIGN       = None               # polarity of the transformer currents: +1 as measured, −1 reversed (None = from all recordings)
-CT_ANGLE   = None               # angle error of the transformer current transformers in degrees: one value or {order: angle}
-REFERENCE  = dict(recording="''' + raw + '''/TRU_02h_10_000kHz.cfg", channel="I1", reference="IRef")
-# reference clamp parallel to a transformer current (demo: in the first recording) – gives the angle error per order;
-# None = CT_ANGLE
-INTERVALS  = None               # undisturbed ranges in s per recording, {file name: [(t0, t1), …]} – for a recording with an
-                                # earth fault the ranges before and after it (None = the whole recordings)
-V3_SEQUENCE = "natural"         # sequence of each order for V3: "natural" or "other" (where the MV sources drive the natural one)
-Z_T_FROM_RECORDINGS = None      # transformer impedance from the recordings (KVL across the transformer): True, False or
-                                # None = only without the nameplate (U_K, S_RT)''', '''
-
-# ---------------------------------------------------------------- Oberschwingungsspannungen und Fehlerimpedanzen
-ORDERS   = (5, 7)               # Ordnungen des Mit- und Gegensystems (nicht 3, 9, 15 …: deren Quelle entsteht im Fehler)
-VOLTAGES = {5: 250.0, 7: 130.0} # Demo-Werte: 95-%-Quantile in V (Leiter-Erde), z. B. einer Netzqualitätsmessung
-Z_F      = (0.0, 2.5, 5.0)      # Fehlerimpedanzen in Ω
-PQ_FILES    = None              # Export(e) eines PQ-Messgeräts an der Sammelschiene → VOLTAGES (Quantil × Faktor); relativ zum Arbeitsordner oder absolut
-PQ_TIMEZONE = None              # Zeitzone der Geräteuhr, z. B. "Europe/Berlin" (None = Zeitstempel wie exportiert)
-PQ_QUANTILE = 0.95              # Quantil der 10-min-Werte
-
-# ---------------------------------------------------------------- Annahmen für V1 und V2 (Demo-Werte)
-G_MAX   = 0.15                  # V1: Obergrenze der Dämpfung des MS-Netzes in S (None = V1 nicht gerechnet)
-G       = 0.06                  # V2: angenommene Dämpfung in S (None = keine Schätzung V2)
-G_RANGE = (0.02, 0.15)          # V2: Bereich der Dämpfung in S für die Hüllkurve (None = keine Hüllkurve)
-
-# ---------------------------------------------------------------- V3: ungestörte Aufzeichnungen des Trafoknotens
-RECORDINGS = "''' + raw + '''/TRU_*.cfg"   # Demo: Muster relativ zum Arbeitsordner oder eine Liste von .cfg- oder .mat-Pfaden oder Zeigerdateien
-SIGN       = None               # Polarität der Trafoströme: +1 wie gemessen, −1 umgekehrt (None = aus allen Aufzeichnungen)
-CT_ANGLE   = None               # Winkelfehler der Trafostromwandler in Grad: ein Wert oder {Ordnung: Winkel}
-REFERENCE  = dict(recording="''' + raw + '''/TRU_02h_10_000kHz.cfg", channel="I1", reference="IRef")
-# Referenzzange parallel zu einem Trafostrom (Demo: in der ersten Aufzeichnung) – gibt den Winkelfehler je Ordnung;
-# None = CT_ANGLE
-INTERVALS  = None               # ungestörte Bereiche in s je Aufzeichnung, {Dateiname: [(t0, t1), …]} – bei einer Aufzeichnung
-                                # mit Erdschluss die Bereiche davor und danach (None = ganze Aufzeichnungen)
-V3_SEQUENCE = "natural"         # Drehsystem je Ordnung für V3: "natural" (natürliches) oder "other" (das andere – wenn die
-                                # Quellen des MS-Netzes das natürliche treiben)
-Z_T_FROM_RECORDINGS = None      # Trafoimpedanz aus den Aufzeichnungen (Maschenregel über den Trafo): True, False oder
-                                # None = nur ohne Typschild (U_K, S_RT)''')
+        v = dict(NETWORK=t('"Demo substation"', '"Demo-UW"'), DEMO="True", U_N="20e3", U_LE="20e3 / 3 ** 0.5",
+                 I_C="700.0", I_L="735.0", D="0.03", R_HV="0.03", X_HV="0.12", RESISTANCE='"constant"', U_K="0.18",
+                 S_RT="40e6", VOLTAGES="{5: 250.0, 7: 130.0}", Z_F="(0.0, 2.5, 5.0)",
+                 RECORDINGS='"%s/TRU_*.cfg"' % raw,
+                 REFERENCE='dict(recording="%s/TRU_02h_10_000kHz.cfg", channel="I1", reference="IRef")' % raw,
+                 data=t(" (demo values)", " (Demo-Werte)"),
+                 voltages=t("demo values: 95 % quantiles in V (line-to-earth), e.g. of a power-quality measurement",
+                            "Demo-Werte: 95-%-Quantile in V (Leiter-Erde), z. B. einer Netzqualitätsmessung"),
+                 recordings=t("demo: pattern relative to the work folder, or a list of .cfg or .mat paths or of phasor "
+                              "files",
+                              "Demo: Muster relativ zum Arbeitsordner oder eine Liste von .cfg- oder .mat-Pfaden oder "
+                              "Zeigerdateien"),
+                 reference=t("reference clamp parallel to a transformer current (demo: in the first recording) – gives "
+                             "the angle error\n# per order; None = CT_ANGLE",
+                             "Referenzzange parallel zu einem Trafostrom (Demo: in der ersten Aufzeichnung) – gibt den "
+                             "Winkelfehler\n# je Ordnung; None = CT_ANGLE"))
     else:
-        conf = t('''NETWORK = "<substation>"        # name of the network (substation, busbar) – also the sub-folder of the forecast folder
-DEMO    = False
+        v = dict(NETWORK=t('"<substation>"', '"<UW>"'), DEMO="False", U_N="None", U_LE="None", I_C="None",
+                 I_L="None", D="None", R_HV="None", X_HV="None", RESISTANCE="None", U_K="None", S_RT="None",
+                 VOLTAGES="None", Z_F="(0.0,)", RECORDINGS="[]", REFERENCE="None", data="",
+                 voltages=t("harmonic voltages per order in V (line-to-earth), e.g. {5: U_5, 7: U_7} (None = no "
+                            "forecast)",
+                            "Oberschwingungsspannungen je Ordnung in V (Leiter-Erde), z. B. {5: U_5, 7: U_7} (None = "
+                            "keine Prognose)"),
+                 recordings=t('pattern relative to the work folder (e.g. "campaigns/<campaign>/raw/<folder>/*.cfg", '
+                              '"…/*.mat" or "…/*.phasors.npz") or a list of paths',
+                              'Muster relativ zum Arbeitsordner (z. B. "01_Messkampagnen/<Kampagne>/1_Rohdaten/'
+                              '<Ordner>/*.cfg", "…/*.mat" oder "…/*.phasors.npz") oder Liste von Pfaden'),
+                 reference=t("reference clamp: dict(recording=…, channel=<transformer current>, reference=<clamp>) – "
+                             "gives the angle error\n# per order; None = CT_ANGLE",
+                             "Referenzzange: dict(recording=…, channel=<Trafostrom>, reference=<Zange>) – gibt den "
+                             "Winkelfehler\n# je Ordnung; None = CT_ANGLE"))
+    conf = t('''NETWORK = @NETWORK@ # name of the network (substation, busbar) – also the sub-folder of the forecast folder
+DEMO    = @DEMO@ # create demo recordings of the undisturbed transformer node if missing
 
-# ---------------------------------------------------------------- network data
-U_N    = None                   # nominal voltage of the MV network in V
-U_LE   = None                   # line-to-earth voltage (fundamental) in V
-I_C    = None                   # capacitive earth-fault current in A (coil controller)
-I_L    = None                   # coil current in A (coil controller; None = I_C, tuned)
-D      = None                   # damping I_w/I_C (coil controller) of the zero sequence in V2, V3
-Z0_DAMPING = "series"           # how D acts at the orders: "series" = resistance d·X_C0, "parallel" = conductance d/X_C0 (larger current)
-U_K    = None                   # short-circuit voltage of the transformer (e.g. 0.14 for 14 %)
-S_RT   = None                   # rated power of the transformer in VA
-U_RT   = None                   # rated voltage of the transformer's MV winding in V (rating plate, e.g. 21e3; None = U_N)
-S_K    = None                   # short-circuit power S″_k of the HV network in VA
-C_1    = None                   # operating capacitance of the MV network per phase in F (cable lengths); None = Q_C·C_E
-Q_C    = None                   # C_1/C_E when C_1 is None: cable networks about 1, mixed networks somewhat more
-R_X_UP = None                   # R/X of the upstream impedance (transformer and HV network) at the orders – your assumption
-R_X_HV = None                   # R/X of the HV network (corrected instrument of V3) – your assumption
+# ---------------------------------------------------------------- network data@data@
+U_N    = @U_N@ # nominal voltage of the MV network in V
+U_LE   = @U_LE@ # line-to-earth voltage (fundamental) in V
+I_C    = @I_C@ # capacitive earth-fault current in A (coil controller)
+I_L    = @I_L@ # coil current in A (coil controller; None = I_C, tuned)
+D      = @D@ # damping I_w/I_C (coil controller) of the zero sequence
+Z0_DAMPING = "series" # how D acts at the orders: "series" = resistance d·X_C0, "parallel" = conductance d/X_C0 (larger current)
+# HV network: R and X at the fundamental from the short-circuit calculation (c = 1.1), referred to the MV side
+R_HV   = @R_HV@ # resistance of the HV network in Ω
+X_HV   = @X_HV@ # reactance of the HV network in Ω
+RESISTANCE = @RESISTANCE@ # your rule for the resistances at order m: "constant" (R_m = R) | "proportional" (R_m = m·R)
+# transformer from its rating plate (or from the recordings, Z_T_FROM_RECORDINGS)
+U_K    = @U_K@ # short-circuit voltage of the transformer (0.18 = 18 %)
+S_RT   = @S_RT@ # rated power of the transformer in VA
+U_RT   = None # rated voltage of the transformer's MV winding in V (rating plate, e.g. 21e3; None = U_N)
+R_T    = None # resistance of the transformer at the fundamental in Ω, MV side (None = X_T alone)
 
 # ---------------------------------------------------------------- harmonic voltages and fault impedances
-ORDERS   = (5, 7)               # orders of the positive and negative sequence (not 3, 9, 15 …: their source arises in the fault)
-VOLTAGES = None                 # harmonic voltages per order in V, e.g. {5: U_5, 7: U_7} (None = no forecast)
-Z_F      = (0.0,)               # fault impedances in Ω
-PQ_FILES    = None              # export(s) of a PQ instrument at the busbar → VOLTAGES (quantile × factor); relative to the work folder or absolute
-PQ_TIMEZONE = None              # time zone of the instrument clock, e.g. "Europe/Berlin" (None = time stamps as exported)
-PQ_QUANTILE = 0.95              # quantile of the 10-min values
-
-# ---------------------------------------------------------------- assumptions for V1 and V2
-G_MAX   = None                  # V1: upper limit of the damping of the MV network in S (None = V1 not computed)
-G       = None                  # V2: assumed damping in S (None = no V2 estimate)
-G_RANGE = None                  # V2: range of the damping in S for the envelope, (G_min, G_max) (None = no envelope)
+ORDERS   = (5, 7) # orders of the positive and negative sequence (not 3, 9, 15 …: their source arises in the fault)
+VOLTAGES = @VOLTAGES@ # @voltages@
+Z_F      = @Z_F@ # fault impedances in Ω
+PQ_FILES    = None # export(s) of a PQ instrument at the busbar → VOLTAGES (quantile × factor); relative to the work folder or absolute
+PQ_TIMEZONE = None # time zone of the instrument clock, e.g. "Europe/Berlin" (None = time stamps as exported)
+PQ_QUANTILE = 0.95 # quantile of the 10-min values
+ZERO_SEQUENCE_A = None # {order: A} for orders of the zero sequence from your own source, e.g. a staged test (None = none)
+TRANSFER_IMPEDANCE = None # {order: T_n} in Ω of a station (measured or calculated): its earth potential rise per order
 
 # ---------------------------------------------------------------- V3: undisturbed recordings of the transformer node
-RECORDINGS = []                 # pattern relative to the work folder (e.g. "campaigns/<campaign>/raw/<folder>/*.cfg", "…/*.mat" or "…/*.phasors.npz") or a list of paths
-SIGN       = None               # polarity of the transformer currents: +1 as measured, −1 reversed (None = from all recordings)
-CT_ANGLE   = None               # angle error of the transformer current transformers in degrees: one value or {order: angle}
-REFERENCE  = None               # reference clamp: dict(recording=…, channel=<transformer current>, reference=<clamp>) – gives
-                                # the angle error per order; None = CT_ANGLE
-INTERVALS  = None               # undisturbed ranges in s per recording, {file name: [(t0, t1), …]} – for a recording with an
+RECORDINGS = @RECORDINGS@ # @recordings@
+SIGN       = None # polarity of the transformer currents: +1 as measured, −1 reversed (None = from all recordings)
+CT_ANGLE   = None # angle error of the transformer current transformers in degrees: one value or {order: angle}
+REFERENCE  = @REFERENCE@
+# @reference@
+INTERVALS  = None # undisturbed ranges in s per recording, {file name: [(t0, t1), …]} – for a recording with an
                                 # earth fault the ranges before and after it (None = the whole recordings)
-V3_SEQUENCE = "natural"         # sequence of each order for V3: "natural" or "other" (where the MV sources drive the natural one)
-Z_T_FROM_RECORDINGS = None      # transformer impedance from the recordings (KVL across the transformer): True, False or
-                                # None = only without the nameplate (U_K, S_RT)''', '''NETWORK = "<UW>"                # Name des Netzes (Umspannwerk, Sammelschiene) – auch der Unterordner des Prognoseordners
-DEMO    = False
-
-# ---------------------------------------------------------------- Netzdaten
-U_N    = None                   # Nennspannung des MS-Netzes in V
-U_LE   = None                   # Leiter-Erde-Spannung (Grundschwingung) in V
-I_C    = None                   # kapazitiver Erdschlussstrom in A (Spulenregler)
-I_L    = None                   # Spulenstrom in A (Spulenregler; None = I_C, abgestimmt)
-D      = None                   # Dämpfung I_w/I_C (Spulenregler) des Nullsystems in V2, V3
-Z0_DAMPING = "series"           # Wirkung von D bei den Ordnungen: "series" = Reihenwiderstand d·X_C0, "parallel" = Leitwert d/X_C0 (größerer Strom)
-U_K    = None                   # Kurzschlussspannung des Trafos (z. B. 0.14 für 14 %)
-S_RT   = None                   # Bemessungsleistung des Trafos in VA
-U_RT   = None                   # Bemessungsspannung der MS-Wicklung des Trafos in V (Typschild, z. B. 21e3; None = U_N)
-S_K    = None                   # Kurzschlussleistung S″_k des HS-Netzes in VA
-C_1    = None                   # Betriebskapazität des MS-Netzes je Leiter in F (Kabellängen); None = Q_C·C_E
-Q_C    = None                   # C_1/C_E, wenn C_1 fehlt: Kabelnetze etwa 1, Mischnetze etwas mehr
-R_X_UP = None                   # R/X der Vorimpedanz (Trafo und HS-Netz) bei den Ordnungen – Ihre Annahme
-R_X_HV = None                   # R/X des HS-Netzes (korrigiertes Instrument von V3) – Ihre Annahme
-
-# ---------------------------------------------------------------- Oberschwingungsspannungen und Fehlerimpedanzen
-ORDERS   = (5, 7)               # Ordnungen des Mit- und Gegensystems (nicht 3, 9, 15 …: deren Quelle entsteht im Fehler)
-VOLTAGES = None                 # Oberschwingungsspannungen je Ordnung in V, z. B. {5: U_5, 7: U_7} (None = keine Prognose)
-Z_F      = (0.0,)               # Fehlerimpedanzen in Ω
-PQ_FILES    = None              # Export(e) eines PQ-Messgeräts an der Sammelschiene → VOLTAGES (Quantil × Faktor); relativ zum Arbeitsordner oder absolut
-PQ_TIMEZONE = None              # Zeitzone der Geräteuhr, z. B. "Europe/Berlin" (None = Zeitstempel wie exportiert)
-PQ_QUANTILE = 0.95              # Quantil der 10-min-Werte
-
-# ---------------------------------------------------------------- Annahmen für V1 und V2
-G_MAX   = None                  # V1: Obergrenze der Dämpfung des MS-Netzes in S (None = V1 nicht gerechnet)
-G       = None                  # V2: angenommene Dämpfung in S (None = keine Schätzung V2)
-G_RANGE = None                  # V2: Bereich der Dämpfung in S für die Hüllkurve, (G_min, G_max) (None = keine Hüllkurve)
-
-# ---------------------------------------------------------------- V3: ungestörte Aufzeichnungen des Trafoknotens
-RECORDINGS = []                 # Muster relativ zum Arbeitsordner (z. B. "01_Messkampagnen/<Kampagne>/1_Rohdaten/<Ordner>/*.cfg", "…/*.mat" oder "…/*.phasors.npz") oder Liste von Pfaden
-SIGN       = None               # Polarität der Trafoströme: +1 wie gemessen, −1 umgekehrt (None = aus allen Aufzeichnungen)
-CT_ANGLE   = None               # Winkelfehler der Trafostromwandler in Grad: ein Wert oder {Ordnung: Winkel}
-REFERENCE  = None               # Referenzzange: dict(recording=…, channel=<Trafostrom>, reference=<Zange>) – gibt den
-                                # Winkelfehler je Ordnung; None = CT_ANGLE
-INTERVALS  = None               # ungestörte Bereiche in s je Aufzeichnung, {Dateiname: [(t0, t1), …]} – bei einer Aufzeichnung
-                                # mit Erdschluss die Bereiche davor und danach (None = ganze Aufzeichnungen)
-V3_SEQUENCE = "natural"         # Drehsystem je Ordnung für V3: "natural" (natürliches) oder "other" (das andere – wenn die
-                                # Quellen des MS-Netzes das natürliche treiben)
-Z_T_FROM_RECORDINGS = None      # Trafoimpedanz aus den Aufzeichnungen (Maschenregel über den Trafo): True, False oder
-                                # None = nur ohne Typschild (U_K, S_RT)''')
-    conf += t('''
+SECTIONS_S = None # length in s of the sections a recording is cut into, each an estimate of its own (None = whole recordings)
+V3_SEQUENCE = "natural" # sequence of each order for V3: "natural" or "other" (where the MV sources drive the natural one)
+Z_T_FROM_RECORDINGS = None # transformer impedance from the recordings (KVL across the transformer): True, False or
+                                # None = only without the rating plate (U_K, S_RT)
+UPSTREAM_RECORDINGS = None # file names of recordings in which the MV side drives the variation (small hv_share) – check of Z_up
+QUANTILE   = None # quantile of V3 over the recordings or sections, 0 … 1 (None = the pooled estimate only)
 
 # ---------------------------------------------------------------- limits – defined by you
 # groundfault contains no limits. Not set (the values below), the notebook lists the values without assessing them.
-MIN_HV_SHARE  = None            # V3: smallest share of the HV-driven variation of a reliable recording (None = not assessed)
-V0_RATIO      = None            # V0: below m/m_r < V0_RATIO the column V0_rule_A doubles V0 (None = no such column)
-FUNDAMENTAL_A = None            # fundamental residual current in A for I_RES (None = I_H only)
-LIMITS        = ()              # limits of the residual current in A, e.g. (I_1, I_2)
-PQ_SAFETY_FACTOR = 1.0          # factor on the quantile of the PQ measurement (1.0 = none)
-PQ_FACTORS    = None            # factor on the quantile by the duration of the PQ measurement {minimum days: factor} (None = PQ_SAFETY_FACTOR)''', '''
+MIN_HV_SHARE  = None # V3: smallest share of the HV-driven variation of a reliable recording (None = not assessed)
+FUNDAMENTAL_A = None # fundamental residual current in A for I_RES (None = I_H only)
+LIMITS        = () # limits of the residual current in A, e.g. (I_1, I_2)
+PQ_SAFETY_FACTOR = 1.0 # factor on the quantile of the PQ measurement (1.0 = none)
+PQ_FACTORS    = None # factor on the quantile by the duration of the PQ measurement {minimum days: factor} (None = PQ_SAFETY_FACTOR)''',
+             '''NETWORK = @NETWORK@ # Name des Netzes (Umspannwerk, Sammelschiene) – auch der Unterordner des Prognoseordners
+DEMO    = @DEMO@ # Demo-Aufzeichnungen des ungestörten Trafoknotens anlegen, falls sie fehlen
+
+# ---------------------------------------------------------------- Netzdaten@data@
+U_N    = @U_N@ # Nennspannung des MS-Netzes in V
+U_LE   = @U_LE@ # Leiter-Erde-Spannung (Grundschwingung) in V
+I_C    = @I_C@ # kapazitiver Erdschlussstrom in A (Spulenregler)
+I_L    = @I_L@ # Spulenstrom in A (Spulenregler; None = I_C, abgestimmt)
+D      = @D@ # Dämpfung I_w/I_C (Spulenregler) des Nullsystems
+Z0_DAMPING = "series" # Wirkung von D bei den Ordnungen: "series" = Reihenwiderstand d·X_C0, "parallel" = Leitwert d/X_C0 (größerer Strom)
+# HS-Netz: R und X bei der Grundschwingung aus der Kurzschlussrechnung (c = 1,1), bezogen auf die MS-Seite
+R_HV   = @R_HV@ # Resistanz des HS-Netzes in Ω
+X_HV   = @X_HV@ # Reaktanz des HS-Netzes in Ω
+RESISTANCE = @RESISTANCE@ # Ihre Regel für die Resistanzen bei Ordnung m: "constant" (R_m = R) | "proportional" (R_m = m·R)
+# Trafo vom Typschild (oder aus den Aufzeichnungen, Z_T_FROM_RECORDINGS)
+U_K    = @U_K@ # Kurzschlussspannung des Trafos (0.18 = 18 %)
+S_RT   = @S_RT@ # Bemessungsleistung des Trafos in VA
+U_RT   = None # Bemessungsspannung der MS-Wicklung des Trafos in V (Typschild, z. B. 21e3; None = U_N)
+R_T    = None # Resistanz des Trafos bei der Grundschwingung in Ω, MS-Seite (None = nur X_T)
+
+# ---------------------------------------------------------------- Oberschwingungsspannungen und Fehlerimpedanzen
+ORDERS   = (5, 7) # Ordnungen des Mit- und Gegensystems (nicht 3, 9, 15 …: deren Quelle entsteht im Fehler)
+VOLTAGES = @VOLTAGES@ # @voltages@
+Z_F      = @Z_F@ # Fehlerimpedanzen in Ω
+PQ_FILES    = None # Export(e) eines PQ-Messgeräts an der Sammelschiene → VOLTAGES (Quantil × Faktor); relativ zum Arbeitsordner oder absolut
+PQ_TIMEZONE = None # Zeitzone der Geräteuhr, z. B. "Europe/Berlin" (None = Zeitstempel wie exportiert)
+PQ_QUANTILE = 0.95 # Quantil der 10-min-Werte
+ZERO_SEQUENCE_A = None # {Ordnung: A} für Ordnungen des Nullsystems aus eigener Quelle, z. B. einem Versuch (None = keine)
+TRANSFER_IMPEDANCE = None # {Ordnung: T_n} in Ω einer Station (gemessen oder berechnet): ihre Erdungsspannung je Ordnung
+
+# ---------------------------------------------------------------- V3: ungestörte Aufzeichnungen des Trafoknotens
+RECORDINGS = @RECORDINGS@ # @recordings@
+SIGN       = None # Polarität der Trafoströme: +1 wie gemessen, −1 umgekehrt (None = aus allen Aufzeichnungen)
+CT_ANGLE   = None # Winkelfehler der Trafostromwandler in Grad: ein Wert oder {Ordnung: Winkel}
+REFERENCE  = @REFERENCE@
+# @reference@
+INTERVALS  = None # ungestörte Bereiche in s je Aufzeichnung, {Dateiname: [(t0, t1), …]} – bei einer Aufzeichnung
+                                # mit Erdschluss die Bereiche davor und danach (None = ganze Aufzeichnungen)
+SECTIONS_S = None # Länge in s der Abschnitte, in die eine Aufzeichnung geteilt wird, jeder eine eigene Schätzung (None = ganze Aufzeichnungen)
+V3_SEQUENCE = "natural" # Drehsystem je Ordnung für V3: "natural" (natürliches) oder "other" (das andere – wenn die
+                                # Quellen des MS-Netzes das natürliche treiben)
+Z_T_FROM_RECORDINGS = None # Trafoimpedanz aus den Aufzeichnungen (Maschenregel über den Trafo): True, False oder
+                                # None = nur ohne Typschild (U_K, S_RT)
+UPSTREAM_RECORDINGS = None # Dateinamen von Aufzeichnungen, in denen das MS-Netz die Schwankung treibt (kleiner hv_share) – Kontrolle von Z_vor
+QUANTILE   = None # Quantil von V3 über die Aufzeichnungen bzw. Abschnitte, 0 … 1 (None = nur die gepoolte Schätzung)
 
 # ---------------------------------------------------------------- Grenzwerte – selbst festlegen
 # groundfault enthält keine Grenzwerte. Nicht gesetzt (die Werte unten), listet das Notebook die Werte ohne Bewertung.
-MIN_HV_SHARE  = None            # V3: kleinster Anteil der HS-getriebenen Schwankung einer verlässlichen Aufzeichnung (None = ohne Bewertung)
-V0_RATIO      = None            # V0: unter m/m_r < V0_RATIO verdoppelt die Spalte V0_Regel_A den Wert von V0 (None = keine solche Spalte)
-FUNDAMENTAL_A = None            # Grundschwingungsreststrom in A für I_RES (None = nur I_H)
-LIMITS        = ()              # Grenzwerte des Reststroms in A, z. B. (I_1, I_2)
-PQ_SAFETY_FACTOR = 1.0          # Faktor auf das Quantil der PQ-Messung (1.0 = keiner)
-PQ_FACTORS    = None            # Faktor auf das Quantil nach Dauer der PQ-Messung {Mindesttage: Faktor} (None = PQ_SAFETY_FACTOR)''')
+MIN_HV_SHARE  = None # V3: kleinster Anteil der HS-getriebenen Schwankung einer verlässlichen Aufzeichnung (None = ohne Bewertung)
+FUNDAMENTAL_A = None # Grundschwingungsreststrom in A für I_RES (None = nur I_H)
+LIMITS        = () # Grenzwerte des Reststroms in A, z. B. (I_1, I_2)
+PQ_SAFETY_FACTOR = 1.0 # Faktor auf das Quantil der PQ-Messung (1.0 = keiner)
+PQ_FACTORS    = None # Faktor auf das Quantil nach Dauer der PQ-Messung {Mindesttage: Faktor} (None = PQ_SAFETY_FACTOR)''')
+    for key, value in v.items():
+        conf = conf.replace("@%s@" % key, value)
+    conf = _aligned(conf)
+    first = t("# the settings of section 1 – after a change, run the notebook again from here",
+              "# die Einstellungen aus Abschnitt 1 – nach einer Änderung das Notebook ab hier neu ausführen")
     cells = [
         md(t('''
-# Forecast without an earth fault – estimates V0 to V3
+# Forecast without an earth fault – estimate V3 from the transformer node
 
-An **optional part** of groundfault: the harmonic fault current at a busbar from network data and – with a recorder at
-the transformer – from undisturbed recordings of the transformer node, **without a staged fault test**. Four methods
-side by side:
-
-| Method | Data | Result |
-|---|---|---|
-| **V0** classical estimate | U_m, I_C, coil | an upper estimate above about the resonance of the busbar, none below it |
-| **V1** resonance bound | as V0, an upper limit G_max of the damping | the order of magnitude at the resonance |
-| **V2** network data | as V0, damping d of the coil controller, rating plate, S″_k, C_1, an assumed damping G of the MV network | an estimate with G and an envelope over a range of G |
-| **V3** transformer node | as V2, undisturbed recordings of HV voltages, MV voltages and transformer currents in one device | an estimate with the damping of the MV network measured |
+An **optional part** of groundfault: the harmonic fault current at a busbar from undisturbed recordings of the
+transformer node (HV voltages, MV voltages and transformer currents in one device) and the network data, **without a
+staged fault test** (method V3). In undisturbed operation the harmonic sources of the HV and of the MV network vary all
+the time; with the HV voltage as instrument the recordings measure the MV network per order, and the fault loop with
+the upstream impedance and the zero sequence gives the fault current.
 
 The orders of the zero sequence (3, 9, 15 …) have a source that arises only in the fault: without an earth fault there
-is no forecast for them. With staged fault tests or recorded earth faults use `network_model_forecast.ipynb` (V4 to
-V7). Reference copy: `templates/forecast_without_fault_DEFAULT.ipynb`. Methods: online documentation, *Forecast*.
+is no forecast for them (`ZERO_SEQUENCE_A` takes values of your own). With staged fault tests or recorded earth faults
+use `network_model_forecast.ipynb` (V4 to V7). The estimates V0 to V2 from network data alone are deprecated and will be
+removed in groundfault 4.0. Reference copy: `templates/forecast_without_fault_DEFAULT.ipynb`. Methods: online
+documentation, *Forecast*.
 
-1. **Configuration** – network data, harmonic voltages, assumptions, recordings of the transformer node, limits.
-2. **Network data and resonance** – upstream impedance, operating capacitance, resonance order m_r and m/m_r.
+1. **Configuration** – network data, harmonic voltages, recordings of the transformer node, limits.
+2. **Network data** – the upstream impedance per order from the HV network (R and X of the short-circuit calculation)
+   and the transformer (rating plate or recordings), with a check from a variation driven from the MV side.
 3. **V3** – the MV network from each undisturbed recording with its checks, and the pooled estimate of the reliable ones.
-4. **V0 to V3 side by side** per order and fault impedance, and I_H.
+4. **Forecast** per order and fault impedance, I_H and I_RES; per recording with its quantile.
 5. **Export** of the tables to the forecast folder of the work folder.
 ''', '''
-# Prognose ohne Erdschluss – Abschätzungen V0 bis V3
+# Prognose ohne Erdschluss – Schätzung V3 aus dem Trafoknoten
 
-Ein **optionaler Teil** von groundfault: der Oberschwingungs-Fehlerstrom an einer Sammelschiene aus Netzdaten und – mit
-einem Messgerät am Trafo – aus ungestörten Aufzeichnungen des Trafoknotens, **ohne Erdschlussversuch**. Vier Verfahren
-nebeneinander:
-
-| Verfahren | Daten | Ergebnis |
-|---|---|---|
-| **V0** klassische Abschätzung | U_m, I_C, Spule | oberhalb etwa der Resonanz der Sammelschiene eine obere Abschätzung, darunter nicht |
-| **V1** Resonanzschranke | wie V0, eine Obergrenze G_max der Dämpfung | die Größenordnung in der Resonanz |
-| **V2** Netzdaten | wie V0, Dämpfung d des Spulenreglers, Typschild, S″_k, C_1, eine angenommene Dämpfung G des MS-Netzes | eine Schätzung mit G und eine Hüllkurve über einen Bereich von G |
-| **V3** Trafoknoten | wie V2, ungestörte Aufzeichnungen von HS-Spannungen, MS-Spannungen und Trafoströmen in einem Gerät | eine Schätzung mit gemessener Dämpfung des MS-Netzes |
+Ein **optionaler Teil** von groundfault: der Oberschwingungs-Fehlerstrom an einer Sammelschiene aus ungestörten
+Aufzeichnungen des Trafoknotens (HS-Spannungen, MS-Spannungen und Trafoströme in einem Gerät) und den Netzdaten, **ohne
+Erdschlussversuch** (Verfahren V3). Im ungestörten Betrieb schwanken die Oberschwingungsquellen des HS- und des
+MS-Netzes ständig; mit der HS-Spannung als Instrument messen die Aufzeichnungen das MS-Netz je Ordnung, und die
+Fehlerschleife mit der Vorimpedanz und dem Nullsystem ergibt den Fehlerstrom.
 
 Die Ordnungen des Nullsystems (3, 9, 15 …) haben eine Quelle, die erst im Fehler entsteht: Ohne Erdschluss gibt es für
-sie keine Prognose. Mit Erdschlussversuchen oder aufgezeichneten Erdschlüssen `Netzmodell_Prognose.ipynb` verwenden
-(V4 bis V7). Ausgangsfassung: `Vorlagen/Prognose_ohne_Erdschluss_DEFAULT.ipynb`. Verfahren: Online-Dokumentation,
-*Forecast*.
+sie keine Prognose (`ZERO_SEQUENCE_A` nimmt eigene Werte auf). Mit Erdschlussversuchen oder aufgezeichneten
+Erdschlüssen `Netzmodell_Prognose.ipynb` verwenden (V4 bis V7). Die Abschätzungen V0 bis V2 allein aus Netzdaten sind
+abgekündigt und entfallen mit groundfault 4.0. Ausgangsfassung: `Vorlagen/Prognose_ohne_Erdschluss_DEFAULT.ipynb`.
+Verfahren: Online-Dokumentation, *Forecast*.
 
-1. **Konfiguration** – Netzdaten, Oberschwingungsspannungen, Annahmen, Aufzeichnungen des Trafoknotens, Grenzwerte.
-2. **Netzdaten und Resonanz** – Vorimpedanz, Betriebskapazität, Resonanzordnung m_r und m/m_r.
-3. **V3** – das MS-Netz aus jeder ungestörten Aufzeichnung mit ihren Prüfwerten und die zusammengefasste Schätzung der
+1. **Konfiguration** – Netzdaten, Oberschwingungsspannungen, Aufzeichnungen des Trafoknotens, Grenzwerte.
+2. **Netzdaten** – die Vorimpedanz je Ordnung aus dem HS-Netz (R und X der Kurzschlussrechnung) und dem Trafo (Typschild
+   oder Aufzeichnungen), mit einer Kontrolle aus einer vom MS-Netz getriebenen Schwankung.
+3. **V3** – das MS-Netz aus jeder ungestörten Aufzeichnung mit ihren Prüfungen und die gepoolte Schätzung der
    verlässlichen.
-4. **V0 bis V3 nebeneinander** je Ordnung und Fehlerimpedanz, und I_H.
+4. **Prognose** je Ordnung und Fehlerimpedanz, I_H und I_RES; je Aufzeichnung mit ihrem Quantil.
 5. **Export** der Tabellen in den Prognoseordner des Arbeitsordners.
 ''')),
-        code(setup(lang).replace("import sys\n", "import datetime\nimport sys\n", 1)
-             .replace("from IPython.display import Markdown, display\n",
-                      "from IPython.display import Markdown, display\nfrom groundfault import forecast as fc\n", 1)),
+        code(setup(lang, forecast=True)),
         md(t("## 1 · Configuration", "## 1 · Konfiguration")),
         code(conf),
         md(t('''
-## 2 · Network data and resonance
+## 2 · Network data – the upstream impedance at the orders
 
-From the rating plate and the short-circuit power: X_T = u_k·U_rT²/S_rT with the rated voltage U_rT of the MV winding
-(`U_RT`, e.g. 21 kV; without it U_n), X_Q = 1.1·U_n²/S″_k, the upstream impedance Z_up,m = m·(X_T + X_Q)·(R/X + j) and
-the impedance of the HV network Z_HV,m = m·X_Q·(R/X + j) (for the corrected instrument of V3). The earth capacitance
-C_E = I_C/(3·ω₁·U_LE) and the operating capacitance C_1 give the parallel resonance of the busbar, m_r = √(X_C1/X_up)
-with X_C1 = 1/(ω₁·C_1). Above about m_r the positive and negative sequence are capacitive in the fault loop and the
-classical estimate V0 lies above the current; below m_r they are inductive, partly cancel the capacitive zero
-sequence, and the current can exceed V0 severalfold.
+The HV network as the short-circuit calculation delivers it: R and X at the fundamental, computed with the voltage
+factor c = 1.1 of IEC 60909-0 (Z_Q = c·U_nQ²/S″_kQ) and referred to the MV side (`R_HV`, `X_HV`). The reactance rises
+with the order, X_m = m·X; for the resistance there is no rule that always holds, so `RESISTANCE` states yours:
+`"constant"` (R_m = R, the lower limit) or `"proportional"` (R_m = m·R, R/X as at the fundamental). The choice matters
+most near the resonances of the busbar, where the damping sets the current. The transformer comes from its rating
+plate, X_T = u_k·U_rT²/S_rT with the rated voltage U_rT of the MV winding (`U_RT`, e.g. 21 kV; without it U_n) and its
+resistance `R_T` under the same rule, or from the recordings (Kirchhoff's voltage law across the transformer,
+`Z_T_FROM_RECORDINGS`; without the rating plate always). The upstream impedance is Z_up,m = Z_T,m + Z_HV,m; Z_HV also
+corrects the instrument of V3 (section 3).
 ''', '''
-## 2 · Netzdaten und Resonanz
+## 2 · Netzdaten – die Vorimpedanz bei den Ordnungen
 
-Aus Typschild und Kurzschlussleistung: X_T = u_k·U_rT²/S_rT mit der Bemessungsspannung U_rT der MS-Wicklung (`U_RT`,
-z. B. 21 kV; ohne Angabe U_n), X_Q = 1,1·U_n²/S″_k, die Vorimpedanz Z_vor,m = m·(X_T + X_Q)·(R/X + j) und die Impedanz
-des HS-Netzes Z_HS,m = m·X_Q·(R/X + j) (für das korrigierte Instrument von V3). Die Erdkapazität C_E = I_C/(3·ω₁·U_LE)
-und die Betriebskapazität C_1 ergeben die Parallelresonanz der Sammelschiene, m_r = √(X_C1/X_vor) mit X_C1 =
-1/(ω₁·C_1). Oberhalb etwa m_r sind Mit- und Gegensystem in der Fehlerschleife kapazitiv, und die klassische
-Abschätzung V0 liegt über dem Strom; unterhalb m_r sind sie induktiv, heben das kapazitive Nullsystem teilweise auf,
-und der Strom kann V0 um ein Mehrfaches übersteigen.
+Das HS-Netz, wie die Kurzschlussrechnung es liefert: R und X bei der Grundschwingung, gerechnet mit dem Spannungsfaktor
+c = 1,1 der IEC 60909-0 (Z_Q = c·U_nQ²/S″_kQ) und bezogen auf die MS-Seite (`R_HV`, `X_HV`). Die Reaktanz steigt mit
+der Ordnung, X_m = m·X; für die Resistanz gibt es keine Regel, die immer gilt, deshalb nennt `RESISTANCE` Ihre:
+`"constant"` (R_m = R, die Untergrenze) oder `"proportional"` (R_m = m·R, R/X wie bei der Grundschwingung). Die Wahl
+wirkt am stärksten nahe den Resonanzen der Sammelschiene, wo die Dämpfung den Strom bestimmt. Der Trafo kommt vom
+Typschild, X_T = u_k·U_rT²/S_rT mit der Bemessungsspannung U_rT der MS-Wicklung (`U_RT`, z. B. 21 kV; ohne Angabe U_n)
+und seiner Resistanz `R_T` nach derselben Regel, oder aus den Aufzeichnungen (Maschenregel über den Trafo,
+`Z_T_FROM_RECORDINGS`; ohne Typschild immer). Die Vorimpedanz ist Z_vor,m = Z_T,m + Z_HS,m; Z_HS korrigiert auch das
+Instrument von V3 (Abschnitt 3).
 ''')),
-        code('''def path_in_work_folder(p):
-    p = Path(p)
-    return p if p.is_absolute() else WORK_FOLDER / p
+        code(first + '''
+W = api.WithoutFault(WS, api.WithoutFaultSettings.from_variables(globals()))
+api.show(W.step("network_data"))
+Z_HV, Z_T, Z_UP = W.z_hv, W.z_t, W.z_up      ''' + t("# per order in Ω", "# je Ordnung in Ω")),
+        keyed("upstream-text", md(t('''
+### Check of the upstream impedance – a variation driven from the MV side
 
+Where the sources of the MV network drive the variation (small `hv_share` in section 3), busbar voltage and
+transformer current vary by ΔU = −Z_up·ΔI: such a recording measures the upstream impedance and, with the HV voltage,
+the HV network – a check of the network data above. `UPSTREAM_RECORDINGS` names these recordings (file names).
+''', '''
+### Kontrolle der Vorimpedanz – eine vom MS-Netz getriebene Schwankung
 
-if DEMO:                         ''' + t("# demo: a measuring day – six recordings of one minute, the share of the HV side falls towards noon",
-                                        "# Demo: ein Messtag – sechs Aufzeichnungen von einer Minute, der HS-Anteil fällt zum Mittag") + '''
-    folder = path_in_work_folder(Path(RECORDINGS).parent)
-    folder.mkdir(parents=True, exist_ok=True)
-    z_mv = {m: 1 / complex(g, m * 2 * np.pi * 50.0 * 65e-6) for m, g in ((5, 0.07), (7, 0.09))}   ''' + t("# the truth of the demo", "# die Wahrheit der Demo") + '''
-    for k, (hour, hv, mv) in enumerate(((2, 0.10, 0.05), (6, 0.08, 0.07), (10, 0.04, 0.10), (12, 0.02, 0.13),
-                                        (16, 0.05, 0.09), (22, 0.09, 0.06))):
-        cfg = folder / ("TRU_%02dh_10_000kHz.cfg" % hour)
-        if not cfg.exists():
-            demo.make_undisturbed_transformer_recording(str(cfg), duration=60.0, Z_mv=z_mv, hv_fluctuation=hv,
-                                                        mv_fluctuation=mv, ct_angle_deg={5: 2.0, 7: 2.8},
-                                                        reference_clamp=(k == 0), seed=30 + k,
-                                                        start=datetime.datetime(2026, 3, 10, hour, 0),
-                                                        load_fluctuation=0.05)   ''' + t("# the load varies: Z_T of the fundamental", "# die Last schwankt: Z_T der Grundschwingung") + '''
-FILES = (sorted(WORK_FOLDER.glob(RECORDINGS)) if isinstance(RECORDINGS, str)
-         else [path_in_work_folder(p) for p in RECORDINGS])
-RECS, ROLES = [], []
-for f in FILES:                  ''' + t("# with the corrections of their campaign: factors and channel roles (corrections file)",
-                                        "# mit den Korrekturen ihrer Kampagne: Faktoren und Kanalrollen (Korrekturdatei)") + '''
-    rec_, roles_, corr_ = corrections.open_corrected(f, emit_warnings=False)
-    RECS.append(rec_); ROLES.append(roles_)
-    for h in corr_.hints:
-        print("ℹ", h)
-IVS = [(INTERVALS or {}).get(Path(f).name) for f in FILES]
-U_T = U_RT if U_RT is not None else U_N
-X_T = fc.transformer_reactance(U_K, S_RT, U_T) if None not in (U_K, S_RT, U_T) else None
-X_Q = fc.hv_network_reactance(S_K, U_N) if None not in (S_K, U_N) else None
-ZT_TABLE = None
-Z_T_REC = {}                     ''' + t("# transformer impedance per order from the recordings (natural sequence, reliable)",
-                                        "# Trafoimpedanz je Ordnung aus den Aufzeichnungen (natürliches Drehsystem, verlässlich)") + '''
-if RECS and (Z_T_FROM_RECORDINGS or (Z_T_FROM_RECORDINGS is None and X_T is None)):
-    ZT_TABLE = transformer.transformer_impedance(RECS, sorted({1, *ORDERS}), intervals=IVS, roles=ROLES, sign=SIGN)
-    display(Markdown("''' + t("**Transformer impedance from the recordings** (KVL across the transformer)",
-                              "**Trafoimpedanz aus den Aufzeichnungen** (Maschenregel über den Trafo)") + '''"))
-    show(ZT_TABLE[ZT_TABLE.natural_sequence][["order", "sequence", "windows", "R_T_Ohm", "X_T_Ohm", "X_T_per_order_Ohm",
-                                              "deviation_pct", "ratio", "ratio_angle_deg", "reliable"]])
-    for h in ZT_TABLE.attrs["hints"]:
-        print("ℹ", h)
-    Z_T_REC = {int(r.order): complex(r.R_T_Ohm, r.X_T_Ohm)
-               for r in ZT_TABLE[ZT_TABLE.natural_sequence & ZT_TABLE.reliable].itertuples()}
-    if X_T is not None and 1 in Z_T_REC:
-        print(i18n.format_text("''' + t("X_T from the nameplate {:.3f} Ω, from the recordings {:.3f} Ω ({:+.1f} %)",
-                                         "X_T aus dem Typschild {:.3f} Ω, aus den Aufzeichnungen {:.3f} Ω ({:+.1f} %)") + '''",
-                               X_T, Z_T_REC[1].imag, 100 * (Z_T_REC[1].imag / X_T - 1)))
-    if X_T is None and 1 in Z_T_REC:
-        X_T = Z_T_REC[1].imag
-X_UP = X_T + X_Q if None not in (X_T, X_Q) else None
-C_E = fc.earth_capacitance(I_C, U_LE) if None not in (I_C, U_LE) else None
-C1 = C_1 if C_1 is not None else (Q_C * C_E if None not in (Q_C, C_E) else None)
-M_R = fc.resonance_order(X_UP, C1) if X_UP and C1 else None
-Z_HV = {m: fc.at_order(X_Q, m, R_X_HV) for m in ORDERS} if None not in (X_Q, R_X_HV) else None
-Z_UP = {m: fc.at_order(X_UP, m, R_X_UP) for m in ORDERS} if None not in (X_UP, R_X_UP) else None
-if Z_T_REC and Z_HV and all(m in Z_T_REC for m in ORDERS) and Z_T_FROM_RECORDINGS is not False:
-    Z_UP = {m: Z_T_REC[m] + Z_HV[m] for m in ORDERS}   ''' + t("# measured transformer + HV network from S″_k",
-                                                            "# gemessener Trafo + HS-Netz aus S″_k") + '''
-NETWORK_DATA = pd.DataFrame([dict(X_T_Ohm=X_T, X_Q_Ohm=X_Q, X_up_Ohm=X_UP, C_E_uF=C_E * 1e6 if C_E else None,
-                                  C_1_uF=C1 * 1e6 if C1 else None, m_r=M_R)])
-show(NETWORK_DATA)
-if M_R:
-    show(pd.DataFrame([dict(order=m, f_Hz=50.0 * m, m_over_mr=m / M_R) for m in ORDERS]))
-NOT_SET = [n for n, v in (("U_N", U_N), ("U_LE", U_LE), ("I_C", I_C), ("U_K", U_K if not Z_T_REC else 0),
-                          ("S_RT", S_RT if not Z_T_REC else 0), ("S_K", S_K), ("R_X_UP", R_X_UP), ("R_X_HV", R_X_HV))
-           if v is None] + ([] if C1 else ["C_1 ''' + t("or", "oder") + ''' Q_C"])
-if NOT_SET:
-    print("''' + t("ℹ Not set (section 1): ", "ℹ Nicht gesetzt (Abschnitt 1): ") + '''" + ", ".join(NOT_SET) + "''' +
-             t(" – the methods that need them are left out.", " – die Verfahren, die sie brauchen, entfallen.") + '''")'''),
+Wo die Quellen des MS-Netzes die Schwankung treiben (kleiner `hv_share` in Abschnitt 3), ändern sich
+Sammelschienenspannung und Trafostrom um ΔU = −Z_vor·ΔI: Eine solche Aufzeichnung misst die Vorimpedanz und mit der
+HS-Spannung das HS-Netz – eine Kontrolle der Netzdaten oben. `UPSTREAM_RECORDINGS` nennt diese Aufzeichnungen
+(Dateinamen).
+'''))),
+        keyed("upstream", code('''api.show(W.step("upstream"))
+UPSTREAM_TABLE = W.upstream_table       ''' + t("# for your own analyses", "# für eigene Auswertungen"))),
         md(t('''
 ## 3 · V3 – the MV network from undisturbed recordings
 
@@ -2759,7 +1822,8 @@ Checks per recording: correlation between current and instrument (`corr_I_hv`), 
 real part, and the **share of the HV-driven variation** in the variance of the busbar voltage (`hv_share`). The share
 is what decides: where the MV side drives most of the variation the estimate drifts towards −Z_up, and neither the
 correlation nor the angle shows it. The share changes over the day (e.g. higher at night), so record at several times.
-The recordings that pass are pooled – the estimate for the forecast.
+The recordings that pass (`MIN_HV_SHARE`, your choice) are pooled – the estimate for the forecast. `SECTIONS_S` cuts
+long recordings into sections, each an entry of its own.
 ''', '''
 ## 3 · V3 – das MS-Netz aus ungestörten Aufzeichnungen
 
@@ -2774,144 +1838,41 @@ Prüfwerte je Aufzeichnung: Korrelation zwischen Strom und Instrument (`corr_I_h
 positivem Wirkanteil und der **Anteil der HS-getriebenen Schwankung** an der Varianz der Sammelschienenspannung
 (`hv_share`). Der Anteil entscheidet: Treibt das MS-Netz den größten Teil der Schwankung, rückt die Schätzung zu
 −Z_vor, und weder die Korrelation noch der Winkel zeigen das. Der Anteil ändert sich über den Tag (z. B. nachts höher),
-deshalb zu mehreren Zeiten aufzeichnen. Die bestandenen Aufzeichnungen werden zusammengefasst – die Schätzung für die
-Prognose.
+deshalb zu mehreren Zeiten aufzeichnen. Die bestandenen Aufzeichnungen (`MIN_HV_SHARE`, selbst festlegen) werden
+zusammengefasst – die Schätzung für die Prognose. `SECTIONS_S` teilt lange Aufzeichnungen in Abschnitte, jeder ein
+eigener Eintrag.
 ''')),
-        code('''CT_TABLE = V3_TABLE = V3_POOLED = None
-Z_MV = {}
-CT = CT_ANGLE
-if REFERENCE:
-    CT_TABLE = transformer.ct_angle_from_reference(str(path_in_work_folder(REFERENCE["recording"])),
-                                                   REFERENCE["channel"], REFERENCE["reference"], orders=ORDERS)
-    display(Markdown("''' + t("**Angle error of the current transformers** against the reference clamp",
-                              "**Winkelfehler der Stromwandler** gegen die Referenzzange") + '''"))
-    show(CT_TABLE)
-    CT = CT_TABLE
-if not FILES:
-    print("''' + t("ℹ V3 skipped – no recordings (RECORDINGS, section 1).",
-                   "ℹ V3 übersprungen – keine Aufzeichnungen (RECORDINGS, Abschnitt 1).") + '''")
-elif Z_UP is None or Z_HV is None:
-    print("''' + t("ℹ V3 skipped – the upstream impedance needs U_N, S_K, R_X_UP, R_X_HV and U_K, S_RT or the transformer "
-                     "from the recordings (section 1).",
-                   "ℹ V3 übersprungen – die Vorimpedanz braucht U_N, S_K, R_X_UP, R_X_HV und U_K, S_RT oder den Trafo aus den "
-                   "Aufzeichnungen (Abschnitt 1).") + '''")
-else:
-    V3_TABLE, V3_POOLED = transformer.mv_network_series(RECS, ORDERS, intervals=IVS, roles=ROLES, sign=SIGN, Z_hv=Z_HV,
-                                                        Z_up=Z_UP, ct_angle_deg=CT, min_hv_share=MIN_HV_SHARE,
-                                                        sequence=V3_SEQUENCE)
-    cols = ["recording", "start", "order", "sequence", "Z_Ohm", "Z_angle_deg", "G_S", "B_S", "corr_I_hv", "hv_share",
-            "reliable"]
-    display(Markdown("''' + t("**Per recording** (%s sequence; polarity of the currents: %+g)",
-                              "**Je Aufzeichnung** (%s Drehsystem; Polarität der Ströme: %+g)") + '''"
-                     % ("''' + t("natural", "natürliches") + '''" if V3_SEQUENCE == "natural" else "''' + t("the other", "das andere") + '''",
-                        V3_TABLE.attrs["sign"])))
-    show(V3_TABLE[cols])
-    for name, hints in V3_TABLE.attrs["hints"].items():
-        for h in hints:
-            print("ℹ %s: %s" % (name, h))
-    display(Markdown("''' + t("**Pooled estimate of the reliable recordings**",
-                              "**Zusammengefasste Schätzung der verlässlichen Aufzeichnungen**") + '''"))
-    show(V3_POOLED[["order", "sequence", "recordings", "Z_Ohm", "Z_angle_deg", "Z_low_Ohm", "Z_high_Ohm", "G_S", "B_S",
-                    "hv_share", "names"]])
-    Z_MV = {int(r.order): complex(r.R_Ohm, r.X_Ohm) for r in V3_POOLED.itertuples() if r.recordings}
-    if MIN_HV_SHARE is None:
-        print("''' + t("ℹ The share of the HV-driven variation (hv_share) is listed, not assessed – MIN_HV_SHARE is not "
-                       "set (section 1). Recordings in which the MV side drives most of the variation are then pooled too.",
-                       "ℹ Der Anteil der HS-getriebenen Schwankung (hv_share) ist gelistet, nicht bewertet – MIN_HV_SHARE "
-                       "ist nicht gesetzt (Abschnitt 1). Aufzeichnungen, in denen das MS-Netz den größten Teil der "
-                       "Schwankung treibt, werden dann mit zusammengefasst.") + '''")'''),
+        code('''api.show(W.step("v3"))
+V3_TABLE, V3_POOLED, Z_MV = W.v3_table, W.v3_pooled, W.z_mv   ''' + t(
+            "# per recording, pooled, Z_MV per order", "# je Aufzeichnung, gepoolt, Z_MS je Ordnung")),
         md(t('''
-## 4 · V0 to V3 side by side
+## 4 · Forecast V3 per order and fault impedance
 
-Per order and fault impedance: **V0** = 3·U_m/|Z_0,m + 3·Z_F| with the capacitive Z_0 from I_C and the coil;
-**V1** = 3·U_m/|2/G_max + Z_0,m + 3·Z_F|; **V2** the full fault loop 3·U_m/|Z_0 + Z_1 + Z_2 + 3·Z_F| with
-Z_1 = Z_2 = (1/Z_up + G + j·m·ω₁·C_1)⁻¹ and Z_0 with the damping `D` – as the series resistance d·X_C0, or with
-`Z0_DAMPING = "parallel"` as the conductance d/X_C0, which leaves hardly any damping at the orders and gives the
-larger current – the estimate with `G` and the
-envelope (largest current) over `G_RANGE`, there without damping of the zero sequence; **V3** the same loop with the
-MV network measured (section 3). With `V0_RATIO` the column `V0_rule_A` doubles V0 below m/m_r < `V0_RATIO`. The rows
-`I_H` are √Σ I_m² over the orders of the table.
+The fault loop at the busbar per order, I_m = 3·U_m/|Z_0,m + Z_1,m + Z_2,m + 3·Z_F|, with Z_1 = Z_2 =
+(1/Z_up + 1/Z_MV)⁻¹ – the upstream impedance of section 2 parallel to the MV network of section 3 – and the capacitive
+Z_0 from I_C with the coil and the damping `D`: as the series resistance d·X_C0, or with `Z0_DAMPING = "parallel"` as
+the conductance d/X_C0, which leaves hardly any damping at the orders and gives the larger current. The rows `I_H` hold
+√Σ I_m² over the orders of the table, with `FUNDAMENTAL_A` also `I_1` and I_RES = √(I_1² + I_H²); `ZERO_SEQUENCE_A`
+adds currents of the zero sequence of your own (rows `given`), `TRANSFER_IMPEDANCE` the earth potential rise
+U_E = I_m·|T_n| of a station. With `QUANTILE` every reliable recording or section gives its own V3 and the quantile
+over them – the state of the network changes over the day and the year.
 ''', '''
-## 4 · V0 bis V3 nebeneinander
+## 4 · Prognose V3 je Ordnung und Fehlerimpedanz
 
-Je Ordnung und Fehlerimpedanz: **V0** = 3·U_m/|Z_0,m + 3·Z_F| mit dem kapazitiven Z_0 aus I_C und der Spule;
-**V1** = 3·U_m/|2/G_max + Z_0,m + 3·Z_F|; **V2** die volle Fehlerschleife 3·U_m/|Z_0 + Z_1 + Z_2 + 3·Z_F| mit
-Z_1 = Z_2 = (1/Z_vor + G + j·m·ω₁·C_1)⁻¹ und Z_0 mit der Dämpfung `D` – als Reihenwiderstand d·X_C0 oder mit
-`Z0_DAMPING = "parallel"` als Leitwert d/X_C0, der bei den Ordnungen kaum Dämpfung lässt und den größeren Strom
-ergibt – die Schätzung mit `G` und die
-Hüllkurve (größter Strom) über `G_RANGE`, dort ohne Dämpfung des Nullsystems; **V3** dieselbe Schleife mit dem
-gemessenen MS-Netz (Abschnitt 3). Mit `V0_RATIO` verdoppelt die Spalte `V0_Regel_A` den Wert von V0 unterhalb
-m/m_r < `V0_RATIO`. Die Zeilen `I_H` sind √Σ I_m² über die Ordnungen der Tabelle.
+Die Fehlerschleife an der Sammelschiene je Ordnung, I_m = 3·U_m/|Z_0,m + Z_1,m + Z_2,m + 3·Z_F|, mit Z_1 = Z_2 =
+(1/Z_vor + 1/Z_MS)⁻¹ – die Vorimpedanz aus Abschnitt 2 parallel zum MS-Netz aus Abschnitt 3 – und dem kapazitiven Z_0
+aus I_C mit der Spule und der Dämpfung `D`: als Reihenwiderstand d·X_C0 oder mit `Z0_DAMPING = "parallel"` als Leitwert
+d/X_C0, der bei den Ordnungen kaum Dämpfung lässt und den größeren Strom ergibt. Die Zeilen `I_H` enthalten √Σ I_m²
+über die Ordnungen der Tabelle, mit `FUNDAMENTAL_A` auch `I_1` und I_RES = √(I_1² + I_H²); `ZERO_SEQUENCE_A` fügt
+eigene Ströme des Nullsystems hinzu (Zeilen `given`), `TRANSFER_IMPEDANCE` die Erdungsspannung U_E = I_m·|T_n| einer
+Station. Mit `QUANTILE` ergibt jede verlässliche Aufzeichnung bzw. jeder Abschnitt ein eigenes V3 und das Quantil
+darüber – der Zustand des Netzes ändert sich über den Tag und das Jahr.
 ''')),
-        code('''COMPARISON = None
-PQ = None
-if PQ_FILES:                           ''' + t("# PQ measurement of the busbar: quantile per order (largest loop/√3 or largest phase) × factor",
-                                           "# PQ-Messung der Sammelschiene: Quantil je Ordnung (größte Schleife/√3 bzw. größter Leiter) × Faktor") + '''
-    files = [WORK_FOLDER / p for p in ([PQ_FILES] if isinstance(PQ_FILES, (str, Path)) else PQ_FILES)]
-    PQ = pq.assess(pq.read(files, timezone=PQ_TIMEZONE), quantile=PQ_QUANTILE,
-                   **(dict(factors=PQ_FACTORS) if PQ_FACTORS else dict(factor=PQ_SAFETY_FACTOR)))
-    print(PQ.summary())
-    for h in PQ.hints:
-        print("ℹ", h)
-    if PQ.valid:
-        VOLTAGES = PQ.voltages() if PQ.reference == "LE" else {m: u / 3 ** 0.5 for m, u in PQ.voltages().items() if m % 3}
-        print(i18n.format_text("''' + t("VOLTAGES from the PQ measurement (quantile × {:g}, line-to-earth or line-to-line/√3): {}",
-                                         "VOLTAGES aus der PQ-Messung (Quantil × {:g}, Leiter-Erde bzw. Leiter-Leiter/√3): {}") + '''", PQ.factor,
-                               ", ".join(i18n.format_text("{}: {:.1f} V", m, VOLTAGES[m]) for m in ORDERS if m in VOLTAGES)))
-    else:
-        print("''' + t("⚠ The PQ measurement is not valid for the assessment (gapless values shorter than every duration of PQ_FACTORS) – no voltages from it; VOLTAGES of section 1 stays.",
-                       "⚠ Die PQ-Messung ist für die Bewertung nicht gültig (lückenlose Werte kürzer als jede Dauer von PQ_FACTORS) – keine Spannungen daraus; VOLTAGES aus Abschnitt 1 bleibt.") + '''")
-if VOLTAGES is None:
-    print("''' + t("ℹ No forecast – VOLTAGES is not set (section 1).",
-                   "ℹ Keine Prognose – VOLTAGES ist nicht gesetzt (Abschnitt 1).") + '''")
-elif None in (U_LE, I_C) or Z_UP is None:
-    print("''' + t("ℹ No forecast – network data missing (section 2).",
-                   "ℹ Keine Prognose – Netzdaten fehlen (Abschnitt 2).") + '''")
-else:
-    COMPARISON = fc.estimates_without_fault({m: VOLTAGES[m] for m in ORDERS if m in VOLTAGES}, I_C, U_LE, Z_UP,
-                                            Z_F=tuple(Z_F), I_L=I_L, d=D or 0.0, C_1=C1, m_r=M_R, G_max=G_MAX,
-                                            G=G, G_range=G_RANGE, Z_mv=Z_MV or None,
-                                            damping=globals().get("Z0_DAMPING", "series"))
-    if V0_RATIO is not None and M_R:
-        rule = [v * (2.0 if isinstance(o, (int, np.integer)) and o / M_R < V0_RATIO else 1.0)
-                for o, v in zip(COMPARISON.order, COMPARISON.V0_A)]
-        COMPARISON.insert(list(COMPARISON.columns).index("V0_A") + 1, "V0_rule_A", rule)
-        for zf in COMPARISON.Z_F_Ohm.unique():      ''' + t("# I_H of the rule: √Σ over the orders",
-                                                                "# I_H der Regel: √Σ über die Ordnungen") + '''
-            part = (COMPARISON.Z_F_Ohm == zf) & (COMPARISON.order != "I_H")
-            COMPARISON.loc[(COMPARISON.Z_F_Ohm == zf) & (COMPARISON.order == "I_H"), "V0_rule_A"] = \\
-                float(np.sqrt((COMPARISON.loc[part, "V0_rule_A"] ** 2).sum()))
-    show(COMPARISON)
-    names = {"V0_A": "V0", "V0_rule_A": "''' + t("V0 rule", "V0 Regel") + '''", "V1_A": "V1", "V2_A": "V2",
-             "V2_envelope_A": "''' + t("V2 envelope", "V2 Hüllkurve") + '''", "V3_A": "V3"}
-    methods = [c for c in names if c in COMPARISON.columns]
-    for zf in COMPARISON.Z_F_Ohm.unique():
-        h = COMPARISON[(COMPARISON.Z_F_Ohm == zf) & (COMPARISON.order == "I_H")].iloc[0]
-        text = ", ".join(i18n.format_text("{} {:.1f} A", names[c], h[c]) for c in methods)
-        if FUNDAMENTAL_A is not None:
-            text += " · I_RES: " + ", ".join(i18n.format_text("{} {:.1f} A", names[c], float(np.hypot(FUNDAMENTAL_A, h[c])))
-                                             for c in methods)
-        print(i18n.format_text("Z_F = {:g} Ω – I_H: ", zf) + text)
-        if LIMITS and FUNDAMENTAL_A is not None:
-            for limit in LIMITS:
-                over = [names[c] for c in methods if np.hypot(FUNDAMENTAL_A, h[c]) > limit]
-                print(i18n.format_text("   I_RES ''' + t("above", "über") + ''' {:g} A: ", limit) + (", ".join(over) or "–"))
-    if FUNDAMENTAL_A is None:
-        print("''' + t("ℹ I_RES not computed – FUNDAMENTAL_A is not set (section 1).",
-                       "ℹ I_RES nicht gerechnet – FUNDAMENTAL_A ist nicht gesetzt (Abschnitt 1).") + '''")'''),
+        code('''api.show(W.step("estimate"))
+FORECAST, SERIES, QUANTILES = W.comparison, W.series, W.quantiles   ''' + t(
+            "# for your own analyses", "# für eigene Auswertungen")),
         md(t("## 5 · Export the tables", "## 5 · Tabellen exportieren")),
-        code('''OUT = Path(fc.forecast_folder(WORK_FOLDER, NETWORK))
-TABLES = {"forecast_network_data": NETWORK_DATA, "forecast_transformer": ZT_TABLE, "forecast_ct_angle": CT_TABLE,
-          "forecast_v3_recordings": V3_TABLE,
-          "forecast_v3": V3_POOLED, "forecast_without_fault": COMPARISON}
-TABLES = {k: v for k, v in TABLES.items() if v is not None and len(v) and v.notna().any().any()}
-if TABLES:
-    paths = report.export_tables(TABLES, str(OUT), prefix=report.slug(NETWORK) + "_without_fault_",
-                                 formats=("csv", "md"))
-    print("''' + t("%d table files in %s", "%d Tabellen-Dateien in %s") + '''" % (len(paths), OUT))
-else:
-    print("''' + t("ℹ Nothing to export – no network data, recordings or voltages (section 1).",
-                   "ℹ Nichts zu exportieren – keine Netzdaten, Aufzeichnungen oder Spannungen (Abschnitt 1).") + '''")'''),
+        code('''api.show(W.step("export"))'''),
     ]
     return _notebook(cells, lang, WITHOUT_FAULT_NAMES[lang])
 
