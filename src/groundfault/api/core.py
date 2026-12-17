@@ -35,8 +35,17 @@ import pandas as pd
 
 from .. import i18n, legacy
 
-__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "WorkflowSettings", "options", "capture", "show",
-           "svg"]
+__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "WorkflowSettings", "options", "Range", "ranges",
+           "INTERVAL_FIELDS", "capture", "show", "svg"]
+
+i18n.register({
+    "api.out_of_range": {
+        "en": "{name}={value} is outside its range ({range})",
+        "de": "{name}={value} liegt außerhalb des zulässigen Bereichs ({range})"},
+    "api.interval_order": {
+        "en": "{name}={value} is no interval: two times in s, the start at 0 or later and before the end",
+        "de": "{name}={value} ist kein Bereich: zwei Zeiten in s, der Anfang ab 0 und vor dem Ende"},
+})
 
 LEVELS = ("info", "success", "warning", "error")
 """Levels of a [`Message`][groundfault.api.Message], from the plain hint to the error."""
@@ -262,6 +271,84 @@ def options(cls: type) -> Dict[str, Tuple[Any, ...]]:
     return found
 
 
+@dataclass(frozen=True)
+class Range:
+    """The range of a number: ``low`` and ``high`` (None: no bound) and whether each bound itself is a value.
+
+    Examples
+    --------
+    >>> Range(0.0, 1.0, low_included=False).text, Range(0.0, 1.0, low_included=False).holds(1.0)
+    ('> 0 … ≤ 1', True)
+    """
+
+    low: Optional[float] = None
+    high: Optional[float] = None
+    low_included: bool = True
+    high_included: bool = True
+
+    def holds(self, value: float) -> bool:
+        """Whether ``value`` lies in the range (NaN never does)."""
+        above = self.low is None or (value >= self.low if self.low_included else value > self.low)
+        below = self.high is None or (value <= self.high if self.high_included else value < self.high)
+        return bool(above and below)
+
+    @property
+    def text(self) -> str:
+        """The range in symbols: ``"≥ 0"``, ``"> 0 … ≤ 1"``."""
+        parts = []
+        if self.low is not None:
+            parts.append("%s %g" % ("≥" if self.low_included else ">", self.low))
+        if self.high is not None:
+            parts.append("%s %g" % ("≤" if self.high_included else "<", self.high))
+        return " … ".join(parts)
+
+
+_NOT_NEGATIVE, _POSITIVE = Range(0.0), Range(0.0, low_included=False)
+_SHARE, _FRACTION = Range(0.0, 1.0, low_included=False), Range(0.0, 1.0, low_included=False, high_included=False)
+
+_RANGES: Dict[str, Range] = {
+    **dict.fromkeys(("z_fault", "z_f", "d", "r_hv", "x_hv", "r_t", "i_l", "fundamental_a", "min_current_a",
+                     "thd95_percent"), _NOT_NEGATIVE),
+    **dict.fromkeys(("z_e", "z_e_max", "limits", "u_tp", "f_factor", "reference_current", "pq_safety_factor", "u_n",
+                     "u_le", "u_rt", "s_rt", "u_k", "i_c", "fs_override", "f_nominal", "sections_s", "max_gap_ms",
+                     "loo_limit_pct", "loo_limit_a"), _POSITIVE),
+    **dict.fromkeys(("pq_quantile", "quantile"), _SHARE),
+    **dict.fromkeys(("tolerance_coverage", "tolerance_confidence"), _FRACTION),
+    **dict.fromkeys(("uncertainty_i", "uncertainty_u"), Range(0.0, 1.0, high_included=False)),
+    "min_hv_share": Range(0.0, 1.0),
+}
+"""Ranges of the numbers by field name – a name stands for the same quantity in every settings class: an impedance
+and a current are not negative, a voltage, a limit and a factor are positive, a quantile is a share of 1."""
+
+INTERVAL_FIELDS = frozenset({"steady_state", "pre_fault", "post_fault", "rest", "zero"})
+"""Fields that take an interval ``(t0, t1)`` in s: the start at 0 or later and before the end."""
+
+
+def ranges(cls: type) -> Dict[str, Range]:
+    """The fields of a settings class whose numbers have a range, with it (a tuple of numbers: each of them).
+
+    The settings check them when they are made; a front end reads them to refuse an input at its field.
+
+    Examples
+    --------
+    >>> from groundfault.api import MeasurementSettings, ranges
+    >>> ranges(MeasurementSettings)["z_fault"].text, ranges(MeasurementSettings)["pq_quantile"].text
+    ('≥ 0', '> 0 … ≤ 1')
+    """
+    return {f.name: _RANGES[f.name] for f in dataclasses.fields(cls) if f.name in _RANGES}
+
+
+def _numbers(value: Any) -> Tuple[float, ...]:
+    """The numbers of a field value: the number itself or those of a tuple or list; nothing for other values."""
+    if isinstance(value, bool) or value is None:
+        return ()
+    if isinstance(value, (int, float)):
+        return (float(value),)
+    if isinstance(value, (tuple, list)):
+        return tuple(float(v) for v in value if isinstance(v, (int, float)) and not isinstance(v, bool))
+    return ()
+
+
 S = TypeVar("S", bound="WorkflowSettings")
 
 
@@ -270,12 +357,25 @@ class WorkflowSettings:
 
     A field is named like the variable of the notebook in lower case. A field that takes named values (see
     [`options`][groundfault.api.options]) is checked when the settings are made: an unknown value raises at once, and
-    a former value of the predecessor tool names its current one.
+    a former value of the predecessor tool names its current one. So is a number outside the range of its quantity
+    ([`ranges`][groundfault.api.ranges]) – a negative impedance, a quantile above 1 – and an analysis interval that
+    does not run forward ([`INTERVAL_FIELDS`][groundfault.api.INTERVAL_FIELDS]).
     """
 
     def __post_init__(self) -> None:
         for name, allowed in options(type(self)).items():
             legacy.check_option(name, getattr(self, name), allowed)
+        for name, allowed_range in ranges(type(self)).items():
+            for number in _numbers(getattr(self, name)):
+                if not allowed_range.holds(number):
+                    raise ValueError(i18n.tr("api.out_of_range", name=name, value=getattr(self, name),
+                                             range=allowed_range.text))
+        for f in dataclasses.fields(self):                    # type: ignore[arg-type]
+            value = getattr(self, f.name)
+            if f.name in INTERVAL_FIELDS and value is not None:
+                times = _numbers(value)
+                if len(times) != 2 or len(times) != len(value) or not 0.0 <= times[0] < times[1]:
+                    raise ValueError(i18n.tr("api.interval_order", name=f.name, value=value))
 
     @classmethod
     def from_variables(cls: Type[S], variables: Mapping[str, Any], **changes: Any) -> S:

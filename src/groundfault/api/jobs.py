@@ -6,6 +6,8 @@ A user interface has one rule for long work: the event loop that draws the windo
 [`JobHandle`][groundfault.api.JobHandle] that a timer of the interface polls ([`JobHandle.status`] is plain data).
 The runner works through its jobs one after another: the library keeps state per process (the figures of the report
 draw with ``matplotlib.pyplot``), so two evaluations never run at the same time – a second job waits as ``"queued"``.
+For the same reason the runner switches Matplotlib to the backend without a window (``agg``) when its first job
+starts: a window backend (macOS, Tk, Qt) makes its figures in the main thread only.
 
 Language
 --------
@@ -199,6 +201,16 @@ class JobHandle:
         self._finished.set()
 
 
+def _draw_without_a_window() -> None:
+    """Switch Matplotlib to the backend without a window (``agg``) – called once in the worker thread.
+
+    A window backend (``macosx``, Tk, Qt) creates its figure managers in the main thread only; the first figure of a
+    job would raise there. The figures of a step are kept as SVG text or written to files, never shown in a window.
+    """
+    import matplotlib.pyplot as plt
+    plt.switch_backend("agg")
+
+
 class JobRunner:
     """Runs jobs one after another in a worker thread.
 
@@ -209,7 +221,8 @@ class JobRunner:
     """
 
     def __init__(self, keep: int = 100) -> None:
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="groundfault-job")
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="groundfault-job",
+                                            initializer=_draw_without_a_window)
         self._ids = itertools.count(1)
         self._jobs: List[JobHandle] = []
         self._keep = keep

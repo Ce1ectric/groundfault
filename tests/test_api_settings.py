@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """The settings of the workflows: a text option names its values in its annotation (``Literal``) – the GUI offers
-them as a choice – and they are the values the library checks; the demo values are those of the notebooks."""
+them as a choice – and they are the values the library checks; a number has the range of its quantity; the demo
+values are those of the notebooks."""
 import dataclasses
 
 import pytest
 
 import groundfault as gf
 from groundfault import dsp, earthing, equivalent_source, evaluation, formulas
-from groundfault.api import (CampaignSettings, EvolvingFaultSettings, MeasurementSettings, NetworkModelSettings,
-                             WithoutFaultSettings, demo_measurements, options)
+from groundfault.api import (INTERVAL_FIELDS, CampaignSettings, EvolvingFaultSettings, MeasurementSettings,
+                             NetworkModelSettings, WithoutFaultSettings, demo_measurements, options, ranges)
 from groundfault.forecast import model, network_data
 
 SETTINGS = [MeasurementSettings, CampaignSettings, WithoutFaultSettings, NetworkModelSettings, EvolvingFaultSettings,
@@ -66,3 +67,40 @@ def test_the_demo_of_a_campaign_is_that_of_the_notebook():
     de = CampaignSettings.demo_values("de", z_e=None)
     assert de.measurements == demo_measurements("de") and de.z_e is None
     assert de.pq_files == ("1_Rohdaten/PQ/UW_PQ_Export.csv",) and de.report["places"]["UW"] == "Demo-Umspannwerk"
+
+
+@pytest.mark.parametrize("cls, values", [
+    (MeasurementSettings, dict(z_fault=-3.0)),                       # an additional impedance is a resistance
+    (MeasurementSettings, dict(limits=(60.0, -90.0))),
+    (MeasurementSettings, dict(u_tp=0.0)),
+    (MeasurementSettings, dict(pq_quantile=1.5)),
+    (MeasurementSettings, dict(steady_state=(4.4, 2.6))),            # the end before the start
+    (MeasurementSettings, dict(pre_fault=(-0.2, 1.8))),
+    (MeasurementSettings, dict(post_fault=(7.0,))),                  # half an interval
+    (CampaignSettings, dict(z_e=-1.0)),
+    (WithoutFaultSettings, dict(z_f=(0.0, -2.5))),
+    (WithoutFaultSettings, dict(u_n=0.0)),
+    (NetworkModelSettings, dict(tolerance_coverage=1.0)),
+    (NetworkModelSettings, dict(z_f=-1.0)),
+])
+def test_a_value_outside_its_physical_range_is_refused_when_the_settings_are_made(cls, values):
+    with pytest.raises(ValueError, match=next(iter(values))):
+        cls(**values)
+
+
+def test_the_ranges_of_a_settings_class_are_public_data():
+    """A front end reads the ranges to check an input before a run; the library checks them all the same."""
+    found = ranges(MeasurementSettings)
+    assert found["z_fault"].text == "≥ 0" and found["z_fault"].holds(0.0) and not found["z_fault"].holds(-0.1)
+    assert found["u_tp"].text == "> 0" and not found["u_tp"].holds(0.0)
+    assert found["pq_quantile"].text == "> 0 … ≤ 1" and found["pq_quantile"].holds(1.0)
+    assert set(found) <= {f.name for f in dataclasses.fields(MeasurementSettings)}
+    assert "steady_state" in INTERVAL_FIELDS and "steady_state" not in found
+
+
+@pytest.mark.parametrize("cls", SETTINGS, ids=lambda c: c.__name__)
+def test_the_defaults_and_the_demo_values_lie_in_their_ranges(cls):
+    if cls is gf.Settings:
+        return
+    cls()
+    cls.demo_values()

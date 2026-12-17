@@ -13,7 +13,8 @@ and the texts around the tables. This package holds that orchestration once, fre
 
 The package is optional and not loaded by ``import groundfault`` (``from groundfault import api``).
 """
-from .core import LEVELS, Figure, Message, Step, Table, Text, WorkflowSettings, capture, options, show, svg
+from .core import (INTERVAL_FIELDS, LEVELS, Figure, Message, Range, Step, Table, Text, WorkflowSettings, capture,
+                   options, ranges, show, svg)
 from .campaign import CAMPAIGN_STEPS, Campaign, CampaignSettings, demo_measurements, measurements_from_results
 from .evolving import EVOLVING_FAULT_STEPS, EvolvingFault, EvolvingFaultSettings
 from .measurement import MEASUREMENT_STEPS, Measurement, MeasurementSettings
@@ -22,7 +23,8 @@ from .network_model import NETWORK_MODEL_STEPS, NetworkModelSettings, NetworkMod
 from .without_fault import WITHOUT_FAULT_STEPS, WithoutFault, WithoutFaultSettings
 from .workspace import DEMO_CAMPAIGN, DEMO_DATABASE, Workspace
 
-__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "WorkflowSettings", "options", "capture", "show",
+__all__ = ["LEVELS", "Text", "Message", "Table", "Figure", "Step", "WorkflowSettings", "options", "Range", "ranges",
+           "INTERVAL_FIELDS", "capture", "show",
            "svg",
            "JobCancelled", "JobFailed", "Progress", "JobStatus", "JobContext", "JobHandle", "JobRunner",
            "Workspace", "DEMO_CAMPAIGN", "DEMO_DATABASE", "MeasurementSettings", "Measurement", "MEASUREMENT_STEPS",

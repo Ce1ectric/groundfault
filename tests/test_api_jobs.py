@@ -131,3 +131,17 @@ def test_after_shutdown_no_job_is_accepted():
     r.shutdown()
     with pytest.raises(RuntimeError):
         r.submit(lambda: None)
+
+
+def test_a_job_draws_without_a_window(runner):
+    """A window backend of Matplotlib (macOS, Tk, Qt) makes its figures in the main thread only, so a job draws
+    with the backend without a window – whatever the session was started with."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    before = matplotlib.get_backend()
+    plt.switch_backend("svg")                                   # anything but the backend of the jobs
+    try:
+        assert runner.submit(matplotlib.get_backend).result(timeout=10).lower() == "agg"
+    finally:
+        plt.switch_backend(before)
