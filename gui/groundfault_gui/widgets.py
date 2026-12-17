@@ -88,13 +88,24 @@ def rows(frame: pd.DataFrame, language: str) -> List[Dict[str, Any]]:
             for record in shown.itertuples(index=False, name=None)]
 
 
+#: Unit suffixes of the column names of groundfault and the unit a header shows.
+HEADER_UNITS = {"A": "A", "V": "V", "kV": "kV", "Ohm": "Ω", "ohm": "Ω", "deg": "°", "s": "s", "ms": "ms",
+                "pct": "%", "proz": "%", "hz": "Hz", "Hz": "Hz", "W": "W", "kW": "kW", "var": "var", "kvar": "kvar",
+                "VA": "VA", "m": "m", "km": "km", "uF": "µF"}
+
+#: Characters of a text cell that set the width of its column (a longer text is cut, the column can be widened).
+MAX_CELL_CHARACTERS = 44
+
+
 def header_text(label: str) -> str:
     """
-    A column label as a grid header: it may wrap after an underscore.
+    A column label as a grid header: its unit in words, and it may wrap after an underscore.
 
-    The column names of groundfault are words joined by underscores
-    (``Fehlerwiderstand_Ohm``); a zero-width space after each underscore lets
-    a narrow header wrap there instead of inside a word.
+    The column names of groundfault end with their unit (``Fehlerwiderstand_Ohm``,
+    ``U_E_V``); the header writes it as a reader expects it
+    (``Fehlerwiderstand in Ω``). The symbol in front keeps its underscores,
+    and a zero-width space after each lets a narrow header wrap there instead
+    of inside a word.
 
     Parameters
     ----------
@@ -104,19 +115,36 @@ def header_text(label: str) -> str:
     Returns
     -------
     str
-        The header; without the zero-width spaces it is ``label``.
+        The header.
 
     Examples
     --------
-    >>> header_text("U_E_V").replace("\u200b", "")
-    'U_E_V'
+    >>> header_text("U_E_V").replace("\u200b", ""), header_text("Fehlerwiderstand_Ohm"), header_text("Z_s")
+    ('U_E in V', 'Fehlerwiderstand in Ω', 'Z_\u200bs')
     """
+    stem, _, suffix = label.rpartition("_")
+    unit = HEADER_UNITS.get(suffix)
+    if stem and unit and not (len(stem) == 1 and suffix in ("s", "m")):       # U_s, U_m: an index, not a unit
+        return stem.replace("_", "_\u200b") + " in " + unit
     return label.replace("_", "_\u200b")
+
+
+def _content_width(values: Any, numeric: bool) -> int:
+    """The width in pixels the cells of a column need: a number its digits, a text its longest value."""
+    if numeric:
+        return 8 * 9 + 32
+    longest = max((len(str(v)) for v in values if v is not None and not (isinstance(v, float) and math.isnan(v))),
+                  default=0)
+    return 8 * min(longest, MAX_CELL_CHARACTERS) + 32
 
 
 def column_defs(frame: pd.DataFrame, language: str, digits: int = DIGITS) -> List[Dict[str, Any]]:
     """
     Column definitions of a grid: headers in ``language``, numbers formatted in the browser.
+
+    A column is at least as wide as its longest word in the header and as
+    its cells need; a table wider than the page scrolls sideways instead of
+    cutting its cells.
 
     Parameters
     ----------
@@ -133,15 +161,19 @@ def column_defs(frame: pd.DataFrame, language: str, digits: int = DIGITS) -> Lis
         AG Grid column definitions; ``field`` is the English column name.
     """
     locale = "de-DE" if language == "de" else "en-US"
+    shown = gf_i18n.localize(frame.reset_index(drop=True), language)          # the codes as the cells show them
     out = []
-    for column in frame.columns:
-        header = str(gf_i18n.column_label(str(column), language))
-        definition: Dict[str, Any] = {"field": str(column), "headerName": header_text(header), "sortable": True,
-                                      "resizable": True, "minWidth": header_min_width(header)}
+    for position, column in enumerate(frame.columns):
+        header = header_text(str(gf_i18n.column_label(str(column), language)))
         dtype = frame[column].dtype
+        numeric = pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_complex_dtype(dtype)
+        width = max(header_min_width(header.replace("\u200b", "")),
+                    _content_width(shown.iloc[:, position], numeric and not pd.api.types.is_bool_dtype(dtype)))
+        definition: Dict[str, Any] = {"field": str(column), "headerName": header, "sortable": True,
+                                      "resizable": True, "minWidth": width}
         if pd.api.types.is_bool_dtype(dtype):
             definition["cellDataType"] = "boolean"
-        elif pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_complex_dtype(dtype):
+        elif numeric:
             definition["type"] = "numericColumn"
             definition[":valueFormatter"] = number_formatter(locale, digits)
         else:                                                  # words, or numbers and words (an order and "I_H"):

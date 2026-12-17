@@ -72,7 +72,9 @@ def _serve(arguments, log_path: Path, python: str = sys.executable):
     # NiceGUI starts in its screen-test mode when it sees pytest's variables.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "NICEGUI_"))}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(GUI_ROOT), env.get("PYTHONPATH")]))
-    env["MPLBACKEND"] = "Agg"
+    # The app runs with the Matplotlib backend of the platform, as a user starts it: its jobs must draw without a
+    # window by themselves (a window backend, as on macOS, makes figures in the main thread only).
+    env.pop("MPLBACKEND", None)
     process = subprocess.Popen([python, "-m", *arguments, "--port", str(port), "--no-browser"],
                                env=env, stdout=log, stderr=subprocess.STDOUT, text=True)
     url = f"http://127.0.0.1:{port}/"
@@ -196,7 +198,7 @@ def test_every_tab_draws_without_errors(page):
             _covers_nothing(panel)
         else:
             panel.get_by_role("button", name="Ausführen").wait_for()
-            panel.get_by_text("Weitere Einstellungen").first.wait_for()
+            panel.get_by_text("Messdaten", exact=True).first.wait_for()      # the first group of every form
         _screenshot(page, f"tab_{key}")
     assert page.errors == []
 
@@ -248,11 +250,52 @@ def test_the_report_figures_of_a_double_earth_fault_arrive_as_images(page):
 
 def test_a_wrong_entry_is_shown_at_its_field(page):
     panel = _tab(page, "measurement")
-    field = panel.get_by_label("z_fault", exact=True)
+    field = panel.get_by_label("Zusatzimpedanz Z_F in Ω", exact=True)
     field.fill("abc")
     panel.get_by_role("button", name="Ausführen").click()
     panel.get_by_text("Zahl erwartet").wait_for()
     _screenshot(page, "field_error")
+    assert page.errors == []
+
+
+def test_the_help_of_a_field_appears_when_the_mouse_points_at_it(page):
+    panel = _tab(page, "measurement")
+    panel.get_by_label("Zusatzimpedanz Z_F in Ω", exact=True).hover()
+    tip = page.locator(".q-tooltip")
+    tip.wait_for()
+    text = tip.inner_text()
+    assert "Fehlerzweig" in text and "Name im Notebook: z_fault" in text      # in words, in the page's language
+    box, field = tip.bounding_box(), panel.get_by_label("Zusatzimpedanz Z_F in Ω", exact=True).bounding_box()
+    assert box["y"] + box["height"] <= field["y"] + 1                           # above the field: a choice opens below
+    _screenshot(page, "field_help")
+    assert page.errors == []
+
+
+def test_typed_ranges_lists_and_table_rows_reach_the_evaluation(page):
+    """Two numbers for a range, values with semicolons and a row added to a table -- typed in the browser, used by
+    the run."""
+    panel = _tab(page, "measurement")
+    box = panel.locator(".gf-box", has_text="Stationärer Bereich in s")
+    box.get_by_label("von", exact=True).fill("2,7")
+    box.get_by_label("bis", exact=True).fill("4,3")
+    panel.get_by_label("Grenzwerte des Reststroms in A", exact=True).fill("60; 90,5")
+    panel.get_by_text("Netzqualität (PQ-Messung)", exact=True).first.click()   # a closed group opens on a click
+    table = panel.locator(".gf-box", has_text="Faktor nach Dauer der PQ-Messung")
+    table.get_by_role("button", name="Zeile hinzufügen").click()
+    table.get_by_label("Mindestdauer in Tagen", exact=True).fill("7")
+    table.get_by_label("Faktor", exact=True).fill("1,1")
+    steps = panel.locator(".gf-steps")
+    assert steps.evaluate("e => getComputedStyle(e).display") == "grid"         # the steps in rows and columns
+    panel.get_by_role("button", name="Keine", exact=True).click()
+    for number in (0, 3):                                                       # "open" and "evaluate"
+        steps.locator(".q-checkbox").nth(number).click()
+    panel.get_by_role("button", name="Ausführen").click()
+    step = panel.locator(".gf-step-evaluate")
+    step.wait_for(timeout=RUN_TIMEOUT)
+    assert step.locator(".q-item .q-icon", has_text="error").count() == 0      # it ran with what was typed
+    _open_step(panel, "evaluate") if step.locator(".q-expansion-item__content").count() == 0 else None
+    step.locator(".ag-row").first.wait_for()
+    _screenshot(page, "typed_values")
     assert page.errors == []
 
 

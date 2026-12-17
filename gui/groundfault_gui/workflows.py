@@ -15,7 +15,11 @@ tab                 workflow and settings                       notebook
 ``evolving``        ``EvolvingFault``, its settings             -- (the service layer only)
 ==================  ==========================================  ===============================
 
-The settings are a form of their dataclass (:mod:`~groundfault_gui.forms`).
+The settings are a form of their dataclass (:mod:`~groundfault_gui.forms`):
+labelled in the language of the page, grouped, checked before a run. When a
+recording is chosen, the form takes what the register of measurements knows
+of it -- the additional impedance and the analysis intervals noted by an
+earlier evaluation (for a demo recording: those it was made with).
 The ticked steps run in order as one job of the page -- its progress names
 the step, and it can be cancelled between two steps -- and each step is
 shown as the service layer returned it
@@ -26,7 +30,9 @@ start a new one.
 """
 
 import dataclasses
+import json
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -36,19 +42,29 @@ from nicegui import ui
 from groundfault import i18n as gf_i18n
 from groundfault.api import (CAMPAIGN_STEPS, DEMO_CAMPAIGN, EVOLVING_FAULT_STEPS, MEASUREMENT_STEPS,
                              NETWORK_MODEL_STEPS, WITHOUT_FAULT_STEPS, Campaign, CampaignSettings, EvolvingFault,
-                             EvolvingFaultSettings, JobCancelled, Measurement, MeasurementSettings,
+                             EvolvingFaultSettings, JobCancelled, Measurement, MeasurementSettings, Message,
                              NetworkModelSettings, NetworkModelWorkflow, Step, WithoutFault, WithoutFaultSettings,
                              Workspace)
 
-from .forms import FormError, SettingsForm
-from .widgets import step_view
+from .formatting import format_number, parse_number
+from .forms import FormError, SettingsForm, readable
+from .widgets import message, step_view
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["FLOWS", "Flow", "FlowView", "recording_files", "step_title"]
+__all__ = ["FLOWS", "Flow", "FlowView", "known_of_recording", "pq_files", "recording_files", "step_title"]
 
 #: File types of a recording in the choice of the field ``file``.
 RECORDING_SUFFIXES = (".cfg", ".mat")
+
+#: File types of a PQ export in the choice of the field ``pq_files``.
+PQ_SUFFIXES = (".csv", ".xlsx", ".xls")
+
+#: The fields of the analysis intervals and their columns in the register of measurements.
+INTERVAL_COLUMNS = {"steady_state": "steady_state_s", "pre_fault": "pre_fault_s", "post_fault": "post_fault_s"}
+
+#: Errors of a step that state their reason in a sentence; any other is shown as unexpected, with its kind.
+EXPECTED_ERRORS = (ValueError, FileNotFoundError, KeyError, PermissionError)
 
 
 @dataclass(frozen=True)
@@ -67,8 +83,6 @@ class Flow:
         The settings dataclass and the workflow class.
     steps, default_steps : tuple of str
         All steps in order, and those ticked at first.
-    main : tuple of str
-        Fields of the settings shown at once (the others under *more settings*).
     files : bool
         The field ``file`` is a choice of the recordings of the campaign.
     suggestion : str, optional
@@ -81,28 +95,20 @@ class Flow:
     workflow: type
     steps: Tuple[str, ...]
     default_steps: Tuple[str, ...]
-    main: Tuple[str, ...]
     files: bool = False
     suggestion: Optional[str] = None
 
 
 FLOWS: Tuple[Flow, ...] = (
     Flow("measurement", "query_stats", MeasurementSettings, Measurement, MEASUREMENT_STEPS, MEASUREMENT_STEPS[:10],
-         ("campaign", "file", "measurement", "z_fault", "demo", "steady_state", "pre_fault", "post_fault", "limits",
-          "u_tp", "f_factor", "pq_files"), files=True, suggestion="steady_state"),
-    Flow("campaign", "summarize", CampaignSettings, Campaign, CAMPAIGN_STEPS, CAMPAIGN_STEPS[:7],
-         ("campaign", "demo", "measurements", "z_e", "limits", "u_tp", "f_factor", "pq_files", "report")),
+         files=True, suggestion="steady_state"),
+    Flow("campaign", "summarize", CampaignSettings, Campaign, CAMPAIGN_STEPS, CAMPAIGN_STEPS[:7]),
     Flow("without_fault", "electric_meter", WithoutFaultSettings, WithoutFault, WITHOUT_FAULT_STEPS,
-         WITHOUT_FAULT_STEPS[:4],
-         ("network", "demo", "u_n", "u_le", "i_c", "i_l", "d", "r_hv", "x_hv", "resistance", "u_k", "s_rt",
-          "recordings", "reference", "voltages", "z_f", "limits")),
+         WITHOUT_FAULT_STEPS[:4]),
     Flow("network_model", "hub", NetworkModelSettings, NetworkModelWorkflow, NETWORK_MODEL_STEPS,
-         NETWORK_MODEL_STEPS[:6],
-         ("network", "demo", "campaigns", "faults", "checks", "voltages", "z_f", "line", "voltage_at", "form",
-          "factor", "tolerance_coverage", "tolerance_confidence", "limits")),
+         NETWORK_MODEL_STEPS[:6]),
     Flow("evolving", "bolt", EvolvingFaultSettings, EvolvingFault, EVOLVING_FAULT_STEPS, EVOLVING_FAULT_STEPS[:7],
-         ("campaign", "file", "measurement", "demo", "u_n", "stages", "currents", "sensors", "coupling",
-          "reference", "second_reference", "kirchhoff", "decay_ms", "limits"), files=True),
+         files=True),
 )
 
 
@@ -158,6 +164,105 @@ def recording_files(workspace: Workspace, campaign: Optional[str]) -> List[str]:
                   if p.is_file() and p.suffix.lower() in RECORDING_SUFFIXES)
 
 
+def pq_files(workspace: Workspace, campaign: Optional[str]) -> List[str]:
+    """
+    The files of a campaign that may be PQ exports, as the field ``pq_files`` takes them.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The work folder.
+    campaign : str, optional
+        The campaign.
+
+    Returns
+    -------
+    list of str
+        Tables below the raw folder (.csv, .xlsx, .xls), relative to the
+        campaign folder (with ``/``), sorted; empty without the campaign.
+    """
+    if not campaign:
+        return []
+    folder = workspace.campaign_folder(campaign)
+    raw = folder / workspace.layout.raw
+    if not raw.is_dir():
+        return []
+    return sorted(p.relative_to(folder).as_posix() for p in raw.rglob("*")
+                  if p.is_file() and p.suffix.lower() in PQ_SUFFIXES)
+
+
+def _interval(text: Any) -> Optional[Tuple[float, float]]:
+    """An interval as the register notes it (``"2.6–4.4"``, also with decimal commas); None if it notes none."""
+    parts = str(text).replace("--", "–").split("–") if isinstance(text, str) else []
+    try:
+        start, end = (parse_number(part) for part in parts)
+    except ValueError:
+        return None
+    return (start, end) if start < end else None
+
+
+def known_of_recording(workspace: Workspace, campaign: Optional[str], file: Optional[str],
+                       register: Any = None) -> Dict[str, Any]:
+    """
+    What is known of a recording before it is evaluated.
+
+    The register of measurements holds the additional impedance of the test
+    and the analysis intervals an earlier evaluation noted. A recording of
+    the demo campaign has the intervals it was made with beside it
+    (``<name>_truth.json``).
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The work folder.
+    campaign : str, optional
+        The campaign.
+    file : str, optional
+        The recording relative to the campaign folder.
+    register : pandas.DataFrame, optional
+        The recordings of the campaign (``Workspace.recordings``).
+
+    Returns
+    -------
+    dict
+        ``z_fault`` (None for a station) where the register has the
+        recording, and ``steady_state``, ``pre_fault``, ``post_fault`` as
+        ``(start, end)`` where they are known; empty without the recording.
+    """
+    if not campaign or not file:
+        return {}
+    try:
+        path = workspace.campaign_folder(campaign) / file
+        relative = path.resolve().relative_to(workspace.folder.resolve()).as_posix()
+    except (OSError, ValueError):
+        return {}
+    known: Dict[str, Any] = {}
+    truth = path.with_name(path.stem + "_truth.json")
+    if truth.is_file():
+        try:
+            intervals = json.loads(truth.read_text(encoding="utf-8")).get("intervals") or {}
+        except (OSError, ValueError):
+            intervals = {}
+        for name in INTERVAL_COLUMNS:
+            if intervals.get(name):
+                known[name] = tuple(float(f"{float(x):.9g}") for x in intervals[name])
+    if register is not None and "path" in getattr(register, "columns", ()):
+        rows = register[register["path"].astype(str).str.replace("\\", "/", regex=False) == relative]
+        if len(rows):
+            row = rows.iloc[0]
+            resistance = row.get("fault_resistance_Ohm")
+            try:
+                resistance = float(resistance)
+            except (TypeError, ValueError):
+                resistance = math.nan
+            known["z_fault"] = resistance if math.isfinite(resistance) else None
+            for name, column in INTERVAL_COLUMNS.items():
+                noted = _interval(row.get(column))
+                if noted is not None:
+                    known[name] = noted
+    return known
+
+
 def _step_icon(step: Step) -> str:
     """The icon of a step in its header: broken off, not applicable, with warnings, done."""
     levels = {m.level for m in step.messages}
@@ -202,6 +307,10 @@ class FlowView:
         self.opened: Set[str] = set()
         self.form: Optional[SettingsForm] = None
         self.kept: Optional[Dict[str, Any]] = None
+        self.boxes: Dict[str, Any] = {}
+        self.stale: Any = None
+        #: True while the form is filled by the program: what it puts is not a choice of the user.
+        self.filling = False
 
     def t(self, key: str, **values: Any) -> str:
         """The text of ``key`` in the page's language."""
@@ -225,12 +334,19 @@ class FlowView:
         return self.flow.settings(**values)
 
     def _options(self, value: Any) -> Dict[str, Sequence[str]]:
-        """The choices of the text fields: the campaigns of the work folder and the recordings of the campaign."""
+        """The choices of the text fields: the campaigns of the work folder, the recordings and the PQ files of the
+        campaign."""
         options: Dict[str, Sequence[str]] = {}
-        if "campaign" in self._fields():
-            options["campaign"] = self.page.workspace.campaigns()
+        fields, workspace = self._fields(), self.page.workspace
+        campaign = getattr(value, "campaign", None)
+        if "campaign" in fields:
+            options["campaign"] = workspace.campaigns()
+        if "campaigns" in fields:
+            options["campaigns"] = workspace.campaigns()
         if self.flow.files:
-            options["file"] = recording_files(self.page.workspace, getattr(value, "campaign", None))
+            options["file"] = recording_files(workspace, campaign)
+        if "campaign" in fields and "pq_files" in fields:
+            options["pq_files"] = pq_files(workspace, campaign)
         return options
 
     def keep(self) -> None:
@@ -240,7 +356,66 @@ class FlowView:
 
     def demo(self) -> None:
         """Put the demo values of the notebook into the form."""
-        self.form.set(self.flow.settings.demo_values(self.page.workspace.layout))
+        self._fill(lambda: self.form.set(self.flow.settings.demo_values(self.page.workspace.layout)))
+        self._changed()
+
+    def _fill(self, put: Any) -> None:
+        """Put values into the form as the program, not as the user."""
+        self.filling = True
+        try:
+            put()
+        finally:
+            self.filling = False
+
+    def _campaign_chosen(self, campaign: Any) -> None:
+        """Another campaign: its recordings and PQ files to choose from."""
+        workspace = self.page.workspace
+        if self.flow.files:
+            self.form.set_options("file", recording_files(workspace, campaign))
+        if "pq_files" in self.form.editors:
+            self.form.set_options("pq_files", pq_files(workspace, campaign))
+
+    def _file_chosen(self, file: Any) -> None:
+        """
+        Another recording, chosen by the user: the form takes what is known of it.
+
+        The additional impedance comes from the register of measurements; the
+        analysis intervals are those an earlier evaluation noted there (a demo
+        recording: those it was made with). Intervals that are not known are
+        emptied -- those of another recording do not fit this one.
+        """
+        if self.filling or self.form is None or not file:
+            return
+        try:
+            campaign = self.form.editors["campaign"].read()
+        except ValueError:
+            return
+        register = self.page.recordings if campaign == self.page.campaign else None
+        known = known_of_recording(self.page.workspace, campaign, str(file), register)
+
+        def put() -> None:
+            if "z_fault" in known and "z_fault" in self.form.editors:
+                self.form.put("z_fault", known["z_fault"])
+            for name in INTERVAL_COLUMNS:
+                if name in self.form.editors:
+                    self.form.put(name, known.get(name))
+
+        self._fill(put)
+        if "z_fault" in known or any(name in known for name in INTERVAL_COLUMNS):
+            ui.notify(self.t("from_register"), type="info")
+        self._changed()
+
+    def _changed(self) -> None:
+        """An input changed: results of other settings are marked as such."""
+        if self.stale is None or self.filling:
+            return
+        stale = False
+        if self.steps and self.settings is not None:
+            try:
+                stale = self.form.read(mark=False) != self.settings
+            except FormError:
+                stale = True
+        self.stale.set_visibility(stale)
 
     # -- drawing -----------------------------------------------------------------
 
@@ -248,6 +423,7 @@ class FlowView:
         """The content of the tab: settings, steps, results."""
         flow = self.flow
         value = self.settings or self.start_values()
+        self.filling = True
         with ui.card().classes("w-full gap-1").mark(f"{flow.key}-settings"):
             with ui.row().classes("w-full items-center gap-2"):
                 ui.label(self.t(f"title_{flow.key}")).classes("text-base font-medium")
@@ -257,20 +433,33 @@ class FlowView:
             ui.label(self.t(f"flow_hint_{flow.key}")).classes("text-sm text-gray-600")
             ui.label(self.t("settings_hint")).classes("text-xs text-gray-500")
             self.form = SettingsForm(flow.settings, value, self.page.language, self.t, f"{flow.key}-form",
-                                     main=flow.main, options=self._options(value))
+                                     options=self._options(value), on_change=self._changed)
             if self.kept is not None:
                 self.form.restore(self.kept)
                 self.kept = None
+            if "campaign" in self.form.inputs:
+                self.form.inputs["campaign"].on_value_change(lambda e: self._campaign_chosen(e.value))
             if flow.files:
-                self.form.inputs["campaign"].on_value_change(lambda e: self.form.set_options(
-                    "file", recording_files(self.page.workspace, e.value)))
+                self.form.inputs["file"].on_value_change(lambda e: self._file_chosen(e.value))
         with ui.card().classes("w-full gap-2").mark(f"{flow.key}-steps"):
-            ui.label(self.t("steps_title")).classes("text-base font-medium")
-            with ui.row().classes("w-full gap-x-4 gap-y-0"):
-                for key in flow.steps:
-                    ui.checkbox(step_title(flow.key, key, self.page.language), value=key in self.selected,
-                                on_change=lambda e, k=key: self._tick(k, e.value)).mark(f"{flow.key}-run-{key}")
+            with ui.row().classes("w-full items-center gap-2"):
+                ui.label(self.t("steps_title")).classes("text-base font-medium")
+                ui.space()
+                ui.button(self.t("steps_all"), on_click=lambda: self._tick_all(True)).props(
+                    "flat dense no-caps").mark(f"{flow.key}-steps-all")
+                ui.button(self.t("steps_none"), on_click=lambda: self._tick_all(False)).props(
+                    "flat dense no-caps").mark(f"{flow.key}-steps-none")
+            with ui.element("div").classes(
+                    "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-0 w-full gf-steps"):
+                for number, key in enumerate(flow.steps, start=1):
+                    self.boxes[key] = ui.checkbox(
+                        f"{number}  {step_title(flow.key, key, self.page.language)}", value=key in self.selected,
+                        on_change=lambda e, k=key: self._tick(k, e.value)).mark(f"{flow.key}-run-{key}")
             ui.button(self.t("run"), icon="play_arrow", on_click=self.run).props("no-caps").mark(f"{flow.key}-run")
+        self.stale = message(Message("warning", self.t("stale_results")), marker=f"{flow.key}-stale")
+        self.stale.set_visibility(False)
+        self.filling = False
+        self._changed()
         self.results()
 
     def _tick(self, key: str, on: bool) -> None:
@@ -278,6 +467,10 @@ class FlowView:
             self.selected.add(key)
         else:
             self.selected.discard(key)
+
+    def _tick_all(self, on: bool) -> None:
+        for box in self.boxes.values():
+            box.value = on
 
     @ui.refreshable_method
     def results(self) -> None:
@@ -314,8 +507,14 @@ class FlowView:
         proposal = step.data.get("suggestion") if flow.suggestion else None
         if proposal:
             value = tuple(float(x) for x in proposal)
-            ui.button(self.t("suggestion", value=repr(value)), icon="input",
-                      on_click=lambda: self.form._put(flow.suggestion, value)).props("flat no-caps").mark(
+            shown = self.t("range_value", start=format_number(value[0], self.page.language, 6),
+                           end=format_number(value[1], self.page.language, 6))
+
+            def take() -> None:
+                self._fill(lambda: self.form.put(flow.suggestion, value))
+                self._changed()
+
+            ui.button(self.t("suggestion", value=shown), icon="input", on_click=take).props("flat no-caps").mark(
                 f"{flow.key}-suggestion")
         if step.files:
             with ui.column().classes("gap-0 mt-2").mark(f"{flow.key}-{step.key}-files"):
@@ -332,25 +531,68 @@ class FlowView:
 
     # -- running -----------------------------------------------------------------
 
+    def _refuse(self, text: str) -> None:
+        ui.notify(f"{self.t('form_invalid')}: {text}", type="negative", multi_line=True)
+
+    def _recording_missing(self, settings: Any) -> bool:
+        """Whether the recording named in the form is not there (the demo creates its own)."""
+        if not self.flow.files or getattr(settings, "demo", False):
+            return False
+        try:
+            return not (self.page.workspace.campaign_folder(settings.campaign) / settings.file).is_file()
+        except (OSError, ValueError):
+            return True
+
+    def failure(self, exc: BaseException, labels: Dict[str, str]) -> str:
+        """
+        Why a step broke off, as a sentence for the page.
+
+        An error the library raises on purpose states its reason; the names
+        of settings in it become the labels of the form. Any other error is
+        shown as unexpected, with its kind.
+
+        Parameters
+        ----------
+        exc : BaseException
+            The error of the step.
+        labels : dict
+            ``{field: label}`` of the form.
+
+        Returns
+        -------
+        str
+            The text of the hint.
+        """
+        text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+        if isinstance(exc, EXPECTED_ERRORS):
+            return f"{self.t('step_failed')}: {readable(text, labels)}"
+        return f"{self.t('step_failed')}. {self.t('unexpected_error', kind=type(exc).__name__)}: {text}"
+
     def run(self) -> None:
-        """Read the form and run the ticked steps as one job."""
+        """Read the form, check what the run needs, and run the ticked steps as one job."""
         try:
             settings = self.form.read()
         except FormError as exc:
-            ui.notify(f"{self.t('form_invalid')}: {exc}", type="negative", multi_line=True)
+            self._refuse(str(exc))
+            return
+        if self._recording_missing(settings):
+            self.form.editors["file"].error(self.t("file_missing"))
+            self._refuse(self.form.label("file"))
             return
         keys = [k for k in self.flow.steps if k in self.selected]
         if not keys:
             ui.notify(self.t("no_steps"), type="warning")
             return
+        labels = self.form.labels()
         if self.workflow is None or settings != self.settings:
             try:
                 workflow = self.flow.workflow(self.page.workspace, settings)
             except (TypeError, ValueError) as exc:
-                ui.notify(f"{self.t('form_invalid')}: {exc}", type="negative", multi_line=True)
+                self._refuse(readable(str(exc), labels))
                 return
             self.workflow, self.settings, self.steps = workflow, settings, {}
             self.results.refresh()
+        self._changed()
         workflow = self.workflow
         titles = [step_title(self.flow.key, k, self.page.language) for k in keys]
 
@@ -366,7 +608,7 @@ class FlowView:
                 except Exception as exc:  # noqa: BLE001 -- the step is shown broken off, the steps before stay
                     logger.exception("step %s of %s", key, self.flow.key)
                     broken = Step(key, titles[i])
-                    broken.error(f"{self.t('step_failed')}: {type(exc).__name__}: {exc}")
+                    broken.error(self.failure(exc, labels))
                     out.append(broken)
                     break
             return out
@@ -380,5 +622,6 @@ class FlowView:
                 if worked and not self.opened & set(self.steps):
                     self.opened.add(worked[-1])
                 self.results.refresh()
+                self._changed()
 
         self.page.submit(work, label=self.t(f"title_{self.flow.key}"), on_done=done)

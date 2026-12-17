@@ -17,11 +17,11 @@ from groundfault_gui.__main__ import parse_options
 from groundfault_gui.files import breadcrumbs, list_directory, start_directory
 from groundfault_gui.formatting import DASH, format_number, header_min_width, parse_number
 from groundfault_gui.i18n import STRINGS, missing_keys, text
-from groundfault_gui.widgets import column_defs, rows
+from groundfault_gui.widgets import column_defs, header_text, rows
 
 
 @pytest.mark.parametrize("module", ["groundfault_gui.formatting", "groundfault_gui.files", "groundfault_gui.forms",
-                                    "groundfault_gui.i18n",
+                                    "groundfault_gui.fields", "groundfault_gui.i18n",
                                     "groundfault_gui.widgets"])
 def test_the_examples_of_the_docstrings(module):
     result = doctest.testmod(importlib.import_module(module))
@@ -57,6 +57,26 @@ def test_a_column_of_numbers_and_words_is_shown_as_it_is():
 
 def test_headers_keep_their_longest_word():
     assert header_min_width("Berührungsspannung_V") == 8 * len("Berührungsspannung") + 40
+
+
+@pytest.mark.parametrize("label, header", [
+    ("Fehlerwiderstand_Ohm", "Fehlerwiderstand in Ω"), ("RMS_A", "RMS in A"), ("fs_Hz", "fs in Hz"),
+    ("rZE_H1_Ohm", "rZE_H1 in Ω"), ("H1_Winkel_deg", "H1_Winkel in °"), ("THD_pct", "THD in %"),
+    ("Dauer_s", "Dauer in s"), ("I_A", "I in A"), ("Z_s", "Z_s"), ("U_m", "U_m"), ("Messart", "Messart"),
+    ("fault_location", "fault_location"),
+])
+def test_a_header_names_its_unit_in_words(label, header):
+    assert header_text(label).replace("\u200b", "") == header
+
+
+def test_a_column_is_as_wide_as_its_cells_need():
+    """A table wider than the page scrolls sideways; no cell is cut for a short header."""
+    long = "Station_Elm_Road_10_000kHz.cfg"
+    frame = pd.DataFrame({"file": [long, "a.cfg"], "n": [1.0, 2.0], "remark": [None, "x" * 200]})
+    defs = {d["field"]: d for d in column_defs(frame, "en")}
+    assert defs["file"]["minWidth"] == 8 * len(long) + 32
+    assert defs["n"]["minWidth"] == 104
+    assert defs["remark"]["minWidth"] == 8 * 44 + 32                    # a very long text does not set the width
 
 
 def test_the_listing_of_a_folder(tmp_path):
@@ -105,5 +125,6 @@ def test_rows_keep_the_numbers_and_translate_the_codes():
     assert out[0]["parallel_check"] == i18n.value_label("parallel_check", "satisfied", "de")
     defs = column_defs(frame, "de")
     assert [d["field"] for d in defs] == list(frame.columns)
-    assert defs[0]["headerName"].replace("\u200b", "") == i18n.column_label("U_E_fault_V", "de")
+    label = i18n.column_label("U_E_fault_V", "de")                 # the label of the library, its unit in words
+    assert defs[0]["headerName"].replace("\u200b", "") == label[:-2] + " in V"
     assert "de-DE" in defs[0][":valueFormatter"] and defs[3].get("cellDataType") == "boolean"

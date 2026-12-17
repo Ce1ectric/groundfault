@@ -17,7 +17,7 @@ from nicegui.testing import User
 from groundfault import i18n as gf_i18n
 from groundfault.api import Workspace
 from groundfault_gui.app import AppOptions, build_app
-from groundfault_gui.widgets import rows
+from groundfault_gui.widgets import header_text, rows
 
 pytestmark = pytest.mark.anyio
 
@@ -57,7 +57,8 @@ async def test_the_demo_is_created_and_opened_with_its_recordings(user: User, tm
     shown = [c["field"] for c in grid.options["columnDefs"]]
     assert grid.options["rowData"] == rows(library[shown], "de")
     headers = [c["headerName"].replace("\u200b", "") for c in grid.options["columnDefs"]]
-    assert headers == [gf_i18n.column_label(c, "de") for c in shown]
+    assert headers == [header_text(gf_i18n.column_label(c, "de")).replace("\u200b", "") for c in shown]
+    assert "Fehlerwiderstand in Ω" in headers and "Dauer in s" in headers     # the unit in words
     await user.should_see("demo")
 
 
@@ -118,7 +119,7 @@ async def test_the_language_switch_translates_the_page_and_the_tables(user: User
     grid = _element(user, "recordings")
     shown = [c["field"] for c in grid.options["columnDefs"]]
     assert [c["headerName"].replace("\u200b", "") for c in grid.options["columnDefs"]] == \
-        [gf_i18n.column_label(c, "en") for c in shown]
+        [header_text(gf_i18n.column_label(c, "en")).replace("\u200b", "") for c in shown]
     library = Workspace(demo_folder).recordings("2026-01-15_Demo")
     assert grid.options["rowData"] == rows(library[shown], "en")
 
@@ -143,3 +144,21 @@ async def test_the_page_has_the_look_of_the_family(user: User):
     assert "js-plotly-plot" in head                  # the figures follow the appearance
     toolbar = _element(user, "toolbar")
     assert {"bg-white", "shadow-sm", "px-4", "py-2"} <= set(toolbar.classes)
+
+
+async def test_the_demo_campaign_is_chosen_where_the_work_folder_has_it(user: User, tmp_path):
+    """A later campaign beside the demo: the page still starts in the demo campaign, with the forms filled."""
+    folder = Workspace.demo(tmp_path, layout="en").folder
+    (folder / "campaigns" / "2026-03-10_Other" / "raw").mkdir(parents=True)
+    pages = await _start(user, folder=str(folder))
+    await user.should_see(marker="tab-measurement")
+    page = pages[-1]
+    assert page.workspace.campaigns()[-1] == "2026-03-10_Other" and page.campaign == "2026-01-15_Demo"
+    assert _element(user, "measurement-form-file").value == "raw/SUB/SUB_0_10_000kHz.cfg"
+
+
+async def test_open_without_a_path_says_what_is_missing(user: User):
+    await _start(user)
+    user.find(marker="folder-open").click()
+    await user.should_see("Bitte einen Ordner angeben")
+    await user.should_not_see(marker="tabs")

@@ -46,6 +46,13 @@ body { background: #f6f6f4; }
 .gf-figure { max-width: 60rem; background: #ffffff; border-radius: 4px; }
 .gf-literal input, .gf-literal textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
                                           font-size: 13px; }
+.gf-group { border: 1px solid #e3e5e8; border-radius: 6px; }
+.gf-group > .q-expansion-item__container > .q-item { font-weight: 500; min-height: 40px; }
+.gf-box { border: 1px solid #e3e5e8; border-radius: 6px; padding: 8px 12px; margin: 4px 0; }
+.gf-row { flex-wrap: wrap; }
+.gf-cell { flex: 1 1 9rem; min-width: 8rem; }
+.gf-steps .q-checkbox { align-items: flex-start; }
+.gf-steps .q-checkbox__label { white-space: normal; padding-top: 9px; }
 """
 
 #: Colours of the dark appearance: for the classes the page uses (as in groundinsight-gui).
@@ -72,6 +79,7 @@ DARK_CSS = """
 .body--dark .text-blue-800 { color: #8cc0f5 !important; }
 .body--dark .text-red-800, .body--dark .text-negative { color: #ff9088 !important; }
 .body--dark .border, .body--dark .border-t { border-color: #3a414a !important; }
+.body--dark .gf-group, .body--dark .gf-box { border-color: #3a414a; }
 }
 """
 

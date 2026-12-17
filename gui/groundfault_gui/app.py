@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from nicegui import app, ui
 
-from groundfault.api import JobHandle, JobRunner, Workspace
+from groundfault.api import DEMO_CAMPAIGN, JobHandle, JobRunner, Workspace
 
 from .files import FileDialog, start_directory
 from .i18n import LANGUAGES, text
@@ -363,7 +363,8 @@ class Page:
     def _set_workspace(self, workspace: Workspace) -> None:
         self.workspace = workspace
         campaigns = workspace.campaigns()
-        self.campaign = campaigns[-1] if campaigns else None
+        # the demo campaign first, so that the demo starts with its values; else the latest campaign
+        self.campaign = DEMO_CAMPAIGN if DEMO_CAMPAIGN in campaigns else (campaigns[-1] if campaigns else None)
         self.recordings = None
         self.views = {flow.key: FlowView(self, flow) for flow in FLOWS}
 
@@ -395,6 +396,8 @@ class Page:
         path = str(self.folder_input.value or "").strip()
         if path:
             self.open_folder(path)
+        else:
+            ui.notify(self.t("path_empty"), type="warning")
 
     def _open_folder_dialog(self) -> None:
         directory = start_directory(self.workspace.folder if self.workspace else None)

@@ -12,6 +12,7 @@ its own, because the workflows write into the work folder.
 
 import asyncio
 import base64
+import dataclasses
 
 import pytest
 from nicegui.testing import User
@@ -22,8 +23,9 @@ from groundfault.api import (CAMPAIGN_STEPS, EVOLVING_FAULT_STEPS, MEASUREMENT_S
                              Measurement, MeasurementSettings, NetworkModelSettings, NetworkModelWorkflow,
                              WithoutFault, WithoutFaultSettings, Workspace)
 from groundfault_gui.app import AppOptions, build_app
+from groundfault_gui.fields import REPLACED
 from groundfault_gui.widgets import rows
-from groundfault_gui.workflows import FLOWS
+from groundfault_gui.workflows import FLOWS, known_of_recording, pq_files
 
 pytestmark = pytest.mark.anyio
 
@@ -105,10 +107,19 @@ async def test_every_workflow_has_a_tab_with_its_settings_and_steps(user: User, 
         assert page.views[flow.key].form is not None
     # the demo campaign is open: the forms start with the demo values of the notebooks
     assert _element(user, "measurement-form-file").value == "raw/SUB/SUB_0_10_000kHz.cfg"
-    assert _element(user, "measurement-form-steady_state").value == "(2.6, 4.4)"
-    assert _element(user, "without_fault-form-u_n").value == "20000"
-    assert _element(user, "measurement-form-settings-T_win").value == "0,2"      # decimal comma on a German page
-    await user.should_see(marker="measurement-form-more")
+    assert _element(user, "measurement-form-steady_state-from").value == "2,6"   # decimal comma on a German page
+    assert _element(user, "measurement-form-steady_state-to").value == "4,4"
+    assert _element(user, "without_fault-form-u_n").value == "20"                # 20 kV
+    assert _element(user, "without_fault-form-s_rt").value == "40"               # 40 MVA
+    assert _element(user, "without_fault-form-u_k").value == "18"                # 18 %
+    assert _element(user, "measurement-form-settings-T_win").value == "0,2"
+    # words for people who do not program: labels with symbol and unit, the fields in groups
+    assert _element(user, "measurement-form-z_fault").props["label"] == "Zusatzimpedanz Z_F in Ω"
+    assert _element(user, "without_fault-form-u_n").props["label"] == "Nennspannung U_n in kV"
+    await user.should_see("Auswertebereiche")
+    await user.should_see(marker="measurement-form-group-source")
+    assert _element(user, "measurement-form-group-source").value is True         # open
+    assert _element(user, "measurement-form-group-groundmeas").value is False    # opens on a click
 
 
 async def test_a_measurement_is_shown_as_the_service_layer_computed_it(user: User, folder):
@@ -118,10 +129,11 @@ async def test_a_measurement_is_shown_as_the_service_layer_computed_it(user: Use
     _same_tables(user, "measurement", view, expected)
     assert _element(user, "measurement-rms_trend-figure-rms_values").figure is not None    # a Plotly figure
     # the proposal of the scan for the steady state goes into its input
-    user.find(marker="measurement-form-steady_state").clear().type("(1, 2)")
+    user.find(marker="measurement-form-steady_state-from").clear().type("1")
+    user.find(marker="measurement-form-steady_state-to").clear().type("2")
+    assert view.form.read().steady_state == (1.0, 2.0)
     user.find(marker="measurement-suggestion").click()
-    shown = _element(user, "measurement-form-steady_state").value
-    assert shown == repr(tuple(expected["rms_trend"].data["suggestion"]))
+    assert view.form.read().steady_state == tuple(expected["rms_trend"].data["suggestion"])
 
 
 async def test_a_campaign_is_shown_as_the_service_layer_computed_it(user: User, folder):
@@ -159,7 +171,7 @@ async def test_a_text_that_is_no_number_is_shown_at_its_input_and_nothing_runs(u
     page, view = await _open(user, demo_folder, "measurement")
     user.find(marker="measurement-form-z_fault").clear().type("abc")
     user.find(marker="measurement-run").click()
-    await user.should_see("Einstellungen prüfen")
+    await user.should_see("Bitte diese Eingaben prüfen: Zusatzimpedanz Z_F in Ω")
     assert _element(user, "measurement-form-z_fault").error == "Zahl erwartet"
     assert view.steps == {} and page.watched == {}
 
@@ -236,9 +248,9 @@ async def test_a_run_can_be_cancelled(user: User, folder):
 
 async def test_the_demo_values_button_fills_the_form_again(user: User, demo_folder):
     await _open(user, demo_folder, "measurement")
-    user.find(marker="measurement-form-steady_state").clear().type("(1, 2)")
+    user.find(marker="measurement-form-steady_state-from").clear().type("1")
     user.find(marker="measurement-demo").click()
-    assert _element(user, "measurement-form-steady_state").value == "(2.6, 4.4)"
+    assert _element(user, "measurement-form-steady_state-from").value == "2,6"
 
 
 async def test_what_was_typed_stays_when_the_language_changes(user: User, demo_folder):
@@ -252,3 +264,194 @@ async def test_what_was_typed_stays_when_the_language_changes(user: User, demo_f
     page._set_language("de")
     await user.should_see("Messung auswerten")
     assert _element(user, "measurement-form-z_fault").value == "x"            # no value: kept as typed
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+async def test_the_demo_values_pass_through_every_form_unchanged(user: User, demo_folder, language):
+    """What a form shows in words, units and tables is read back as exactly the settings it was given."""
+    page, _ = await _open(user, demo_folder, "measurement")
+    if language == "en":
+        page._set_language("en")
+        await user.should_see("Evaluate a measurement")
+    layout = Workspace(demo_folder).layout
+    for flow in FLOWS:
+        read, demo = page.views[flow.key].form.read(), flow.settings.demo_values(layout)
+        assert read == demo, [(f.name, getattr(read, f.name), getattr(demo, f.name))
+                              for f in dataclasses.fields(demo) if getattr(read, f.name) != getattr(demo, f.name)]
+        for name in ("limits", "pq_files", "campaigns", "coupling", "export_formats", "z_f"):
+            if hasattr(demo, name):
+                assert type(getattr(read, name)) is type(getattr(demo, name)), (flow.key, name)
+    assert page.views["without_fault"].form.read().u_le == 20e3 / 3 ** 0.5        # shown rounded, kept exact
+    # a label stands once in a form: the limits and margins the workflow puts into the evaluation parameters
+    # (MeasurementSettings.evaluation) have no second input there
+    form = page.views["measurement"].form
+    assert set(REPLACED["settings"]).isdisjoint(form.groups["settings"].editors)
+    for view in page.views.values():
+        labels = [view.form.label(n) for n in view.form.specs] + [
+            group.label(n) for group in view.form.groups.values() for n in group.specs]
+        assert len(labels) == len(set(labels)), sorted(x for x in labels if labels.count(x) > 1)
+
+
+async def test_a_required_field_left_empty_is_named_and_nothing_runs(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "measurement")
+    _element(user, "measurement-form-file").set_value(None)
+    user.find(marker="measurement-run").click()
+    await user.should_see("Bitte diese Eingaben prüfen: Aufzeichnung")
+    assert _element(user, "measurement-form-file").error == "Bitte ausfüllen"
+    assert view.steps == {} and page.watched == {}
+
+
+async def test_a_recording_that_is_not_there_is_named_before_the_run(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "measurement")
+    _element(user, "measurement-form-demo").set_value(False)
+    view.form.put("file", "raw/SUB/missing.cfg")
+    user.find(marker="measurement-run").click()
+    await user.should_see("Bitte diese Eingaben prüfen: Aufzeichnung")
+    assert _element(user, "measurement-form-file").error == "Die Datei wurde nicht gefunden"
+    assert view.steps == {} and page.watched == {}
+
+
+async def test_a_number_outside_its_range_is_refused_at_its_field(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "measurement")
+    user.find(marker="measurement-form-z_fault").clear().type("-3")
+    user.find(marker="measurement-form-pq_quantile").clear().type("120")
+    user.find(marker="measurement-run").click()
+    await user.should_see("Bitte diese Eingaben prüfen")
+    assert _element(user, "measurement-form-z_fault").error == "Der Wert muss mindestens 0 Ω sein"
+    assert _element(user, "measurement-form-pq_quantile").error == "Der Wert muss größer als 0 und höchstens 100 % sein"
+    assert _element(user, "measurement-form-group-pq").value is True          # the group of the field is opened
+    assert view.steps == {} and page.watched == {}
+
+
+async def test_a_range_needs_both_values_in_their_order(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "measurement")
+    user.find(marker="measurement-form-steady_state-from").clear().type("5")
+    user.find(marker="measurement-form-steady_state-to").clear().type("3")
+    user.find(marker="measurement-form-pre_fault-to").clear()
+    user.find(marker="measurement-run").click()
+    await user.should_see("Bitte diese Eingaben prüfen: Stationärer Bereich in s, Bereich vor dem Fehler in s")
+    await user.should_see("„von“ muss kleiner sein als „bis“")
+    await user.should_see("Bitte beide Werte angeben oder beide leer lassen")
+    assert view.steps == {} and page.watched == {}
+    user.find(marker="measurement-form-pre_fault-from").clear()               # both empty: not evaluated
+    user.find(marker="measurement-form-steady_state-to").clear().type("5,5")
+    assert view.form.read().pre_fault is None and view.form.read().steady_state == (5.0, 5.5)
+
+
+async def test_values_per_order_are_rows_of_a_table(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "without_fault")
+    assert view.form.read().voltages == {5: 250.0, 7: 130.0}
+    user.find(marker="without_fault-form-voltages-add").click()
+    await user.should_see(marker="without_fault-form-voltages-2-key")
+    user.find(marker="without_fault-form-voltages-2-key").type("11")
+    user.find(marker="without_fault-form-voltages-2-value").type("40,5")
+    assert view.form.read().voltages == {5: 250.0, 7: 130.0, 11: 40.5}
+    user.find(marker="without_fault-form-voltages-0-delete").click()
+    assert view.form.read().voltages == {7: 130.0, 11: 40.5}
+    user.find(marker="without_fault-form-voltages-2-key").clear().type("7")   # an order twice
+    user.find(marker="without_fault-run").click()
+    await user.should_see("„7“ steht in mehr als einer Zeile")
+    user.find(marker="without_fault-form-voltages-2-key").clear()             # a value without its order
+    user.find(marker="without_fault-run").click()
+    await user.should_see("Bitte Zeile 2 prüfen")
+    assert _element(user, "without_fault-form-voltages-2-key").error == "Bitte ausfüllen"
+    assert view.steps == {} and page.watched == {}
+    # the impedance per order: R and X in columns, a complex number for the library
+    user.find(marker="without_fault-form-transfer_impedance-add").click()
+    await user.should_see(marker="without_fault-form-transfer_impedance-0-key")
+    for key, typed in (("key", "5"), ("re", "0,4"), ("im", "1,2")):
+        user.find(marker=f"without_fault-form-transfer_impedance-0-{key}").type(typed)
+    user.find(marker="without_fault-form-voltages-2-delete").click()
+    assert view.form.read().transfer_impedance == {5: complex(0.4, 1.2)}
+
+
+async def test_a_list_of_records_is_a_table_and_keeps_what_has_no_column(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "campaign")
+    measurements = view.form.read().measurements
+    assert measurements[3] == {"name": "Measurement 4 (Station)", "measurement": "Station_Elm_Road_10_000kHz",
+                               "Z": None}
+    user.find(marker="campaign-form-measurements-3-location").type("Elm Road")
+    user.find(marker="campaign-form-measurements-0-Z").clear().type("2,75")
+    read = view.form.read().measurements
+    assert read[3]["location"] == "Elm Road" and read[0]["Z"] == 2.75 and read[1] == measurements[1]
+    report = view.form.read().report
+    assert report["authors"] == ["Demo author"] and report["places"]["SUB"] == "Demo substation"
+    user.find(marker="campaign-form-report-authors").clear().type("A. Muster; B. Beispiel")
+    assert view.form.read().report["authors"] == ["A. Muster", "B. Beispiel"]
+    # the line of the network model: a record with a table of its sections; a key without a column is kept
+    model = page.views["network_model"]
+    model.form.put("line", {**model.form.read().line, "loop": True})
+    user.find(marker="network_model-form-line-segments-1-length_km").clear().type("2")
+    line = model.form.read().line
+    assert line["loop"] is True and [s["length_km"] for s in line["segments"]] == [4.0, 2.0]
+    assert line["segments"][0] == {"length_km": 4.0, "R1": 0.125, "X1": 0.11, "R0": 0.5, "X0": 0.4, "C1_uF": 0.3}
+
+
+async def test_choosing_a_recording_takes_what_is_known_of_it(user: User, folder):
+    """The demo values fit the substation recording; those of the station are taken when it is chosen."""
+    page, view = await _open(user, folder, "measurement")
+    _element(user, "measurement-form-file").set_value("raw/Station_Elm_Road/Station_Elm_Road_10_000kHz.cfg")
+    read = view.form.read()
+    assert (read.steady_state, read.pre_fault, read.post_fault) == ((2.5, 5.3), (0.2, 1.8), (5.8, 7.8))
+    assert read.z_fault is None and _element(user, "measurement-form-z_fault").value == ""     # a station
+    await user.should_see("Aus dem Messregister übernommen")
+    _element(user, "measurement-form-file").set_value("raw/SUB/SUB_2_5_10_000kHz.cfg")
+    assert view.form.read().z_fault == 2.5 and view.form.read().post_fault == (7.0, 8.8)
+    user.find(marker="measurement-steps-none").click()        # the station with its own intervals: it evaluates
+    for key in ("open", "evaluate"):
+        user.find(marker=f"measurement-run-{key}").click()
+    _element(user, "measurement-form-file").set_value("raw/Station_Elm_Road/Station_Elm_Road_10_000kHz.cfg")
+    await _run(user, page, "measurement", "evaluate")
+    assert view.steps["evaluate"].ok and not view.steps["evaluate"].skipped
+
+
+def test_what_the_register_knows_of_a_recording(tmp_path):
+    import pandas as pd
+
+    work = Workspace.demo(tmp_path, layout="en")
+    campaign, file = "2026-01-15_Demo", "raw/SUB/SUB_5_10_000kHz.cfg"
+    register = work.recordings(campaign)
+    known = known_of_recording(work, campaign, file, register)
+    assert known == {"z_fault": 5.0, "steady_state": (2.6, 4.4), "pre_fault": (0.2, 1.8), "post_fault": (7.0, 8.8)}
+    noted = register.assign(steady_state_s="2,7–4,2", pre_fault_s=pd.NA)       # an evaluation noted its interval
+    assert known_of_recording(work, campaign, file, noted)["steady_state"] == (2.7, 4.2)
+    assert known_of_recording(work, campaign, file, noted)["pre_fault"] == (0.2, 1.8)
+    assert known_of_recording(work, campaign, "raw/SUB/none.cfg", register) == {}
+    assert known_of_recording(work, None, file, register) == {}
+    assert "raw/PQ/SUB_PQ_export.csv" in pq_files(work, campaign)
+
+
+async def test_results_of_other_settings_are_marked(user: User, folder):
+    page, view = await _open(user, folder, "measurement")
+    for key in MEASUREMENT_STEPS[1:10]:                       # "open" alone
+        user.find(marker=f"measurement-run-{key}").click()
+    await user.should_not_see("Die Ergebnisse gehören zu früheren Einstellungen")
+    await _run(user, page, "measurement", "open")
+    await user.should_not_see("Die Ergebnisse gehören zu früheren Einstellungen")
+    user.find(marker="measurement-form-z_fault").clear().type("2,5")
+    await user.should_see("Die Ergebnisse gehören zu früheren Einstellungen")
+    user.find(marker="measurement-demo").click()             # the settings of the results again
+    await user.should_not_see("Die Ergebnisse gehören zu früheren Einstellungen")
+
+
+async def test_all_steps_are_ticked_or_cleared_at_once(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "campaign")
+    user.find(marker="campaign-steps-all").click()
+    assert view.selected == set(CAMPAIGN_STEPS)
+    user.find(marker="campaign-steps-none").click()
+    assert view.selected == set() and _element(user, "campaign-run-load").value is False
+    user.find(marker="campaign-run").click()
+    await user.should_see("Kein Schritt gewählt.")
+    assert _element(user, "campaign-run-load").text.startswith("1  ")               # numbered, in a grid
+
+
+async def test_a_step_that_breaks_off_says_why_in_a_sentence(user: User, demo_folder):
+    page, view = await _open(user, demo_folder, "measurement")
+    labels = view.form.labels()
+    text = view.failure(ValueError("Bereich post_fault=(7.0, 8.8) liegt nicht in 0 … 8,000 s"), labels)
+    assert text == ("Der Schritt ist abgebrochen: Bereich „Bereich nach dem Fehler in s“ = (7.0, 8.8) liegt nicht "
+                    "in 0 … 8,000 s")
+    assert view.failure(FileNotFoundError("Aufzeichnung nicht gefunden: x.cfg"), labels) == \
+        "Der Schritt ist abgebrochen: Aufzeichnung nicht gefunden: x.cfg"
+    assert view.failure(RuntimeError("Testfehler"), labels) == \
+        "Der Schritt ist abgebrochen. Unerwarteter Fehler (RuntimeError): Testfehler"
