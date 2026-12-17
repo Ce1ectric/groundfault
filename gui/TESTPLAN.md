@@ -17,6 +17,7 @@ python -m pytest -m browser                    # only the browser cases
 |---|---|
 | `GROUNDFAULT_GUI_CHROMIUM=/path/to/chromium` | the browser cases use this Chromium instead of Playwright's own |
 | `GROUNDFAULT_GUI_UPDATE_SCREENS=1` | the screenshots become the references of this platform |
+| `GROUNDFAULT_GUI_GROUNDINSIGHT=/path/to/python` | a Python with groundinsight-gui: the look of both apps is compared (B-07) |
 
 Without a Chromium the browser cases are skipped, and pytest says so. The
 whole plan takes a few minutes; the workflows run on their demo data.
@@ -97,12 +98,13 @@ whole plan takes a few minutes; the workflows run on their demo data.
 
 | No. | Case | Expected | Test |
 |---|---|---|---|
-| B-01 | Show every tab | each draws its form and steps; screenshot per tab | `test_browser.py::test_every_tab_draws_without_errors` |
+| B-01 | Show every tab | each draws its form and steps, the table of recordings covers nothing; screenshot per tab | `test_browser.py::test_every_tab_draws_without_errors` |
 | B-02 | Close the work folder | the start page; screenshot | `test_browser.py::test_the_start_page_after_closing_the_folder` |
-| B-03 | Evaluate the demo measurement, open a step, switch to dark | the last step with results is open and drawn, a closed step is not; Plotly draws; the figures follow the dark appearance | `test_browser.py::test_a_measurement_draws_its_figures_and_follows_the_dark_appearance` |
+| B-03 | Evaluate the demo measurement, open a step, switch to dark | the last step with results is open and drawn, its tables cover nothing, a closed step is not drawn; Plotly draws; the figures follow the dark appearance | `test_browser.py::test_a_measurement_draws_its_figures_and_follows_the_dark_appearance` |
 | B-04 | Evaluate the double earth fault, open its steps | the three report figures load as images; every table takes the height of its rows, nothing below it is covered | `test_browser.py::test_the_report_figures_of_a_double_earth_fault_arrive_as_images` |
 | B-05 | Type a wrong number and run | the reason at the field | `test_browser.py::test_a_wrong_entry_is_shown_at_its_field` |
 | B-06 | A window 700 px wide | the page stays within the width of the window | `test_browser.py::test_a_narrow_window_keeps_the_page_within_its_width` |
+| B-07 | groundinsight-gui and this app in one browser, the same window, light and dark | the same page, toolbar, title, buttons, language toggle and tabs (colours, fonts, sizes); skipped without groundinsight-gui | `test_browser.py::test_the_look_is_the_one_of_groundinsight` |
 
 ## Screenshots
 
@@ -128,3 +130,5 @@ reviewed side by side with the screenshots of groundinsight-gui.
   measurement data is needed or stored.
 - Browsers other than Chromium, and the rendering on macOS and Windows: the
   references are per platform and exist only where they were written.
+- The look comparison B-07 in the CI: it needs groundinsight-gui, which the
+  CI does not install; it runs where `GROUNDFAULT_GUI_GROUNDINSIGHT` is set.

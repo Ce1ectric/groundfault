@@ -6,9 +6,11 @@ The app runs as ``python -m groundfault_gui`` in a subprocess with a demo
 work folder (German layout); Playwright drives Chromium against it. Checked
 here: that every tab draws, that Plotly draws its figures and follows the
 dark appearance, that the A4 figures of the report arrive as images, that a
-wrong entry is shown at its field, that a narrow window keeps the page within
-its width -- and that the browser reports no error on any of these pages and
-keeps its connection: a page loaded again would have lost what was entered.
+table covers nothing, that a wrong entry is shown at its field, that a narrow
+window keeps the page within its width, that the look is the one of
+groundinsight-gui -- and that the browser reports no error on any of these
+pages and keeps its connection: a page loaded again would have lost what was
+entered.
 
 Screenshots go to ``tests/screens/`` for review (``TESTPLAN.md`` lists
 them). Where reference images for this platform exist
@@ -19,9 +21,11 @@ its reference: the mean difference per pixel must stay below
 
 The tests are skipped when Playwright or its Chromium is not installed
 (``python -m playwright install chromium``); ``GROUNDFAULT_GUI_CHROMIUM``
-names another Chromium.
+names another Chromium. The comparison with groundinsight-gui runs where
+``GROUNDFAULT_GUI_GROUNDINSIGHT`` names a Python with groundinsight-gui.
 """
 
+import contextlib
 import os
 import socket
 import subprocess
@@ -59,23 +63,18 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    """The app on a free port with the demo work folder; each page load opens a fresh session."""
-    from groundfault.api import Workspace
-
-    folder = Workspace.demo(tmp_path_factory.mktemp("work"), layout="de").folder
+@contextlib.contextmanager
+def _serve(arguments, log_path: Path, python: str = sys.executable):
+    """Run ``python -m <arguments>`` with a free port; the URL once the app answers."""
     port = _free_port()
     # The app's output goes to a file: an unread pipe fills up and blocks it.
-    log = (tmp_path_factory.mktemp("app") / "app.log").open("w", encoding="utf-8")
+    log = log_path.open("w", encoding="utf-8")
     # NiceGUI starts in its screen-test mode when it sees pytest's variables.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "NICEGUI_"))}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(GUI_ROOT), env.get("PYTHONPATH")]))
     env["MPLBACKEND"] = "Agg"
-    process = subprocess.Popen(
-        [sys.executable, "-m", "groundfault_gui", "--folder", str(folder), "--port", str(port), "--no-browser"],
-        env=env, stdout=log, stderr=subprocess.STDOUT, text=True,
-    )
+    process = subprocess.Popen([python, "-m", *arguments, "--port", str(port), "--no-browser"],
+                               env=env, stdout=log, stderr=subprocess.STDOUT, text=True)
     url = f"http://127.0.0.1:{port}/"
     try:
         for _ in range(300):
@@ -85,13 +84,23 @@ def server(tmp_path_factory):
             except OSError:
                 if process.poll() is not None:
                     log.close()
-                    pytest.fail(f"the app exited: {Path(log.name).read_text(encoding='utf-8')}")
+                    pytest.fail(f"the app exited: {log_path.read_text(encoding='utf-8')}")
                 time.sleep(0.1)
         yield url
     finally:
         process.terminate()
         process.wait(timeout=10)
         log.close()
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    """The app on a free port with the demo work folder; each page load opens a fresh session."""
+    from groundfault.api import Workspace
+
+    folder = Workspace.demo(tmp_path_factory.mktemp("work"), layout="de").folder
+    with _serve(["groundfault_gui", "--folder", str(folder)], tmp_path_factory.mktemp("app") / "app.log") as url:
+        yield url
 
 
 @pytest.fixture(scope="module")
@@ -164,6 +173,13 @@ def _run(page, key: str, last: str):
     return panel
 
 
+def _covers_nothing(panel):
+    """Every table of the panel takes the height its rows need: what follows it is not covered."""
+    heights = panel.locator(".nicegui-aggrid").evaluate_all(
+        "grids => grids.map(g => [g.querySelector('.ag-root-wrapper').offsetHeight, g.offsetHeight])")
+    assert heights and all(inner <= outer + 1 for inner, outer in heights), heights
+
+
 def _open_step(panel, key: str):
     """Open the result of a step (it is drawn when it is opened); the step."""
     step = panel.locator(f".gf-step-{key}")
@@ -175,7 +191,10 @@ def _open_step(panel, key: str):
 def test_every_tab_draws_without_errors(page):
     for key in TABS:
         panel = _tab(page, key)
-        if key != "recordings":
+        if key == "recordings":
+            panel.locator(".ag-row").first.wait_for()
+            _covers_nothing(panel)
+        else:
             panel.get_by_role("button", name="Ausführen").wait_for()
             panel.get_by_text("Weitere Einstellungen").first.wait_for()
         _screenshot(page, f"tab_{key}")
@@ -194,6 +213,7 @@ def test_a_measurement_draws_its_figures_and_follows_the_dark_appearance(page):
     shown = panel.locator(".gf-step-fault_current")           # open: the last step that had work to do
     shown.locator(".js-plotly-plot .main-svg").first.wait_for()
     shown.locator(".ag-row").first.wait_for()
+    _covers_nothing(shown)
     assert panel.locator(".gf-step-rms_trend .js-plotly-plot").count() == 0    # closed: not drawn
     step = _open_step(panel, "rms_trend")
     step.locator(".js-plotly-plot .main-svg").first.wait_for()
@@ -201,7 +221,7 @@ def test_a_measurement_draws_its_figures_and_follows_the_dark_appearance(page):
     _screenshot(page, "measurement_light")
     font = "document.querySelector('.gf-panel-measurement .js-plotly-plot')._fullLayout.font.color"
     light = page.evaluate(font)
-    page.get_by_role("button", name="Darstellung").click()
+    page.get_by_role("button", name="Erscheinungsbild").click()
     page.get_by_text("Dunkel", exact=True).click()
     page.wait_for_function(f"{font} !== {light!r}", timeout=10_000)
     assert page.evaluate(font) == "#e3e8ee"
@@ -222,10 +242,7 @@ def test_the_report_figures_of_a_double_earth_fault_arrive_as_images(page):
                                timeout=10_000)
     panel.locator(".gf-step-stages").scroll_into_view_if_needed()
     _screenshot(page, "evolving_figures")
-    # a table takes the room its rows need: what follows it is not covered
-    heights = panel.locator(".nicegui-aggrid").evaluate_all(
-        "grids => grids.map(g => [g.querySelector('.ag-root-wrapper').offsetHeight, g.offsetHeight])")
-    assert heights and all(inner <= outer + 1 for inner, outer in heights), heights
+    _covers_nothing(panel)
     assert page.errors == []
 
 
@@ -246,3 +263,70 @@ def test_a_narrow_window_keeps_the_page_within_its_width(page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     _screenshot(page, "narrow_measurement")
     assert page.errors == []
+
+
+#: The computed styles that the GUIs of the ground family share: page, toolbar, title, buttons, language toggle
+#: and tabs (``prefix`` is "gi" for groundinsight-gui, "gf" for this app).
+LOOK = """(prefix) => {
+  const style = (element, names) => {
+    if (!element) return null;
+    const computed = getComputedStyle(element);
+    const out = {height: Math.round(element.getBoundingClientRect().height)};
+    for (const name of names) out[name] = computed.getPropertyValue(name);
+    return out;
+  };
+  const toolbar = document.querySelector("." + prefix + "-toolbar");
+  const tabs = document.querySelector("." + prefix + "-tabs");
+  return {
+    page: style(document.body, ["background-color", "color", "font-family", "font-size", "--q-primary"]),
+    toolbar: style(toolbar, ["background-color", "box-shadow", "padding-top", "padding-left", "gap"]),
+    title: style(toolbar.querySelector(".text-lg"), ["font-size", "font-weight", "letter-spacing", "color"]),
+    subtitle: style(toolbar.querySelector(".text-sm"), ["font-size", "color"]),
+    button: style(toolbar.querySelector(".q-btn--flat"), ["color", "width"]),
+    language: style(toolbar.querySelector(".q-btn-toggle .bg-primary"), ["background-color", "color"]),
+    tabs: style(tabs, ["background-color", "color"]),
+    tab: style(tabs.querySelector(".q-tab"), ["font-size", "font-weight", "text-transform", "padding-left"]),
+  };
+}"""
+
+
+#: No colour is changing any more (Quasar fades colours in).
+SETTLED = "document.getAnimations().every(a => !(a instanceof CSSTransition) || a.playState !== 'running')"
+
+
+def _look(browser, url: str, prefix: str):
+    """The shared styles of an app, light and dark."""
+    context = browser.new_context(viewport=VIEWPORT, locale="de-DE")
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("window.did_handshake === true")
+    page.locator(f".{prefix}-tabs .q-tab").first.wait_for()
+    page.wait_for_function(SETTLED)
+    light = page.evaluate(LOOK, prefix)
+    page.get_by_role("button", name="Erscheinungsbild").click()
+    page.get_by_text("Dunkel", exact=True).click()
+    page.wait_for_function("document.body.classList.contains('body--dark')")
+    page.keyboard.press("Escape")                              # the menu closes
+    page.wait_for_function(SETTLED)
+    dark = page.evaluate(LOOK, prefix)
+    context.close()
+    return light, dark
+
+
+def test_the_look_is_the_one_of_groundinsight(browser, server, tmp_path):
+    """Both apps side by side in one browser, the same window: the same page, toolbar, buttons and tabs.
+
+    Runs where ``GROUNDFAULT_GUI_GROUNDINSIGHT`` names a Python with groundinsight-gui; its example network
+    shows its tabs.
+    """
+    python = os.environ.get("GROUNDFAULT_GUI_GROUNDINSIGHT")
+    if not python:
+        pytest.skip("GROUNDFAULT_GUI_GROUNDINSIGHT names no Python with groundinsight-gui")
+    with _serve(["groundinsight_gui", "--example", "quickstart", "--lang", "de"], tmp_path / "groundinsight.log",
+                python) as url:
+        family = _look(browser, url, "gi")
+    ours = _look(browser, server, "gf")
+    differences = [(mode, part, name, value, (ours[i][part] or {}).get(name))
+                   for i, mode in enumerate(("light", "dark")) for part, values in family[i].items()
+                   for name, value in (values or {}).items() if (ours[i][part] or {}).get(name) != value]
+    assert differences == []
